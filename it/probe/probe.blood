@@ -51,7 +51,9 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.t
         let m = me.receive()?
         if m.text() == "stop" { return }
         if std.text.starts_with(m.text(), "df subscribe ") {
-            watch(c, mut me, m)?
+            // 取り消しを送り終えてから答える。先に答えると、次の登録が取り消しを追い越すことがある。
+            let last = watch(c, mut me, m)?
+            tell(c, me, last, "done")?
         } else if std.text.starts_with(m.text(), "nap ") {
             // 何も送らずに、接続だけを起こす。
             pause(word(split(m.text()), 1))
@@ -68,8 +70,8 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.t
     }
 }
 
-/// `df unsubscribe`が届くまで、知らせを`order`の送り主へ伝える。ほかの依頼も、その間に片づける。
-priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+/// `df unsubscribe`が届くまで、知らせを`order`の送り主へ伝え、その`df unsubscribe`を返す。ほかの依頼も、その間に片づける。
+priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let template = jade.df.Description { services: [jade.df.Service { kind: word(split(order.text()), 2) }] }
     let news = jade.df.subscribe(c, me, template)?
     defer jade.df.Subscription.cancel(move news, c, me)
@@ -79,7 +81,7 @@ priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) ne
         if news.read(m)? is .Some(changed) {
             for d in changed { tell(c, me, order, "news:${show(d)}")? }
         } else if m.text() == "df unsubscribe" {
-            return tell(c, me, m, "done")?
+            return m
         } else {
             answer(c, mut me, m)?
         }
