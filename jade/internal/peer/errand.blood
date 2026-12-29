@@ -1,0 +1,101 @@
+/// 自分のコンテナーのエージェントのための、メインコンテナーへの知らせ。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.management.AgentManagementProxy,
+/// jade.core.messaging.TopicManagementService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 続けて頼まれたことを、同時に進める数。1人のエージェントの頼みは、前のものが済むまで次が来ないので、順番は変わらない。
+priv const HANDS: u64 = 8
+
+/// 自分のコンテナーからの頼みを、終わるまで引き受ける。
+fn Member.run_errands(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } { m.run_errands_with(HANDS) }
+
+priv fn Member.run_errands_with(m: Member, hands: u64) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    if hands == 0 { return }
+    let _ = all {
+        m.run_errands_with(hands - 1),
+        loop {
+            let a = m.errands.recv() catch { std.sync.ChannelClosed {} => break }
+            let reply = m.perform(a.command)
+            Ask.answer(move a, reply)
+        },
+    }
+}
+
+priv fn Member.perform(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let name = jade.internal.jicp.text_at(command.params, 0)
+    try {
+        match command.code {
+            jade.internal.jicp.BORN_AGENT => return m.give_name(name)?,
+            jade.internal.jicp.DEAD_AGENT => m.bury(name)?,
+            jade.internal.jicp.SUSPENDED_AGENT => m.report("6", name)?,
+            jade.internal.jicp.RESUMED_AGENT => m.report("7", name)?,
+            jade.internal.jicp.SERVICE_INVOCATION => {
+                if command.params.len() == 4 && command.params[3] is .Id(topic) { m.spread_topic(name, topic, jade.internal.jicp.text_at(command.params, 2) == "register")? }
+            },
+            jade.internal.jicp.MESSAGE_OUT => {
+                if command.params.len() < 2 { return jade.internal.jicp.failed("jade.core.ServiceException", "no message") }
+                // 3つ目は、もう届けた宛先。
+                let done: Vec<str> = if command.params.len() > 2 && command.params[2] is .Texts(xs) { xs.clone() } else { [] }
+                if command.params[0] is .Acl(x) { m.send(x, done) }
+            },
+            _ => return jade.internal.jicp.failed("jade.core.ServiceException", "not supported by a full container"),
+        }
+        jade.internal.jicp.ok()
+    } catch {
+        Refused { class, message } => jade.internal.jicp.failed(class, message),
+        jade.wire.Broken { what } | jade.acl.Bad { what } => jade.internal.jicp.failed("jade.core.IMTPException", what),
+    }
+}
+
+fn Member.aid(m: Member, name: str) -> jade.acl.Aid { jade.acl.Aid { name: "$name@${m.platform()}", addresses: m.addresses() } }
+
+/// 名前の`%C`は、コンテナーの名前に置き換える。
+priv fn Member.give_name(m: Member, asked: str) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let place = m.see { mut s => s.name.clone() }
+    let name = std.text.replace(asked, "%C", place)
+    let _ = m.order_main(Order { service: MANAGEMENT, name: "4", params: [.Id(m.aid(name)), .Place { name: place, host: m.settings.host.clone() }] })?
+    m.see { mut s => s.agents.push(name.clone()) }
+    jade.internal.jicp.Command { code: jade.internal.jicp.OK, params: [.Text(name)] }
+}
+
+/// 消えたことを1度だけ知らせる。2度知らせると、同じ名前で作り直された、よそのエージェントを消してしまう。
+fn Member.bury(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let lived = m.see { mut s =>
+        let before = s.agents.len()
+        s.agents.retain({ a => a != name })
+        s.agents.len() < before
+    }
+    if lived { m.report("5", name)? }
+}
+
+priv fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let _ = m.order_main(Order { service: MANAGEMENT, name: verb.clone(), params: [.Id(m.aid(name))] })?
+}
+
+/// トピックの購読は、どのコンテナーも、すべてを覚えている。だから、すべてに知らせる。
+priv fn Member.spread_topic(m: Member, name: str, topic: jade.acl.Aid, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let me = m.aid(name)
+    m.note_topic(me, topic, on)
+    let order = Order { service: TOPICS, name: if on { "R" } else { "D" }, params: [.Id(me), .Id(topic.clone())] }
+    let .Many(slices) = m.manage(FIND_ALL_SLICES, [.Text(TOPICS)])? else { fail Refused { class: "jade.core.ServiceException", message: "no topic service" } }
+    for x in slices {
+        let .Slice { node: .Some(n), .. } = x else { continue }
+        if n.id == m.id() { continue }
+        let _ = m.order(n, order) catch { jade.wire.Broken { what } => {
+            // JADEと同じく、届かないコンテナーがあっても、残りには知らせる。
+            std.Log.warn("cannot tell ${n.name} about ${topic.name}: $what")
+            .Null
+        }, _ => ? }
+    }
+}
+
+fn Member.note_topic(m: Member, agent: jade.acl.Aid, topic: jade.acl.Aid, on: bool) {
+    let one = Subscription { agent: agent.clone(), topic: topic.local_name() }
+    m.see { mut s =>
+        s.subscriptions.retain({ x => x.agent.name != one.agent.name || x.topic != one.topic })
+        if on { s.subscriptions.push(one.clone()) }
+    }
+}

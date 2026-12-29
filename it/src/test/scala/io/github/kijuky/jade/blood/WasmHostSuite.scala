@@ -64,6 +64,8 @@ class WasmHostSuite extends FunSuite, WasmAgents {
       hosted("counter")((platform, blood) => {
         platform.tell("counter", order)
         blood.await(reason)
+        // 終わりかけのエージェントに届いたものは、JADE のエージェントと同じく捨てられる
+        platform.awaitGone("counter")
         val (from, _) = ask(platform, counter, "add")
         assertEquals(from, "ams@home")
       })

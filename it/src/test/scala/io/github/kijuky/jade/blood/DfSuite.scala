@@ -5,18 +5,45 @@ import munit.FunSuite
 import scala.util.Using
 
 /** Blood で書いたエージェントが、本物の JADE の DF を使います。 */
-class DfSuite extends FunSuite {
+class DfSuite extends DfTests(Joining.Split) {
+
+  test("接続が切れている間の知らせも、つなぎ直して届く") {
+    Using.resource(JadePlatform())(platform => {
+      Using.resource(Relay(platform.port))(relay => {
+        Using.resource(Program.probe(relay.port, "buyer"))(_ => {
+          Using.resource(Program.probe(platform.port, "seller"))(_ => {
+            platform.tell("buyer", "df subscribe book")
+            assertEquals(platform.nextContent(), Some("watching"))
+            relay.cut(Side.values*)
+            platform.tell("seller", "df register book 本屋")
+            assertEquals(platform.nextContent(), Some("done"))
+            assertEquals(
+              platform.nextContent(),
+              Some("news:seller:book:本屋")
+            )
+            assertEquals(platform.nextContent(seconds = 2), None)
+          })
+        })
+      })
+    })
+  }
+}
+
+/** 同じことを、通常のコンテナーで確かめます。 */
+class FullDfSuite extends DfTests(Joining.Full)
+
+abstract class DfTests(joining: Joining) extends FunSuite {
 
   test("登録したサービスを、JADE からも Blood からも見つけられる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "seller"))(_ => {
+      Using.resource(joining.probe(platform.port, "seller"))(_ => {
         platform.tell("seller", "df register book-selling 本屋")
         assertEquals(platform.nextContent(), Some("done"))
 
         val found = platform.searchDf("book-selling")
         assertEquals(found.map(_.getName.getLocalName), Seq("seller"))
 
-        Using.resource(Program.probe(platform.port, "buyer"))(_ => {
+        Using.resource(joining.probe(platform.port, "buyer"))(_ => {
           platform.tell("buyer", "df search book-selling")
           assertEquals(
             platform.nextContent(),
@@ -29,7 +56,7 @@ class DfSuite extends FunSuite {
 
   test("登録した内容を変えたり消したりできる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "seller"))(_ => {
+      Using.resource(joining.probe(platform.port, "seller"))(_ => {
         val orders =
           Seq("register old a", "modify new b", "search old", "search new")
         val more = Seq("deregister", "search new")
@@ -48,7 +75,7 @@ class DfSuite extends FunSuite {
 
   test("二重の登録は断られる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "seller"))(_ => {
+      Using.resource(joining.probe(platform.port, "seller"))(_ => {
         platform.tell("seller", "df register a a")
         assertEquals(platform.nextContent(), Some("done"))
         platform.tell("seller", "df register a a")
@@ -61,8 +88,8 @@ class DfSuite extends FunSuite {
 
   test("購読すると、合うものの登録、変更、取り消しの知らせが届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "seller"))(_ => {
-        Using.resource(Program.probe(platform.port, "buyer"))(_ => {
+      Using.resource(joining.probe(platform.port, "seller"))(_ => {
+        Using.resource(joining.probe(platform.port, "buyer"))(_ => {
           // 2 つのエージェントからの返事は、前後することがある
           def order(name: String, content: String, count: Int) = {
             platform.tell(name, content)
@@ -89,27 +116,6 @@ class DfSuite extends FunSuite {
           assertEquals(order("buyer", "df unsubscribe", 1), Set("done"))
           assertEquals(order("seller", "df register book b", 1), Set("done"))
           assertEquals(platform.nextContent(seconds = 2), None)
-        })
-      })
-    })
-  }
-
-  test("接続が切れている間の知らせも、つなぎ直して届く") {
-    Using.resource(JadePlatform())(platform => {
-      Using.resource(Relay(platform.port))(relay => {
-        Using.resource(Program.probe(relay.port, "buyer"))(_ => {
-          Using.resource(Program.probe(platform.port, "seller"))(_ => {
-            platform.tell("buyer", "df subscribe book")
-            assertEquals(platform.nextContent(), Some("watching"))
-            relay.cut(Side.values*)
-            platform.tell("seller", "df register book 本屋")
-            assertEquals(platform.nextContent(), Some("done"))
-            assertEquals(
-              platform.nextContent(),
-              Some("news:seller:book:本屋")
-            )
-            assertEquals(platform.nextContent(seconds = 2), None)
-          })
         })
       })
     })

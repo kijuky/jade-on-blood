@@ -112,14 +112,14 @@ priv fn chat(c: jade.Container) needs { std.sys.Clock } fails { jade.Disconnecte
 }
 
 test "agents in one container talk without the BackEnd, and pick the message they want" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, jade.wire.Tcp, std.sys.Clock.Live, std.Log.Null } {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Dns.Live, jade.wire.Tcp, std.sys.Clock.Live, std.Log.Null } {
         // 登録2つ、よそ宛ての1通、登録の取り消し2つ。手元の3通は通らない。
         assert talk()? == [20, 20, 24, 21, 21]
     }
 }
 
 test "a container that finds nobody ends at once" {
-    provide { std.tasks.PoolTasks, std.sys.Net.Live, jade.wire.Tcp, std.sys.Clock.Live, std.Log.Null } {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Dns.Live, jade.wire.Tcp, std.sys.Clock.Live, std.Log.Null } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         let port = std.sys.Net.local_port(listener) ?? 1
         std.sys.Net.close(move listener)?

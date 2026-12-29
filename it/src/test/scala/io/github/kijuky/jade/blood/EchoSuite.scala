@@ -7,11 +7,16 @@ import munit.FunSuite
 import scala.util.Using
 
 /** Blood で書いたエージェントが、本物の JADE のプラットフォームに参加します。 */
-class EchoSuite extends FunSuite {
+class EchoSuite extends EchoTests(Joining.Split)
+
+/** 同じことを、通常のコンテナーで確かめます。 */
+class FullEchoSuite extends EchoTests(Joining.Full)
+
+abstract class EchoTests(joining: Joining) extends FunSuite {
 
   test("メッセージの内容と項目が、行きも帰りもそのまま届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+      Using.resource(joining.probe(platform.port, "blood"))(_ => {
         val request = ACLMessage(ACLMessage.REQUEST)
         request.addReceiver(AID("blood", AID.ISLOCALNAME))
         request.setContent("日本語と絵文字😀")
@@ -37,7 +42,7 @@ class EchoSuite extends FunSuite {
 
   test("番号が一巡しても、順番どおりに届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+      Using.resource(joining.probe(platform.port, "blood"))(_ => {
         val contents = (1 to 50).map(n => s"m$n")
         contents.foreach(platform.tell("blood", _))
         assertEquals(
@@ -50,7 +55,7 @@ class EchoSuite extends FunSuite {
 
   test("終わったエージェントは、プラットフォームからいなくなる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(echo => {
+      Using.resource(joining.probe(platform.port, "blood"))(echo => {
         platform.tell("blood", "stop")
         assertEquals(echo.exitCode(), Some(0))
         platform.tell("blood", "anyone?")
@@ -63,8 +68,12 @@ class EchoSuite extends FunSuite {
 
   test("使われている名前では、登録を断られて終わる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.startProbe(platform.port, "tester"))(echo => {
-        echo.await("refused: jade.security.JADESecurityException")
+      Using.resource(joining.startProbe(platform.port, "tester"))(echo => {
+        // BackEnd は、同じ名前のエージェントのことを、権限の誤りとして返す
+        echo.await(joining match {
+          case Joining.Split => "refused: jade.security.JADESecurityException"
+          case Joining.Full  => "refused: jade.core.NameClashException"
+        })
         assertEquals(echo.exitCode(), Some(1))
       })
     })
@@ -72,16 +81,16 @@ class EchoSuite extends FunSuite {
 
   test("メインコンテナーからエージェントを消せる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(echo => {
+      Using.resource(joining.probe(platform.port, "blood"))(echo => {
         platform.killAgent("blood")
         assertEquals(echo.exitCode(), Some(1))
       })
     })
   }
 
-  test("メインコンテナーが終わると、FrontEnd も終わる") {
+  test("メインコンテナーが終わると、こちらも終わる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(echo => {
+      Using.resource(joining.probe(platform.port, "blood"))(echo => {
         platform.shutdown()
         assertEquals(echo.exitCode(), Some(1))
       })

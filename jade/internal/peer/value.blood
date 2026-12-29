@@ -1,0 +1,111 @@
+/// 通常のコンテナーどうしがやり取りする値。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.Serializer, NodeStub, jade.core.GenericCommand).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// コンテナーの口。
+@derive(std.Eq, std.Show)
+pub struct Spot { pub host: str, pub port: u16 }
+
+/// コンテナーを指すもの。`id`は、その口でコンテナーを見分ける番号。
+@derive(std.Eq, std.Show)
+struct Node {
+    name: str
+    id: u32
+    platform: str
+    spots: Vec<Spot>
+}
+
+/// コンテナーのサービスへの命令。
+@derive(std.Eq)
+struct Order {
+    service: str
+    name: str
+    params: Vec<Value> = []
+}
+
+/// ほかのプラットフォームへ届ける口（MTP）。
+@derive(std.Eq)
+struct Mtp { name: str, class: str, addresses: Vec<str>, protocols: Vec<str> }
+
+/// メッセージの封筒のうち、使うものだけ。
+@derive(std.Eq)
+struct Envelope {
+    to: Vec<jade.acl.Aid>
+    from: Option<jade.acl.Aid>
+    representation: str
+    encoding: str
+    length: u64
+    /// 書いた時刻。1970年からのミリ秒。
+    date: u64
+}
+
+/// 運ばれるメッセージ。
+@derive(std.Eq)
+struct Parcel { payload: Vec<u8>, envelope: Option<Envelope> }
+
+@derive(std.Eq)
+enum Value {
+    Null,
+    Text(str),
+    Flag(bool),
+    Int(u32),
+    Id(jade.acl.Aid),
+    /// コンテナーの名前と、端末の名前。
+    Place { name: str, host: str },
+    Node(Node),
+    /// 参加するコンテナーの説明。
+    Newcomer { node: Node, host: str },
+    Service { name: str },
+    /// サービスの、あるコンテナーの分。
+    Slice { proxy: str, node: Option<Node> },
+    Spot(Spot),
+    Many(Vec<Value>),
+    Texts(Vec<str>),
+    Bytes(Vec<u8>),
+    Mtp(Mtp),
+    Envelope(Envelope),
+    Parcel(Parcel),
+    /// JADEは、同じ相手へのメッセージが溜まると、まとめて送ってくる。
+    Parcels(Vec<Parcel>),
+    Order(Order),
+    /// Javaの直列化の形。返事では、例外のことが多い。
+    Java(Vec<u8>),
+    /// 読み飛ばした、使わない値。
+    Other,
+}
+
+/// 命令と、その返事。返事では`object`は意味を持たない。
+@derive(std.Eq)
+struct Call { code: u32, object: u32, params: Vec<Value> }
+
+const OK: u32 = 1
+const ERROR: u32 = 2
+
+/// プラットフォームの管理（`object`は0）への命令の番号。
+const GET_PLATFORM_NAME: u32 = 1
+const ADD_NODE: u32 = 2
+const REMOVE_NODE: u32 = 3
+const FIND_SLICE: u32 = 8
+const FIND_ALL_SLICES: u32 = 9
+/// コンテナーへの命令の番号。
+const ACCEPT: u32 = 8
+const PING_BLOCKING: u32 = 9
+const PING: u32 = 10
+const EXIT_NODE: u32 = 11
+const INTERRUPT: u32 = 12
+const MANAGER_DEAD: u32 = 16
+
+const MANAGEMENT: str = "jade.core.management.AgentManagement"
+const MESSAGING: str = "jade.core.messaging.Messaging"
+const TOPICS: str = "jade.core.messaging.TopicManagement"
+/// メインコンテナーの分を指す名前。
+const MAIN: str = "$$$$$$Main-Slice$$$$$$"
+/// まだ名前のないコンテナーが名乗る名前。
+const UNNAMED: str = "No-Name"
+
+fn ok(x: Value) -> Call { Call { code: OK, object: 0xffff_ffff, params: [x.clone()] } }
+
+fn Call.first(c: Call) -> Value { if c.params.len() > 0 { c.params[0].clone() } else { .Null } }

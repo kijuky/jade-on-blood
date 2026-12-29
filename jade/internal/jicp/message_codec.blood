@@ -48,7 +48,7 @@ priv fn get_opt(mut r: std.bytes.Reader, head: u8, bit: u8) -> Option<str> fails
     .Some(jade.internal.bytes.get_utf(mut r)?)
 }
 
-priv fn put_aids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+fn put_aids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
     for a in xs {
         jade.internal.bytes.put_bool(mut out, true)
         put_aid(a, mut out)?
@@ -56,7 +56,7 @@ priv fn put_aids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.a
     jade.internal.bytes.put_bool(mut out, false)
 }
 
-priv fn get_aids(mut r: std.bytes.Reader) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
+fn get_aids(mut r: std.bytes.Reader) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
     let out: Vec<jade.acl.Aid> = []
     while jade.internal.bytes.get_bool(mut r)? { out.push(get_aid(mut r)?) }
     out

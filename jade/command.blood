@@ -7,7 +7,7 @@ namespace jade
 
 /// コマンドをBackEndへ送り、返事の値を受け取る。
 priv fn call(c: Container, command: jade.internal.jicp.Command) -> Vec<jade.internal.jicp.Param> fails { Disconnected, Refused, jade.acl.Bad } {
-    let reply = c.link.call(command) catch {
+    let reply = c.line.call(command) catch {
         jade.internal.jicp.Closed {} => fail Disconnected {},
         jade.acl.Bad { what } => fail jade.acl.Bad { what },
     }
@@ -17,11 +17,20 @@ priv fn call(c: Container, command: jade.internal.jicp.Command) -> Vec<jade.inte
 
 /// メインコンテナーからのコマンドに、接続が終わるまで応え続ける。
 priv fn obey(c: Container) needs { std.Log } {
+    if c.line.is_full() { return obey_peers(c, c.line.full[0]) }
     loop {
-        let r = c.link.next_request() catch { jade.internal.jicp.Closed {} => return }
+        let r = c.line.split[0].next_request() catch { jade.internal.jicp.Closed {} => return }
         let reply = perform(c, r.command)
         // 返事を送れなければ、相手は同じものをもう1度送ってくる。
-        c.link.reply(move r, reply) catch { jade.acl.Bad { what } => std.Log.warn("cannot answer: $what") }
+        c.line.split[0].reply(move r, reply) catch { jade.acl.Bad { what } => std.Log.warn("cannot answer: $what") }
+    }
+}
+
+priv fn obey_peers(c: Container, m: jade.internal.peer.Member) needs { std.Log } {
+    loop {
+        let a = m.next_ask() catch { jade.internal.jicp.Closed {} => return }
+        let reply = perform(c, a.command)
+        jade.internal.peer.Ask.answer(move a, reply)
     }
 }
 

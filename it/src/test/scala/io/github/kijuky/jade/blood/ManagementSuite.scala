@@ -7,7 +7,12 @@ import munit.FunSuite
 import scala.util.Using
 
 /** 本物の JADE の AMS から、Blood で書いたエージェントを管理します。 */
-class ManagementSuite extends FunSuite {
+class ManagementSuite extends ManagementTests(Joining.Split)
+
+/** 同じことを、通常のコンテナーで確かめます。 */
+class FullManagementSuite extends ManagementTests(Joining.Full)
+
+abstract class ManagementTests(joining: Joining) extends FunSuite {
   private def suspend(platform: JadePlatform): Unit = {
     platform.setState("blood", AMSAgentDescription.SUSPENDED)
     assertEquals(
@@ -17,8 +22,8 @@ class ManagementSuite extends FunSuite {
   }
 
   test("止めている間はメッセージが溜まり、再開すると順番に届く") {
-    Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+    Using.resource(JadePlatform(joining = joining))(platform => {
+      Using.resource(joining.probe(platform.port, "blood"))(_ => {
         suspend(platform)
         assertEquals(
           platform.stateOf("blood"),
@@ -43,8 +48,8 @@ class ManagementSuite extends FunSuite {
   }
 
   test("AMS から頼まれたエージェントを作り、返事のあとはすぐに話せる") {
-    Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+    Using.resource(JadePlatform(joining = joining))(platform => {
+      Using.resource(joining.probe(platform.port, "blood"))(_ => {
         platform.createAgent("newborn", "greeter", "a", "b")
         assertEquals(
           platform.next().map(_.getPerformative),
@@ -57,8 +62,8 @@ class ManagementSuite extends FunSuite {
   }
 
   test("種類の名前に付けた条件が合えば作り、合わなければわけを付けて断る") {
-    Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+    Using.resource(JadePlatform(joining = joining))(platform => {
+      Using.resource(joining.probe(platform.port, "blood"))(_ => {
         def create(kind: String) = {
           platform.createAgent("newborn", kind)
           val answer = platform.next().getOrElse(fail("返事がありません"))
@@ -85,8 +90,8 @@ class ManagementSuite extends FunSuite {
   }
 
   test("止まったままのエージェントも消せる") {
-    Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.probe(platform.port, "blood"))(echo => {
+    Using.resource(JadePlatform(joining = joining))(platform => {
+      Using.resource(joining.probe(platform.port, "blood"))(echo => {
         suspend(platform)
         platform.killAgent("blood")
         assertEquals(echo.exitCode(), Some(1))

@@ -1,0 +1,63 @@
+/// メッセージと、運ぶ形の間。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.messaging.IncomingEncodingFilter, OutgoingEncodingFilter).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 同じプラットフォームの中では、LEAPの形で、封筒を付けない。
+priv const LEAP: str = "leap.acl.rep"
+priv const TEXT: str = "fipa.acl.rep.string.std"
+
+fn wrap(m: jade.acl.Message) -> Parcel fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    jade.internal.jicp.put_message(m, mut out)?
+    Parcel { payload: std.bytes.Bytes.into_vec(move out), envelope: .None }
+}
+
+/// ほかのプラットフォームの`to`へ送る、封筒と中身。`from`には、返事の届く住所を付けておくこと。
+fn seal(m: jade.acl.Message, from: jade.acl.Aid, to: jade.acl.Aid, date: u64) -> (Envelope, Vec<u8>) {
+    let payload = std.bytes.of_str(jade.acl.text.write(m))
+    // JADEの既定に合わせ、要るときだけ変える。
+    let encoding = if payload.all({ b => b < 0x80 }) { "US-ASCII" } else { "UTF-8" }
+    (Envelope { to: [to.clone()], from: .Some(from.clone()), representation: TEXT, encoding, length: payload.len(), date }, payload)
+}
+
+fn Parcel.open(p: Parcel) -> jade.acl.Message fails { jade.acl.Bad } {
+    let .Some(e) = p.envelope else { return read_leap(p.payload)? }
+    let kind = std.text.ascii_lower_str(e.representation)
+    let m = if kind == TEXT { jade.acl.text.read(decode(p.payload, e.encoding))? } else if kind == LEAP { read_leap(p.payload)? } else { fail jade.acl.Bad { what: "unknown message form $kind" } }
+    // 中の送り主に住所がなければ、封筒のものを使う。
+    if e.from is .Some(from) {
+        let known = m.sender is .Some(s) && s.addresses.len() > 0
+        if !known { m.sender = .Some(from.clone()) }
+    }
+    m
+}
+
+priv fn read_leap(payload: Vec<u8>) -> jade.acl.Message fails { jade.acl.Bad } {
+    let r = std.bytes.Reader.new(payload)
+    jade.internal.jicp.get_message(mut r)?
+}
+
+priv fn decode(payload: Vec<u8>, encoding: str) -> str {
+    if !std.text.eq_ignore_ascii_case(encoding, "ISO-8859-1") { return std.text.from_utf8_lossy(payload) }
+    let out: str = ""
+    for b in payload { out.push_char(std.text.Char.check(b.to_u32()) ?? 0xfffd) }
+    out
+}
+
+/// `to`へ届かなかったことを、AMSの名前で送り主に知らせる。知らせなくてよければ`.None`。
+fn bounce(platform: str, m: jade.acl.Message, to: jade.acl.Aid, why: str) -> Option<jade.acl.Message> {
+    let .Some(from) = m.sender else { return .None }
+    let ams = "ams@$platform"
+    if from.name == ams { return .None }
+    if m.properties.any({ p => p.value == "true" && (p.key == "JADE-ignore-failure" || p.key == "JADE-dont-notify-failure") }) { return .None }
+    let failure = m.reply(.Failure)
+    failure.sender = .Some(jade.acl.Aid.of(ams))
+    failure.receivers = [from.clone()]
+    failure.language = .Some("fipa-sl")
+    let reason = jade.internal.sl.quote(why)
+    failure.content = .Text("( (action ${jade.acl.text.write_aid(from)} (ACLMessage) ) (MTS-error ${jade.acl.text.write_aid(to)} (internal-error $reason)) )")
+    .Some(failure)
+}

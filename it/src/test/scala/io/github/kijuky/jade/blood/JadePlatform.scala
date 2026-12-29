@@ -35,18 +35,18 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.util.Using
 
-/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。
+/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。`joining` は、最初に参加する Blood のコンテナーの種類です。
   */
 class JadePlatform(
     keys: Option[KeyStore] = None,
-    outside: Option[Outside] = None
+    outside: Option[Outside] = None,
+    joining: Joining = Joining.Split
 ) extends AutoCloseable {
 
   val port: Int = JadePlatform.freePort()
 
   /** `BEManagementService` の口です。接続の一時休止を受け付けるのは、こちらだけです。 */
   val restfulPort: Int = JadePlatform.freePort()
-  outside.foreach(_ => settle())
   // JADE は、待ち受けを始めるときに読む
   keys.foreach(
     _.properties.foreach((name, value) => System.setProperty(name, value))
@@ -109,21 +109,21 @@ class JadePlatform(
     askAms(kill)
   }
 
-  private val firstBackEnd = ContainerID(s"BE-127.0.0.1_$port-1", null)
+  private val firstGuest = ContainerID(joining.container(port), null)
 
   /** AMS に頼んで、最初につながった FrontEnd の BackEnd を消します。済むと、話し相手に AMS の返事が届きます。 */
   def killBackEnd(): Unit = {
     val kill = KillContainer()
-    kill.setContainer(firstBackEnd)
+    kill.setContainer(firstGuest)
     askAms(kill)
   }
 
-  /** AMS に頼んで、最初につながった FrontEnd にエージェントを作ります。済むと、話し相手に AMS の返事が届きます。 */
+  /** AMS に頼んで、最初に参加したコンテナーにエージェントを作ります。済むと、話し相手に AMS の返事が届きます。 */
   def createAgent(name: String, kind: String, arguments: String*): Unit = {
     val create = CreateAgent()
     create.setAgentName(name)
     create.setClassName(kind)
-    create.setContainer(firstBackEnd)
+    create.setContainer(firstGuest)
     arguments.foreach(create.addArguments)
     askAms(create)
   }
@@ -159,6 +159,20 @@ class JadePlatform(
       .collectFirst({ case entry: AMSAgentDescription => entry.getState })
   }
 
+  /** AMS の名簿から `name` が消えるのを待ちます。 */
+  def awaitGone(name: String): Unit = {
+    val gone =
+      Iterator.continually(stateOf(name)).take(100).exists(state => {
+        if (state.nonEmpty) {
+          Thread.sleep(50)
+        }
+        state.isEmpty
+      })
+    if (!gone) {
+      throw AssertionError(s"$name が終わりません")
+    }
+  }
+
   private def found(name: String, search: Search): Seq[AnyRef] = {
     val manager = ask(name, FIPAManagementOntology.getInstance, search)
     val reply = next().getOrElse(throw AssertionError(s"$name の返事がありません"))
@@ -192,7 +206,10 @@ class JadePlatform(
     manager
   }
 
-  /** 終わり切るのを待ちます。JADE は JVM ごとの状態を持つので、待たないと、次のテストのプラットフォームが起動に失敗します。 */
+  /** 終わり切るのを待ちます。JADE は JVM ごとの状態を持つので、待たないと、次のテストのプラットフォームが起動に失敗します。
+    *
+    * 口も閉じるまで待ちます。JADE は、終わってから 1 秒後に命令の受け口を外すので、その前に次を起動すると、次のプラットフォームの受け口が外れます。
+    */
   override def close(): Unit = {
     if (ended.getCount > 0) {
       shutdown()
@@ -200,13 +217,9 @@ class JadePlatform(
     if (!ended.await(20, TimeUnit.SECONDS)) {
       throw AssertionError("JADE が終わりません")
     }
-    outside.foreach(_ => settle())
-  }
-
-  /** 前のプラットフォームの口が閉じるのを待ちます。名前の違うプラットフォームを続けて起動するときに要ります。 */
-  private def settle(): Unit =
     Iterator.continually(Listening.continues).take(100).takeWhile(identity)
       .foreach(_ => Thread.sleep(50))
+  }
 }
 
 object JadePlatform {

@@ -1,0 +1,153 @@
+/// 参加と、参加し続けること。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.ServiceManagerImpl, jade.core.PlatformManagerImpl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// メインコンテナーが見つからないまま、時間切れになった。
+priv struct Lost { what: str }
+
+/// 参加を受け持つ。[[Member.stop]]か、メインコンテナーからの終了の指示で戻る。
+/// その間、[[Member.next_ask]]で受けた頼みに、別の仕事が応える。
+pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.internal.jicp.Ended } {
+    defer {
+        m.signals.close()
+        m.joined.notify_all()
+        m.asks.close()
+        m.errands.close()
+        while m.errands.try_recv() is .Ok(a) { drop_ask(move a) }
+    }
+    if m.settings.listen.port() == 0 || m.settings.host == "0.0.0.0" || m.settings.host == "::" {
+        fail jade.internal.jicp.Ended.Unreachable { what: "other containers need a real host and port to reach this one" }
+    }
+    // 前に同じ口で動いていたプロセスと、番号が重ならないように。重なると、前のコンテナーが生きているように見える。
+    let id = (std.sys.Clock.wall().ns / 1000 % 0x7fff_fffe).to_u32() + 1
+    m.see { mut s => s.id = id }
+    let door = jade.wire.Wire.listen(m.settings.listen) catch {
+        jade.wire.Broken { what } => fail jade.internal.jicp.Ended.Unreachable { what: "cannot listen: $what" },
+    }
+    defer jade.wire.Wire.close(move door)
+    try {
+        race {
+            { m.receive_all(door) },
+            { m.stay()? },
+            { m.run_errands() },
+        }
+    } catch {
+        Lost { what } => fail jade.internal.jicp.Ended.Unreachable { what },
+        Refused { class, message } => fail jade.internal.jicp.Ended.Refused { what: "$class $message" },
+        jade.acl.Bad { what } => fail jade.internal.jicp.Ended.Garbled { what },
+    }
+}
+
+priv fn Member.stay(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Lost, Refused, jade.acl.Bad } {
+    if m.settle()? { return }
+    m.joined.notify_all()
+    loop {
+        match m.signals.recv_timeout(m.settings.link.keep_alive_ms * 1_000_000) {
+            .Ok(.Stop) => return m.leave(),
+            .Err(.Closed) => return,
+            .Ok(.Succeeded { dead, now }) => {
+                std.Log.info("the main container at $dead is gone, now $now")
+                m.prefer(now) catch { jade.wire.Broken { what } => std.Log.warn("cannot use $now: $what") }
+            },
+            .Ok(.Doubt) | .Err(.Timeout) => (),
+        }
+        if m.settle()? { return }
+    }
+}
+
+/// `jicp://ホスト:ポート`を、最初に試すメインコンテナーにする。
+priv fn Member.prefer(m: Member, url: str) needs { jade.wire.Wire } fails { jade.wire.Broken } {
+    let rest = std.text.strip_prefix(url, "jicp://") catch { std.NotFound {} => url.clone() }
+    let at = std.text.rfind(rest, ":") catch { _ => fail jade.wire.Broken { what: "no port" } }
+    let port = std.text.parse_u64(rest[at + 1..]) catch { _ => fail jade.wire.Broken { what: "bad port" } }
+    m.choose(locate(rest[..at], port.to_u16())?)
+}
+
+priv fn Member.choose(m: Member, addr: std.sys.SocketAddr) {
+    m.see { mut s =>
+        if s.mains[0] == addr { return }
+        let mains: Vec<std.sys.SocketAddr> = [addr]
+        for a in s.mains { if a != addr { mains.push(a) } }
+        s.mains = mains
+        s.main = .None
+    }
+}
+
+/// メインコンテナーの1つに、こちらを知っていてもらう。どれも使えなければ、待って繰り返す。終わりを頼まれたら`true`。
+priv fn Member.settle(m: Member) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Lost, Refused, jade.acl.Bad } {
+    let since = std.sys.Clock.now()
+    loop {
+        let last = ""
+        for addr in m.see({ mut s => s.mains.clone() }) {
+            m.choose(addr)
+            try {
+                m.report_for_duty()?
+                return false
+            } catch {
+                jade.wire.Broken { what } => last = what,
+                _ => ?,
+            }
+        }
+        if std.sys.Clock.now() - since > m.settings.link.max_disconnection_ms * 1_000_000 { fail Lost { what: last } }
+        std.Log.warn("no main container: $last")
+        if m.pause() { return true }
+    }
+}
+
+/// 次に試すまで待つ。終わりを頼まれたら`true`。
+priv fn Member.pause(m: Member) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + m.settings.link.retry_ms * 1_000_000
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        match m.signals.recv_timeout(until - now) {
+            .Ok(.Stop) | .Err(.Closed) => return true,
+            // メインコンテナーが戻ってきた。
+            .Ok(.Succeeded { .. }) => return false,
+            .Ok(.Doubt) | .Err(.Timeout) => (),
+        }
+    }
+}
+
+/// 今のメインコンテナーがこちらを知らなければ、参加する。
+priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let known = m.see { mut s => s.name.clone() }
+    if known.len() > 0 {
+        if m.find(MANAGEMENT, known)? is .Some(n) && n.id == m.id() { return }
+    }
+    let platform = if m.manage(GET_PLATFORM_NAME, [])? is .Text(s) { s.clone() } else { fail jade.acl.Bad { what: "no platform name" } }
+    let name = if known.len() > 0 { known } else if m.settings.name.len() > 0 { m.settings.name.clone() } else { UNNAMED }
+    // 名前は、参加の返事を待たずに要る。すぐに命令が届くため。
+    m.see { mut s =>
+        s.platform = platform.clone()
+        s.agents = []
+        s.routes = []
+        s.main = .None
+    }
+    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }]
+    if m.settings.link.services.len() > 0 { services.push(.Service { name: TOPICS }) }
+    let given = m.manage(ADD_NODE, [m.portrait(name), .Many(services), .Flag(false)])?
+    let .Text(actual) = given else { fail jade.acl.Bad { what: "no container name" } }
+    m.see { mut s => s.name = actual.clone() }
+    std.Log.info("joined $platform as $actual")
+    // エージェントとトピックを登録し直してもらう。最初は、まだ何もない。
+    m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH })
+}
+
+priv fn Member.portrait(m: Member, name: str) -> Value {
+    let spot = Spot { host: m.settings.host.clone(), port: m.settings.listen.port() }
+    .Newcomer { node: Node { name: name.clone(), id: m.id(), platform: m.platform(), spots: [spot] }, host: m.settings.host.clone() }
+}
+
+/// 先にメインコンテナーに知らせ、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。
+priv fn Member.leave(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let name = m.see { mut s => s.name.clone() }
+    let told: Option<Value> = try m.manage(REMOVE_NODE, [m.portrait(name), .Flag(false)])
+    if told is .None { std.Log.warn("cannot tell the main container that $name leaves") }
+    m.gone.notify_all()
+    // 答えが届くまでの間。届かなくても、相手は接続が切れたことで気付く。
+    let _ = m.signals.recv_timeout(100_000_000)
+}

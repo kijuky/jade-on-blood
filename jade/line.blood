@@ -1,0 +1,66 @@
+/// メインコンテナーとのつながり方。
+namespace jade
+
+/// 分割コンテナーのBackEndとの2本の接続か、通常のコンテナーとしての参加。どちらも、同じコマンドを受け付ける。
+///
+/// どちらか1つだけが入っている。中身がlinearな`enum`は、借りたまま見分けられないので、並びにしている。
+struct Line { split: Vec<jade.internal.jicp.Link>, full: Vec<jade.internal.peer.Member> }
+
+fn Line.of_split(move link: jade.internal.jicp.Link) -> Line {
+    let split = Vec.new_linear<jade.internal.jicp.Link>()
+    split.push_linear(move link)
+    Line { split: move split, full: Vec.new_linear<jade.internal.peer.Member>() }
+}
+
+fn Line.of_full(move member: jade.internal.peer.Member) -> Line {
+    let full = Vec.new_linear<jade.internal.peer.Member>()
+    full.push_linear(move member)
+    Line { split: Vec.new_linear<jade.internal.jicp.Link>(), full: move full }
+}
+
+fn Line.close(move l: Line) {
+    let Line { split, full } = move l
+    Vec.drain_with(move split) { move x => jade.internal.jicp.Link.close(move x) }
+    Vec.drain_with(move full) { move x => jade.internal.peer.Member.close(move x) }
+}
+
+fn Line.is_full(l: Line) -> bool { l.full.len() > 0 }
+
+fn Line.stop(l: Line) { if l.is_full() { l.full[0].stop() } else { l.split[0].stop() } }
+
+fn Line.wake(l: Line) { if !l.is_full() { l.split[0].wake() } }
+
+fn Line.platform(l: Line) -> str { if l.is_full() { l.full[0].platform() } else { l.split[0].platform() } }
+
+fn Line.addresses(l: Line) -> Vec<str> { if l.is_full() { l.full[0].addresses() } else { l.split[0].addresses() } }
+
+fn Line.wait(l: Line) fails { jade.internal.jicp.Closed } { if l.is_full() { l.full[0].wait()? } else { l.split[0].wait()? } }
+
+fn Line.call(l: Line, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command fails { jade.internal.jicp.Closed, jade.acl.Bad } {
+    if l.is_full() { l.full[0].call(command)? } else { l.split[0].call(command)? }
+}
+
+fn Line.run(l: Line) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.internal.jicp.Ended } {
+    if l.is_full() { l.full[0].run()? } else { l.split[0].run()? }
+}
+
+/// 通常のコンテナーの、待ち受ける口。
+pub struct Door {
+    /// 待ち受ける住所。ポートに0は使えない。ほかのコンテナーに教えるため。
+    pub listen: std.sys.SocketAddr
+    /// ほかのコンテナーから届く、この端末の名前か住所。省くと`listen`の住所。
+    pub host: str = ""
+    /// コンテナーの名前。省くか、もう使われていると、メインコンテナーが決める。
+    pub name: str = ""
+}
+
+/// 通常のコンテナーを作る。BackEndを挟まず、ほかのコンテナーと直接やり取りする。
+///
+/// メインコンテナーとほかのコンテナーのすべてから、`at`に届くこと。だれがつないできたかは確かめないので、信用できる
+/// ネットワークだけで待ち受けること。[[Config]]の`addr`と`others`は、メインコンテナーと、その予備にする。
+/// `drop_down_ms`は使わない。
+pub fn Container.full(config: Config, at: Door) -> Container {
+    let host = if at.host.len() > 0 { at.host.clone() } else { "${at.listen.ip()}" }
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone() }
+    assemble(config, move Line.of_full(jade.internal.peer.Member.new(settings)))
+}

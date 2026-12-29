@@ -1,0 +1,116 @@
+/// メッセージの配達。
+///
+/// 宛先の居場所をメインコンテナーに尋ね、そのコンテナーへ直接届ける。届かなければ、AMSの名前の`FAILURE`を
+/// 送り主に返す。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.messaging.MessagingService, TopicTable).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 覚えておく居場所の数。
+priv const KNOWN_MAX: u64 = 1000
+
+/// `x`を、`done`のほかの宛先へ届ける。自分のコンテナーの宛先へも、頼みとして回す。
+fn Member.send(m: Member, x: jade.acl.Message, done: Vec<str>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    for to in x.receivers {
+        if done.any({ d => d == to.name }) { continue }
+        if !std.text.ends_with(to.name, "@TOPIC_") {
+            m.carry(x, to)
+            continue
+        }
+        let quiet = x.clone()
+        // 購読しているだけの相手に届かなくても、送り主には知らせない。
+        quiet.properties.push(jade.acl.Property { key: "JADE-ignore-failure", value: "true" })
+        for who in m.interested(to.local_name()) { m.carry(quiet, who) }
+    }
+}
+
+/// トピックの名前は`.`で区切る。`a.*`で購読すると、`a`と、`a.`で始まるものがすべて届く。
+fn matches(wanted: str, topic: str) -> bool {
+    if wanted == topic || wanted == "*" { return true }
+    let head = std.text.strip_suffix(wanted, ".*") catch { std.NotFound {} => return false }
+    topic == head || std.text.starts_with(topic, "$head.")
+}
+
+priv fn Member.interested(m: Member, topic: str) -> Vec<jade.acl.Aid> {
+    m.see { mut s =>
+        let out: Vec<jade.acl.Aid> = []
+        for x in s.subscriptions { if matches(x.topic, topic) && !out.any({ a => a.name == x.agent.name }) { out.push(x.agent.clone()) } }
+        out
+    }
+}
+
+priv fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let platform = m.platform()
+    let why = try {
+        if std.text.ends_with(to.name, "@$platform") { m.deliver(x, to)? } else { m.route(x, to)? }
+        return
+    } catch {
+        Refused { message, .. } => "Agent not found: $message",
+        jade.wire.Broken { what } => "Agent unreachable: $what",
+        jade.acl.Bad { what } => "Service error: $what",
+    }
+    std.Log.warn("cannot deliver a message to ${to.name}: $why")
+    if bounce(platform, x, to, why) is .Some(f) && f.receivers.len() > 0 { m.keep(f.receivers[0].local_name(), f) }
+}
+
+/// 自分のコンテナーの`name`へ。
+priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
+    m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(name.clone())] })
+}
+
+priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
+    let order = Order { service: MESSAGING, name: "1", params: [.Id(from), .Parcel(wrap(x)?), .Id(to.clone())] }
+    let before = m.see { mut s => if (try s.known.get(to.name)) is .Ok(n) { Option.Some(n.clone()) } else { Option<Node>.None } }
+    if before is .Some(n) {
+        let sent = try {
+            let _ = m.order(n, order)?
+            true
+        } catch { jade.wire.Broken { .. } | Refused { .. } => false, _ => ? }
+        if sent { return }
+        // 移ったのかもしれないので、尋ね直す。
+        m.see { mut s => let _ = s.known.remove(to.name) }
+    }
+    let place = m.order_main(Order { service: MESSAGING, name: "3", params: [.Id(to.clone())] })?
+    let .Place { name, .. } = place else { fail Refused { class: "jade.core.NotFoundException", message: to.name.clone() } }
+    if m.see({ mut s => s.name == name }) {
+        m.keep(to.local_name(), x)
+        return
+    }
+    let .Some(node) = m.find(MESSAGING, name)? else { fail jade.wire.Broken { what: "no container $name" } }
+    let _ = m.order(node, order)?
+    m.see { mut s =>
+        if s.known.len() >= KNOWN_MAX { s.known = Map.new() }
+        let _ = s.known.put(to.name.clone(), node.clone())
+    }
+}
+
+/// よそのプラットフォームへは、その住所を扱えるMTPを持つコンテナーに頼む。
+priv fn Member.route(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    if to.addresses.len() == 0 { fail jade.wire.Broken { what: "no address in the receiver" } }
+    let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
+    if from.addresses.len() == 0 { from.addresses = m.addresses() }
+    let (envelope, payload) = seal(x, from, to, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    let last = "no route to ${to.addresses[0]}"
+    for address in to.addresses {
+        let scheme = if (try std.text.split_once(address, ":")) is .Ok(kv) { kv.before.clone() } else { "" }
+        let carrier = m.see { mut s => 
+            let at = s.routes.find_index({ r => r.mtp.protocols.any({ p => std.text.eq_ignore_ascii_case(p, scheme) }) })
+            if at is .Some(i) { Option.Some(s.routes[i].container.clone()) } else { Option<str>.None }
+        }
+        let .Some(container) = carrier else { continue }
+        let .Some(node) = m.find(MESSAGING, container)? else { continue }
+        let order = Order { service: MESSAGING, name: "2", params: [.Envelope(envelope.clone()), .Bytes(payload.clone()), .Id(to.clone()), .Text(address.clone())] }
+        try {
+            let _ = m.order(node, order)?
+            return
+        } catch {
+            Refused { message, .. } => last = message,
+            jade.wire.Broken { what } => last = what,
+            _ => ?,
+        }
+    }
+    fail jade.wire.Broken { what: last }
+}

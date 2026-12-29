@@ -32,6 +32,12 @@ pub shareable service Wire default Tcp {
     /// 届くまで待ち、読めた分を`buf`の後ろに足す。相手が閉じていたら0。
     fn recv(c: Conn, mut buf: std.bytes.Bytes) -> u64 fails { Broken }
     fn close(move c: Conn)
+    /// `addr`で待ち受ける。閉じるのは[[Wire.close]]。待ち受けのない層では失敗する。
+    fn listen(_addr: std.sys.SocketAddr) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
+    /// `door`への、次の接続を待つ。
+    fn accept(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
+    /// `host`の住所。住所そのものも受け付ける。
+    fn resolve(host: str) -> std.sys.IpAddr from {} fails { Broken } { literal(host)? }
 }
 
 /// 1度に読む長さ。
@@ -46,7 +52,11 @@ pub fn dial(addr: std.sys.SocketAddr, limit_ms: u64) -> std.os.Fd needs { std.sy
     std.sys.Net.connect(addr, .Some(limit)) catch { e => fail broken(e) }
 }
 
-pub layer Tcp: Wire needs { std.sys.Net } {
+priv fn literal(host: str) -> std.sys.IpAddr from {} fails { Broken } {
+    std.sys.IpAddr.parse(host) catch { _ => fail Broken { what: "cannot resolve $host" } }
+}
+
+pub layer Tcp: Wire needs { std.sys.Net, std.sys.Dns } {
     fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> Conn fails { Broken } { Conn.new(dial(addr, limit_ms)?, 0) }
     fn send(c: Conn, data: [u8]) fails { Broken } {
         std.sys.Net.send(c.fd, data) catch { e => fail broken(e) }
@@ -55,4 +65,13 @@ pub layer Tcp: Wire needs { std.sys.Net } {
         std.sys.Net.recv_upto(c.fd, mut buf, READ_MAX) catch { e => fail broken(e) }
     }
     fn close(move c: Conn) { std.sys.Net.close_quiet(Conn.into_fd(move c)) }
+    fn listen(addr: std.sys.SocketAddr) -> Conn fails { Broken } {
+        Conn.new(std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch { e => fail broken(e) }, 0)
+    }
+    fn accept(door: Conn) -> Conn fails { Broken } { Conn.new(std.sys.Net.accept(door.fd) catch { e => fail broken(e) }, 0) }
+    fn resolve(host: str) -> std.sys.IpAddr fails { Broken } {
+        let found = std.sys.Dns.resolve(host) catch { _ => fail Broken { what: "cannot resolve $host" } }
+        if found.len() == 0 { fail Broken { what: "cannot resolve $host" } }
+        literal(found[0])?
+    }
 }

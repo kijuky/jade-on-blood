@@ -1,0 +1,66 @@
+/// JADEのコンテナーへ、Javaの例外の形で返す断り。
+///
+/// JADEは例外のクラスで動きを変えるので、本物のクラスの名前と番号（serialVersionUID）を名乗る。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.NotFoundException, NameClashException).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 命令の相手がいない、またはできない。
+fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception("jade.core.NotFoundException", 0x709f9291ef854647, what)? }
+
+priv fn exception(class: str, version: u64, message: str) -> Value fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"\xac\xed\x00\x05\x73")
+    describe(mut out, class, version, 0)?
+    out.push_byte(0x78)
+    describe(mut out, "java.lang.Exception", 0xd0fd1f3e1a3b1cc4, 0)?
+    out.push_byte(0x78)
+    describe(mut out, "java.lang.Throwable", 0xd5c635273977b8cb, 1)?
+    out.push_byte('L')
+    jade.internal.bytes.put_utf(mut out, "detailMessage")?
+    put_string(mut out, "Ljava/lang/String;")?
+    // 項目の定義の終わりと、親クラスのないこと。
+    out.push_bytes(b"\x78\x70")
+    put_string(mut out, message)?
+    .Java(std.bytes.Bytes.into_vec(move out))
+}
+
+/// クラスの名前、番号、項目の数。
+priv fn describe(mut out: std.bytes.Bytes, class: str, version: u64, fields: u16) fails { jade.acl.Bad } {
+    out.push_byte(0x72)
+    jade.internal.bytes.put_utf(mut out, class)?
+    out.push_u64_be(version)
+    out.push_byte(0x02)
+    out.push_u16_be(fields)
+}
+
+priv fn put_string(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+    out.push_byte(0x74)
+    jade.internal.bytes.put_utf(mut out, s)?
+}
+
+/// 相手が断ったわけ。
+@derive(std.Eq, std.Show)
+pub struct Refused { pub class: str, pub message: str }
+
+/// 返事が例外なら、断られたことにする。
+fn accepted(x: Value) -> Value fails { Refused, jade.acl.Bad } {
+    let .Java(bytes) = x else { return x.clone() }
+    let d = jade.java.read(bytes)?
+    let class = d.class_name(d.root())
+    let message = match d.field(d.root(), "detailMessage") { .Some(v) => d.text(v) ?? "", .None => "" }
+    if class.len() == 0 { return x.clone() }
+    fail Refused { class, message }
+}
+
+/// エージェントを作る命令の、引数の並び（`Object[]`）。文字列でないものは、空文字列にする。
+fn arguments(x: Value) -> Vec<str> {
+    let .Java(bytes) = x else { return [] }
+    let read: Option<jade.java.Document> = try jade.java.read(bytes)
+    let .Some(d) = read else { return [] }
+    let out: Vec<str> = []
+    for v in d.items(d.root()) ?? [] { out.push(d.text(v) ?? "") }
+    out
+}

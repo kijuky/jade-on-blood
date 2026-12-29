@@ -16,7 +16,7 @@ pub linear struct Agent {
 
 /// `name`で登録する。まだつながっていなければ、つながるまで待つ。
 pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected, Refused, jade.acl.Bad } {
-    c.link.wait() catch { jade.internal.jicp.Closed {} => fail Disconnected {} }
+    c.line.wait() catch { jade.internal.jicp.Closed {} => fail Disconnected {} }
     let inbox = std.sync.Channel.new<jade.acl.Message>(0)
     errdefer std.sync.Channel.release(move inbox)
     let sink = inbox.sink()
@@ -73,17 +73,21 @@ priv fn release_agent(move a: Agent) {
 
 /// `m`を送る。送り主が空なら`from`、`@`のない宛先は同じプラットフォームのエージェントとみなす。
 ///
-/// 同じコンテナーの中の宛先には、ここで届ける。BackEndは、そういう宛先へは届け返さない。
+/// 同じコンテナーの中の宛先には、ここで届ける。通常のコンテナーでは、ほかの宛先へも届け終えるまで戻らない。
+/// 届かなければ、AMSの名前の`FAILURE`が`from`に届く。
 pub fn Container.send(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
     let platform = c.platform()
     let out = jade.internal.jicp.addressed(platform, from.aid, m)
-    let remote = false
+    let done: Vec<str> = []
     for to in out.receivers {
         let name = to.local_name()
-        if to.name != "$name@$platform" || !deliver(c, name, out) { remote = true }
+        if to.name == "$name@$platform" && deliver(c, name, out) { done.push(to.name.clone()) }
     }
-    if !remote { return }
-    let _ = call(c, jade.internal.jicp.message_out(from.aid.local_name(), out))?
+    if done.len() == out.receivers.len() { return }
+    let command = jade.internal.jicp.message_out(from.aid.local_name(), out)
+    // BackEndは届け返さないので、教えなくてよい。
+    if c.line.is_full() { command.params.push(.Texts(done)) }
+    let _ = call(c, command)?
 }
 
 /// `name`の届け先に置く。いなければ`false`。

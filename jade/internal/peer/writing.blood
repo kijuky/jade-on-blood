@@ -1,0 +1,199 @@
+/// 値をバイト列にする。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.DeliverableDataOutputStream).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// JADEの側で、コンテナーを指すクラス。
+priv const NODE_STUB: str = "jade.imtp.leap.NodeStub"
+
+fn Call.encode(c: Call) -> Vec<u8> fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(c.code)
+    out.push_u32_be(c.object)
+    put_values(mut out, c.params)?
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn put_values(mut out: std.bytes.Bytes, xs: Vec<Value>) fails { jade.acl.Bad } {
+    out.push_u32_be(xs.len().to_u32())
+    for x in xs { put_value(mut out, x)? }
+}
+
+/// 値があることと、種類の番号。
+priv fn mark(mut out: std.bytes.Bytes, kind: u8) {
+    jade.internal.bytes.put_bool(mut out, true)
+    out.push_byte(kind)
+}
+
+priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
+    match x {
+        .Null | .Other => jade.internal.bytes.put_bool(mut out, false),
+        .Id(a) => {
+            mark(mut out, 1)
+            jade.internal.jicp.put_aid(a, mut out)?
+        },
+        .Flag(b) => {
+            mark(mut out, 3)
+            jade.internal.bytes.put_bool(mut out, b)
+        },
+        .Place { name, host } => {
+            mark(mut out, 5)
+            put_pair(mut out, name, host)?
+        },
+        .Int(n) => {
+            mark(mut out, 9)
+            out.push_u32_be(n)
+        },
+        .Newcomer { node, host } => {
+            mark(mut out, 10)
+            put_newcomer(mut out, node, host)?
+        },
+        .Text(s) => {
+            mark(mut out, 11)
+            jade.internal.bytes.put_utf(mut out, s)?
+        },
+        .Texts(xs) => {
+            mark(mut out, 12)
+            put_texts(mut out, xs)?
+        },
+        .Many(xs) => {
+            mark(mut out, 13)
+            put_values(mut out, xs)?
+        },
+        .Mtp(m) => {
+            mark(mut out, 14)
+            put_pair(mut out, m.name, m.class)?
+            put_some_texts(mut out, m.addresses)?
+            put_some_texts(mut out, m.protocols)?
+        },
+        .Node(n) => {
+            mark(mut out, 15)
+            put_node(mut out, n)?
+        },
+        .Envelope(e) => {
+            mark(mut out, 17)
+            put_envelope(mut out, e)?
+        },
+        .Bytes(b) => {
+            mark(mut out, 19)
+            put_bytes(mut out, b)
+        },
+        .Spot(s) => put_spot(mut out, s)?,
+        .Order(o) => {
+            mark(mut out, 28)
+            put_order(mut out, o)?
+        },
+        .Java(b) => {
+            mark(mut out, 31)
+            put_bytes(mut out, b)
+        },
+        .Service { name } => {
+            mark(mut out, 32)
+            put_pair(mut out, name, "${name}Service")?
+        },
+        .Slice { proxy, node } => {
+            mark(mut out, 36)
+            jade.internal.bytes.put_utf(mut out, proxy)?
+            jade.internal.bytes.put_bool(mut out, node is .Some(_))
+            if node is .Some(n) { put_node(mut out, n)? }
+        },
+        .Parcel(p) => {
+            mark(mut out, 35)
+            put_parcel(mut out, p)?
+        },
+        .Parcels(ps) => {
+            mark(mut out, 37)
+            out.push_u32_be(ps.len().to_u32())
+            for p in ps {
+                // 送り主。受け手は、メッセージの中のものを使う。
+                jade.internal.jicp.put_aid(jade.acl.Aid.of(""), mut out)?
+                put_parcel(mut out, p)?
+            }
+        },
+    }
+}
+
+priv fn put_pair(mut out: std.bytes.Bytes, a: str, b: str) fails { jade.acl.Bad } {
+    jade.internal.bytes.put_utf(mut out, a)?
+    jade.internal.bytes.put_utf(mut out, b)?
+}
+
+/// なくてもよい文字列。
+priv fn put_text(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+    jade.internal.bytes.put_bool(mut out, true)
+    jade.internal.bytes.put_utf(mut out, s)?
+}
+
+priv fn put_texts(mut out: std.bytes.Bytes, xs: Vec<str>) fails { jade.acl.Bad } {
+    out.push_u32_be(xs.len().to_u32())
+    for x in xs { put_text(mut out, x)? }
+}
+
+priv fn put_some_texts(mut out: std.bytes.Bytes, xs: Vec<str>) fails { jade.acl.Bad } {
+    jade.internal.bytes.put_bool(mut out, true)
+    put_texts(mut out, xs)?
+}
+
+priv fn put_bytes(mut out: std.bytes.Bytes, b: Vec<u8>) {
+    out.push_u32_be(b.len().to_u32())
+    out.push_bytes(b)
+}
+
+priv fn put_spot(mut out: std.bytes.Bytes, s: Spot) fails { jade.acl.Bad } {
+    mark(mut out, 22)
+    for part in ["jicp", s.host.clone(), "${s.port}"] { put_text(mut out, part)? }
+    // ファイル名と、その中の位置。
+    for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
+}
+
+priv fn put_node(mut out: std.bytes.Bytes, n: Node) fails { jade.acl.Bad } {
+    put_text(mut out, n.name)?
+    // プラットフォームの管理は、兼ねない。
+    jade.internal.bytes.put_bool(mut out, false)
+    jade.internal.bytes.put_utf(mut out, NODE_STUB)?
+    out.push_u32_be(n.id)
+    put_text(mut out, n.platform)?
+    out.push_u32_be(n.spots.len().to_u32())
+    for s in n.spots { put_spot(mut out, s)? }
+}
+
+priv fn put_newcomer(mut out: std.bytes.Bytes, n: Node, host: str) fails { jade.acl.Bad } {
+    put_node(mut out, n)?
+    jade.internal.bytes.put_bool(mut out, true)
+    put_pair(mut out, n.name, host)?
+    // 親のコンテナー、利用者の名前、合言葉、役、持ち主、その証明。どれもない。
+    for _i in 0..6 { jade.internal.bytes.put_bool(mut out, false) }
+}
+
+priv fn put_order(mut out: std.bytes.Bytes, o: Order) fails { jade.acl.Bad } {
+    put_pair(mut out, o.name, o.service)?
+    // やり取りの決まり、頼んだ利用者、その証明は、どれもない。
+    jade.internal.bytes.put_bool(mut out, false)
+    put_values(mut out, o.params)?
+    for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
+}
+
+priv fn put_parcel(mut out: std.bytes.Bytes, p: Parcel) fails { jade.acl.Bad } {
+    put_bytes(mut out, p.payload)
+    put_value(mut out, if p.envelope is .Some(e) { .Envelope(e.clone()) } else { .Null })?
+    // AMSからの失敗の知らせか、追うための番号。
+    for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
+}
+
+priv fn put_envelope(mut out: std.bytes.Bytes, e: Envelope) fails { jade.acl.Bad } {
+    jade.internal.jicp.put_aids(mut out, e.to)?
+    jade.internal.bytes.put_bool(mut out, e.from is .Some(_))
+    if e.from is .Some(a) { jade.internal.jicp.put_aid(a, mut out)? }
+    // 覚え書き。
+    jade.internal.bytes.put_bool(mut out, false)
+    put_text(mut out, e.representation)?
+    out.push_u64_be(e.length)
+    put_text(mut out, e.encoding)?
+    jade.internal.bytes.put_bool(mut out, true)
+    out.push_u64_be(e.date)
+    jade.internal.jicp.put_aids(mut out, e.to)?
+    // 途中で受け取った記録と、独自の項目。
+    for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
+}

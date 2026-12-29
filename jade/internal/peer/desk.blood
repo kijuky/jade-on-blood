@@ -1,0 +1,98 @@
+/// メインコンテナーとほかのコンテナーからの、命令の受け付け。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPServer, jade.imtp.leap.NodeSkel).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 同時に相手をする接続の数。超えたら、1つ答えるごとに切る。
+priv const CROWD: u64 = 200
+
+/// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。
+fn Member.receive_all(m: Member, door: jade.wire.Conn) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let knocks = std.sync.Channel.new<jade.wire.Conn>(0)
+    defer std.sync.Channel.close_drain(move knocks) { move c => jade.wire.Wire.close(move c) }
+    scope {
+        let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while !std.tasks.scope_cancelled() {
+            let conn = jade.wire.Wire.accept(door) catch {
+                jade.wire.Broken { .. } => {
+                    std.tasks.sleep(std.time.millis(100)) catch { std.tasks.Cancelled {} => break }
+                    continue
+                },
+            }
+            if move knocks.send(move conn) is .Err(e) {
+                match move e { .Full { item } | .Closed { item } => jade.wire.Wire.close(move item) }
+                break
+            }
+            let crowded = lives.len() >= CROWD
+            lives.push_linear(fork { m.attend(knocks, crowded) })
+            while lives.find_index({ t => std.tasks.Task.is_finished(t) }) is .Some(at) {
+                if Vec.try_remove(mut lives, at) is .Some(t) { std.tasks.Task.join_ok(move t) }
+            }
+        }
+        Vec.drain_with(move lives) { move t => std.tasks.Task.cancel(move t) }
+    }
+}
+
+priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowded: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let conn = knocks.recv() catch { std.sync.ChannelClosed {} => return }
+    defer jade.wire.Wire.close(move conn)
+    let buf = std.bytes.Bytes.new()
+    try {
+        loop {
+            let p = jade.internal.jicp.receive(conn, mut buf)?
+            let last = crowded || p.has(jade.internal.jicp.TERMINATED)
+            let reply = m.answer(p)?
+            if last { reply.flags = jade.internal.jicp.TERMINATED }
+            jade.internal.jicp.transmit(conn, reply)?
+            if last { break }
+        }
+    } catch {
+        // 相手は、使わなくなった接続を黙って切る。
+        jade.wire.Broken { .. } => return,
+        jade.acl.Bad { what } => std.Log.warn("cannot read a command: $what"),
+    }
+}
+
+priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    if p.kind != jade.internal.jicp.COMMAND {
+        return jade.internal.jicp.Packet { kind: jade.internal.jicp.ERROR, data: .Some(std.bytes.of_str("only commands are served here")) }
+    }
+    let done = try {
+        let call = Call.decode(p.data ?? [])?
+        if call.object == m.id() { m.serve(call)? } else { failure("No skeleton for object-id ${call.object}") }
+    } catch {
+        jade.acl.Bad { what } => {
+            std.Log.warn("refused a command: $what")
+            failure(what)
+        },
+    }
+    jade.internal.jicp.Packet { kind: jade.internal.jicp.RESPONSE, data: .Some(done.encode()?) }
+}
+
+priv fn failure(what: str) -> Call {
+    Call { code: ERROR, object: 0, params: [.Text("jade.imtp.leap.DispatcherException"), .Text(what.clone())] }
+}
+
+priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    match call.code {
+        ACCEPT => {
+            let .Order(o) = call.first() else { fail jade.acl.Bad { what: "no command to accept" } }
+            ok(m.obey(o)?)
+        },
+        // メインコンテナーは、これが返るまでを、生きている印とみなす。
+        PING_BLOCKING => ok(.Flag(m.gone.wait_cancel(.Some(m.settings.link.keep_alive_ms * 1_000_000)))),
+        PING => ok(.Flag(m.gone.is_set())),
+        INTERRUPT => ok(.Null),
+        EXIT_NODE => {
+            m.stop()
+            ok(.Null)
+        },
+        MANAGER_DEAD => {
+            if call.params.len() >= 2 && call.params[0] is .Text(dead) && call.params[1] is .Text(now) { let _ = m.signals.send(.Succeeded { dead: dead.clone(), now: now.clone() }) }
+            ok(.Null)
+        },
+        code => failure("unknown command $code"),
+    }
+}

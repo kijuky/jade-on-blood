@@ -1,0 +1,101 @@
+/// ほかのコンテナーからの、サービスへの命令に応える。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.management.AgentManagementSlice, jade.core.messaging.MessagingSlice,
+/// TopicManagementSlice).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// エージェントの状態の番号。
+priv const ACTIVE: u32 = 2
+priv const SUSPENDED: u32 = 4
+
+fn Member.obey(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    match o.service {
+        s if s == MANAGEMENT => m.manage_agent(o)?,
+        s if s == MESSAGING => m.pass_on(o)?,
+        s if s == TOPICS => {
+            if o.params.len() >= 2 && o.params[0] is .Id(agent) && o.params[1] is .Id(topic) { m.note_topic(agent, topic, o.name == "R") }
+            .Null
+        },
+        _ => unable(o)?,
+    }
+}
+
+priv fn unable(o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+    std.Log.warn("refused ${o.service} ${o.name}")
+    not_found("${o.service} ${o.name} is not supported by jade-on-blood")?
+}
+
+priv fn id_at(o: Order, i: u64) -> str {
+    if i < o.params.len() && o.params[i] is .Id(a) { a.local_name() } else { "" }
+}
+
+/// コンテナーを動かす仕事に頼み、断られたらJADEの例外にする。
+priv fn Member.request(m: Member, code: u8, params: Vec<jade.internal.jicp.Param>) -> Value fails { jade.acl.Bad } {
+    let reply = m.ask(jade.internal.jicp.Command { code, params: params.clone() })
+    if reply.code == jade.internal.jicp.OK { return .Null }
+    not_found(jade.internal.jicp.text_at(reply.params, 2))?
+}
+
+priv fn Member.manage_agent(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    let name = id_at(o, 0)
+    match o.name {
+        "1" => {
+            let class = if o.params.len() > 1 && o.params[1] is .Text(s) { s.clone() } else { "" }
+            let args = if o.params.len() > 2 { arguments(o.params[2]) } else { [] }
+            m.request(jade.internal.jicp.CREATE_AGENT, [.Text(name), .Text(class), .Texts(args)])?
+        },
+        "2" => {
+            let done = m.request(jade.internal.jicp.KILL_AGENT, [.Text(name.clone())])?
+            // 消えたことは、消した側から知らせる。
+            if done is .Null { m.bury(name) catch { _ => std.Log.warn("cannot tell that $name is dead") } }
+            done
+        },
+        "3" => {
+            let state = if o.params.len() > 1 && o.params[1] is .Int(n) { n } else { 0 }
+            match state {
+                SUSPENDED => m.request(jade.internal.jicp.SUSPEND_AGENT, [.Text(name)])?,
+                ACTIVE => m.request(jade.internal.jicp.RESUME_AGENT, [.Text(name)])?,
+                _ => unable(o)?,
+            }
+        },
+        "8" => {
+            m.stop()
+            .Null
+        },
+        _ => unable(o)?,
+    }
+}
+
+priv fn Member.pass_on(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+    match o.name {
+        "1" => {
+            let parcels: Vec<Parcel> = if o.params.len() < 2 { [] } else { match o.params[1] { .Parcel(p) => [p.clone()], .Parcels(ps) => ps.clone(), _ => [] } }
+            let name = id_at(o, 2)
+            for p in parcels {
+                // 読めないものは、何度送られても読めない。
+                let text = p.open() catch { jade.acl.Bad { what } => {
+                    std.Log.warn("dropped a message to $name: $what")
+                    continue
+                } }
+                let done = m.request(jade.internal.jicp.MESSAGE_IN, [.Acl(text), .Text(name.clone())])?
+                if !(done is .Null) { return done }
+            }
+            .Null
+        },
+        "8" | "9" => {
+            if o.params.len() >= 2 && o.params[0] is .Mtp(mtp) && o.params[1] is .Text(container) {
+                let route = Route { mtp: mtp.clone(), container: container.clone() }
+                m.see { mut s =>
+                    s.routes.retain({ r => r != route })
+                    if o.name == "8" { s.routes.push(route.clone()) }
+                }
+            }
+            .Null
+        },
+        // 別名の知らせ。居場所はメインコンテナーに尋ねるので、覚えなくてよい。
+        "10" | "11" | "12" | "13" => .Null,
+        _ => unable(o)?,
+    }
+}

@@ -1,0 +1,178 @@
+/// バイト列から値を読む。
+///
+/// 値には長さがないので、知らない種類が1つでもあれば、その先は読めない。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.DeliverableDataInputStream).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 入れ子をたどる深さの上限。壊れた入力でスタックを使い切らないため。
+priv const DEPTH: u64 = 16
+
+fn Call.decode(bytes: [u8]) -> Call fails { jade.acl.Bad } {
+    let r = std.bytes.Reader.new(bytes)
+    let code = jade.internal.bytes.get_u32(mut r)?
+    let object = jade.internal.bytes.get_u32(mut r)?
+    Call { code, object, params: get_values(mut r, 0)? }
+}
+
+/// 数えてから並ぶもの。残りの長さより多くは、あるはずがない。
+priv fn get_count(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
+    let n = jade.internal.bytes.get_u32(mut r)?.to_u64()
+    if n > r.remaining() { fail jade.acl.Bad { what: "too many items" } }
+    n
+}
+
+priv fn get_values(mut r: std.bytes.Reader, depth: u64) -> Vec<Value> fails { jade.acl.Bad } {
+    let out: Vec<Value> = []
+    for _i in 0..get_count(mut r)? { out.push(get_value(mut r, depth)?) }
+    out
+}
+
+priv fn get_value(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    if depth > DEPTH { fail jade.acl.Bad { what: "values nested too deeply" } }
+    if !jade.internal.bytes.get_bool(mut r)? { return .Null }
+    match jade.internal.bytes.get_u8(mut r)? {
+        1 => .Id(jade.internal.jicp.get_aid(mut r)?),
+        3 => .Flag(jade.internal.bytes.get_bool(mut r)?),
+        5 => {
+            let name = jade.internal.bytes.get_utf(mut r)?
+            .Place { name, host: jade.internal.bytes.get_utf(mut r)? }
+        },
+        7 => {
+            let _ = jade.internal.bytes.get_u64(mut r)?
+            .Other
+        },
+        9 => .Int(jade.internal.bytes.get_u32(mut r)?),
+        11 => .Text(jade.internal.bytes.get_utf(mut r)?),
+        12 => .Texts(get_texts(mut r)?),
+        13 | 18 => .Many(get_values(mut r, depth + 1)?),
+        14 => .Mtp(get_mtp(mut r)?),
+        15 => .Node(get_node(mut r, depth)?),
+        17 => .Envelope(get_envelope(mut r, depth)?),
+        19 => .Bytes(get_bytes(mut r)?),
+        21 => {
+            get_received(mut r)?
+            .Other
+        },
+        22 | 23 => .Spot(get_spot(mut r)?),
+        28 => .Order(get_order(mut r, depth)?),
+        31 => .Java(get_bytes(mut r)?),
+        32 => {
+            let name = jade.internal.bytes.get_utf(mut r)?
+            let _ = jade.internal.bytes.get_utf(mut r)?
+            .Service { name }
+        },
+        33 | 36 => {
+            let proxy = jade.internal.bytes.get_utf(mut r)?
+            let node: Option<Node> = if jade.internal.bytes.get_bool(mut r)? { .Some(get_node(mut r, depth)?) } else { .None }
+            .Slice { proxy, node }
+        },
+        35 => .Parcel(get_parcel(mut r, depth)?),
+        37 => .Parcels(get_parcels(mut r, depth)?),
+        kind => fail jade.acl.Bad { what: "unknown value kind $kind" },
+    }
+}
+
+/// なければ空文字列。
+priv fn get_text(mut r: std.bytes.Reader) -> str fails { jade.acl.Bad } {
+    if jade.internal.bytes.get_bool(mut r)? { jade.internal.bytes.get_utf(mut r)? } else { "" }
+}
+
+priv fn get_texts(mut r: std.bytes.Reader) -> Vec<str> fails { jade.acl.Bad } {
+    let out: Vec<str> = []
+    for _i in 0..get_count(mut r)? { out.push(get_text(mut r)?) }
+    out
+}
+
+priv fn get_some_texts(mut r: std.bytes.Reader) -> Vec<str> fails { jade.acl.Bad } {
+    if jade.internal.bytes.get_bool(mut r)? { get_texts(mut r)? } else { [] }
+}
+
+priv fn get_bytes(mut r: std.bytes.Reader) -> Vec<u8> fails { jade.acl.Bad } {
+    let n = jade.internal.bytes.get_u32(mut r)?.to_u64()
+    jade.internal.bytes.get_bytes(mut r, n)?
+}
+
+priv fn get_mtp(mut r: std.bytes.Reader) -> Mtp fails { jade.acl.Bad } {
+    let name = jade.internal.bytes.get_utf(mut r)?
+    let class = jade.internal.bytes.get_utf(mut r)?
+    let addresses = get_some_texts(mut r)?
+    Mtp { name, class, addresses, protocols: get_some_texts(mut r)? }
+}
+
+priv fn get_spot(mut r: std.bytes.Reader) -> Spot fails { jade.acl.Bad } {
+    let _ = get_text(mut r)?
+    let host = get_text(mut r)?
+    let port = std.text.parse_u64(get_text(mut r)?) catch { _ => fail jade.acl.Bad { what: "bad port" } }
+    if port > 65535 { fail jade.acl.Bad { what: "bad port" } }
+    for _i in 0..2 { let _ = get_text(mut r)? }
+    Spot { host, port: port.to_u16() }
+}
+
+priv fn get_node(mut r: std.bytes.Reader, depth: u64) -> Node fails { jade.acl.Bad } {
+    let name = get_text(mut r)?
+    let _ = jade.internal.bytes.get_bool(mut r)?
+    let _ = jade.internal.bytes.get_utf(mut r)?
+    let id = jade.internal.bytes.get_u32(mut r)?
+    let platform = get_text(mut r)?
+    let spots: Vec<Spot> = []
+    for x in get_values(mut r, depth + 1)? { if x is .Spot(s) { spots.push(s.clone()) } }
+    Node { name, id, platform, spots }
+}
+
+priv fn get_order(mut r: std.bytes.Reader, depth: u64) -> Order fails { jade.acl.Bad } {
+    let name = jade.internal.bytes.get_utf(mut r)?
+    let service = jade.internal.bytes.get_utf(mut r)?
+    let _ = get_text(mut r)?
+    let params = get_values(mut r, depth + 1)?
+    for _i in 0..2 { let _ = get_value(mut r, depth + 1)? }
+    Order { service, name, params }
+}
+
+priv fn get_parcel(mut r: std.bytes.Reader, depth: u64) -> Parcel fails { jade.acl.Bad } {
+    let payload = get_bytes(mut r)?
+    let envelope: Option<Envelope> = if get_value(mut r, depth + 1)? is .Envelope(e) { .Some(e.clone()) } else { .None }
+    let _ = jade.internal.bytes.get_bool(mut r)?
+    let _ = get_value(mut r, depth + 1)?
+    Parcel { payload, envelope }
+}
+
+priv fn get_parcels(mut r: std.bytes.Reader, depth: u64) -> Vec<Parcel> fails { jade.acl.Bad } {
+    let out: Vec<Parcel> = []
+    for _i in 0..get_count(mut r)? {
+        let _ = jade.internal.jicp.get_aid(mut r)?
+        out.push(get_parcel(mut r, depth)?)
+    }
+    out
+}
+
+/// なければ0。
+priv fn get_date(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
+    if jade.internal.bytes.get_bool(mut r)? { jade.internal.bytes.get_u64(mut r)? } else { 0 }
+}
+
+/// 途中のプラットフォームが受け取った記録。使わない。
+priv fn get_received(mut r: std.bytes.Reader) fails { jade.acl.Bad } {
+    for _i in 0..2 { let _ = get_text(mut r)? }
+    let _ = get_date(mut r)?
+    for _i in 0..2 { let _ = get_text(mut r)? }
+}
+
+priv fn get_envelope(mut r: std.bytes.Reader, depth: u64) -> Envelope fails { jade.acl.Bad } {
+    let to = jade.internal.jicp.get_aids(mut r)?
+    let from: Option<jade.acl.Aid> = if jade.internal.bytes.get_bool(mut r)? { .Some(jade.internal.jicp.get_aid(mut r)?) } else { .None }
+    let _ = get_text(mut r)?
+    let representation = get_text(mut r)?
+    let length = jade.internal.bytes.get_u64(mut r)?
+    let encoding = get_text(mut r)?
+    let date = get_date(mut r)?
+    let _ = jade.internal.jicp.get_aids(mut r)?
+    let _ = get_value(mut r, depth + 1)?
+    while jade.internal.bytes.get_bool(mut r)? {
+        let _ = get_text(mut r)?
+        let _ = get_value(mut r, depth + 1)?
+    }
+    Envelope { to, from, representation, encoding, length, date }
+}

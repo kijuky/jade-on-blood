@@ -20,6 +20,12 @@ priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails 
     (config, name)
 }
 
+/// 通常のコンテナーとして参加するときの、待ち受けるポート。
+priv fn door() -> std.sys.SocketAddr needs { std.sys.Env } fails { std.NotFound, std.Malformed, std.Overflow } {
+    let .Some(port) = std.sys.Env.var("JADE_LISTEN") else { fail std.NotFound {} }
+    std.sys.SocketAddr.localhost(std.text.parse_u64(port)?.to_u16())
+}
+
 priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
     match std.sys.Env.var(name) { .Some(s) => std.text.parse_u64(s)?, .None => default }
 }
@@ -33,7 +39,8 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
         return 2
     }
     if std.sys.Env.var("JADE_TWIN") is .Some(ports) { return run_twin(settings, who, ports) }
-    let c = jade.Container.new(settings)
+    let listen: Option<std.sys.SocketAddr> = try door()
+    let c = if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {
         let done = scope {

@@ -144,19 +144,51 @@ object Program {
       JadeOptions.secure(port)
     )
 
+  /** 別の JVM の、JADE の通常のコンテナーです。[[asker]] と同じエージェントが動きます。 */
+  def peer(port: Int, to: String, content: String): Program =
+    boot(
+      Nil,
+      Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
+        Seq("-local-host", "127.0.0.1") ++ agents(to, content)
+    )
+
+  private val replication =
+    Seq("Main", "Address").zip(Seq("Replication", "Notification")).map(
+      (what, how) => s"jade.core.replication.$what${how}Service"
+    )
+
+  private def withReplication(options: Seq[String]): Seq[String] =
+    options.map(option => {
+      if (option.contains("Service;")) (option +: replication).mkString(";")
+      else option
+    })
+
+  /** 予備を持てるメインコンテナーです。 */
+  def replicated(port: Int): Program =
+    boot(Nil, withReplication(JadeOptions.main(port)))
+
+  /** `main` の予備のメインコンテナーです。[[asker]] と同じエージェントが動きます。 */
+  def backup(port: Int, main: Int, to: String, content: String): Program =
+    boot(
+      Nil,
+      withReplication(JadeOptions.main(main)) ++
+        Seq("-backupmain", "-local-port", port.toString) ++ agents(to, content)
+    )
+
+  private def agents(to: String, content: String): Seq[String] =
+    Seq("-agents", s"asker:${classOf[Asker].getName}($to,$content)")
+
   private def asker(
       port: Int,
       to: String,
       content: String,
       javaOptions: Seq[String],
       jadeOptions: Seq[String]
-  ): Program = {
-    val agent = s"asker:${classOf[Asker].getName}($to,$content)"
+  ): Program =
     boot(
       javaOptions,
-      JadeOptions.main(port) ++ jadeOptions ++ Seq("-agents", agent)
+      JadeOptions.main(port) ++ jadeOptions ++ agents(to, content)
     )
-  }
 
   private def boot(javaOptions: Seq[String], options: Seq[String]): Program = {
     val java = s"${System.getProperty("java.home")}/bin/java"

@@ -1,0 +1,167 @@
+/// 本物のJADEのメインコンテナーに、通常のコンテナーとして参加する。
+///
+/// メインコンテナーとほかのコンテナーは、こちらの口へつなぎに来る。こちらからは、命令ごとに短い接続を張る。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.ServiceManagerImpl, jade.imtp.leap.LEAPIMTPManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+pub struct Settings {
+    pub link: jade.internal.jicp.Settings
+    /// 待ち受ける口。
+    pub listen: std.sys.SocketAddr
+    /// ほかのコンテナーに教える、この端末の名前。
+    pub host: str
+    /// 名乗る名前。空なら、メインコンテナーが決める。
+    pub name: str
+}
+
+/// コンテナーを動かす仕事への依頼。
+@derive(std.Eq)
+enum Signal {
+    /// メインコンテナーに知らせてから終える。
+    Stop,
+    /// メインコンテナーに忘れられていないかを、すぐに確かめる。
+    Doubt,
+    /// `dead`のメインコンテナーはもう使えない。代わりは`now`。同じなら、起動し直したもの。
+    Succeeded { dead: str, now: str },
+}
+
+/// 頼みごとと、その返事の入れ先。
+pub linear struct Ask {
+    pub command: jade.internal.jicp.Command
+    answer: std.sync.Sink<jade.internal.jicp.Command>
+}
+
+@derive(std.Eq)
+struct Subscription { agent: jade.acl.Aid, topic: str }
+
+/// ほかのプラットフォームへの口と、それのあるコンテナー。
+@derive(std.Eq)
+struct Route { mtp: Mtp, container: str }
+
+/// 覚えておくこと。
+struct State {
+    /// 口の中で、このコンテナーを見分ける番号。0はプラットフォームの管理のもの。
+    id: u32 = 0
+    /// 順に試すメインコンテナー。先頭が今のもの。
+    mains: Vec<std.sys.SocketAddr>
+    platform: str = ""
+    name: str = ""
+    /// メインコンテナーを指すもの。命令を送るたびに尋ねないように取っておく。
+    main: Option<Node> = .None
+    /// ここにいるエージェント。
+    agents: Vec<str> = []
+    /// 前に届いた、エージェントの居場所。
+    known: Map<str, Node>
+    routes: Vec<Route> = []
+    subscriptions: Vec<Subscription> = []
+}
+
+/// 使い終えたら[[Member.close]]する。
+pub struct Member {
+    settings: Settings
+    state: Mutex<State>
+    signals: std.sync.Channel<Signal>
+    /// ほかのコンテナーからの頼み。
+    asks: std.sync.Channel<Ask>
+    /// 自分のコンテナーからの頼み。
+    errands: std.sync.Channel<Ask>
+    /// 参加できた、または、もう参加できない知らせ。
+    joined: std.sync.WaitFlag
+    /// 参加をやめた知らせ。待たせていた生存の確認に答える。
+    gone: std.sync.WaitFlag
+}
+
+pub fn Member.new(settings: Settings) -> Member {
+    Member {
+        settings: settings.clone(),
+        state: Mutex.new(State { mains: settings.link.addrs.clone(), known: Map.new() }),
+        signals: std.sync.Channel.new<Signal>(0),
+        asks: std.sync.Channel.new<Ask>(0),
+        errands: std.sync.Channel.new<Ask>(0),
+        joined: std.sync.WaitFlag.new(),
+        gone: std.sync.WaitFlag.new(),
+    }
+}
+
+pub fn Member.close(move m: Member) {
+    let Member { settings: _, state, signals, asks, errands, joined, gone } = move m
+    let _ = Mutex.into_inner(move state)
+    std.sync.Channel.release(move signals)
+    std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
+    std.sync.Channel.close_drain(move errands) { move a => drop_ask(move a) }
+    std.sync.WaitFlag.close(move joined)
+    std.sync.WaitFlag.close(move gone)
+}
+
+fn drop_ask(move a: Ask) {
+    let Ask { answer, .. } = move a
+    std.sync.Sink.release(move answer)
+}
+
+fn Member.see<R>(m: Member, f: |mut State| -> R from { f }) -> R { m.state.with(f) }
+
+fn Member.id(m: Member) -> u32 { m.see { mut s => s.id } }
+
+pub fn Member.stop(m: Member) { let _ = m.signals.send(.Stop) }
+
+fn Member.doubt(m: Member) { let _ = m.signals.send(.Doubt) }
+
+pub fn Member.platform(m: Member) -> str { m.see { mut s => s.platform.clone() } }
+
+/// ほかのプラットフォームから届く住所。
+pub fn Member.addresses(m: Member) -> Vec<str> {
+    m.see { mut s =>
+        let out: Vec<str> = []
+        for r in s.routes { for a in r.mtp.addresses { if !out.any({ x => x == a }) { out.push(a.clone()) } } }
+        out
+    }
+}
+
+/// 参加できるまで待つ。もう参加できなければ`Closed`。
+pub fn Member.wait(m: Member) fails { jade.internal.jicp.Closed } {
+    if !m.joined.wait_cancel(.None) || m.signals.is_closed() { fail jade.internal.jicp.Closed {} }
+}
+
+/// ほかのコンテナーからの、次の頼みを待つ。[[Ask.answer]]で応える。
+pub fn Member.next_ask(m: Member) -> Ask fails { jade.internal.jicp.Closed } {
+    m.asks.recv() catch { std.sync.ChannelClosed {} => fail jade.internal.jicp.Closed {} }
+}
+
+pub fn Ask.answer(move a: Ask, reply: jade.internal.jicp.Command) {
+    let Ask { answer, .. } = move a
+    // 待っていなければ、返事は捨ててよい。
+    let _ = answer.send(reply.clone())
+    std.sync.Sink.release(move answer)
+}
+
+/// 分割コンテナーがBackEndへ送るのと同じコマンドを、メインコンテナーとの間で済ませてもらう。
+pub fn Member.call(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command fails { jade.internal.jicp.Closed } { hand(m.errands, command)? }
+
+/// コンテナーを動かす仕事に頼み、返事を待つ。
+fn Member.ask(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command {
+    hand(m.asks, command) catch { jade.internal.jicp.Closed {} => jade.internal.jicp.failed("jade.core.IMTPException", "shutting down") }
+}
+
+/// コンテナーを動かす仕事に頼むだけで、返事は待たない。
+fn Member.tell(m: Member, command: jade.internal.jicp.Command) {
+    let answer = std.sync.Channel.new<jade.internal.jicp.Command>(1)
+    put(m.asks, command, answer.sink())
+    std.sync.Channel.release(move answer)
+}
+
+priv fn hand(to: std.sync.Channel<Ask>, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command fails { jade.internal.jicp.Closed } {
+    let answer = std.sync.Channel.new<jade.internal.jicp.Command>(1)
+    defer std.sync.Channel.release(move answer)
+    put(to, command, answer.sink())
+    answer.recv() catch { std.sync.ChannelClosed {} => fail jade.internal.jicp.Closed {} }
+}
+
+priv fn put(to: std.sync.Channel<Ask>, command: jade.internal.jicp.Command, move answer: std.sync.Sink<jade.internal.jicp.Command>) {
+    match to.send(move Ask { command: command.clone(), answer: move answer }) {
+        .Ok(_) => (),
+        .Err(e) => match move e { .Full { item } | .Closed { item } => drop_ask(move item) },
+    }
+}

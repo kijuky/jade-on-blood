@@ -7,7 +7,7 @@
 /// 内容がJavaのオブジェクトなら、読んだものを返す。そのほかの依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
 ///
 ///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
-///     wait MS / nap MS
+///     wait MS / nap MS / kanji
 ///     df subscribe KIND / df unsubscribe
 ///     topic subscribe NAME / topic unsubscribe NAME / topic publish NAME TEXT
 namespace probe
@@ -165,6 +165,8 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
             }
             "done"
         },
+        // 依頼のほうで日本語を送ると、JADEがプラットフォームの間で落としてしまう。
+        "kanji" => "日本語😀",
         "wait" => {
             pause(word(words, 1))
             "done"

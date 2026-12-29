@@ -1,8 +1,8 @@
 # jade-on-blood
 
-[Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) の分割コンテナー（split container）の FrontEnd です。
+[Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) のコンテナーです。分割コンテナー（split container）の FrontEnd としても、通常のコンテナーとしても参加できます。
 端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。
-Linux の x86_64 では、平文でつなぐ見本の実行ファイルは約 750KB で、libc のほかに要るものはありません。
+Linux の x86_64 では、平文でつなぐ見本の実行ファイルは約 1.1MB で、libc のほかに要るものはありません。
 
 試作の段階です。
 
@@ -91,6 +91,28 @@ let config = jade.Config { addr, classes: ["example.Echo[version=1.2]"] }
 blood build echo_tcp.main -o build/echo_tcp
 build/echo_tcp 127.0.0.1 1099 blood
 ```
+
+## 通常のコンテナーとして参加する
+
+`Container.new` の代わりに `Container.full` で作ると、BackEnd を挟まず、通常のコンテナーとして参加します。エージェントの書き方は変わりません。
+
+```blood
+let c = jade.Container.full(jade.Config { addr }, jade.Door { listen, host: "agents.example.com", name: "blood" })
+```
+
+| | `Container.new`（分割コンテナー） | `Container.full`（通常のコンテナー） |
+|---|---|---|
+| 接続の向き | こちらからつなぐだけ | メインコンテナーとほかのコンテナーが、`listen` にもつなぎに来る |
+| メッセージの通り道 | いつもメインコンテナーの BackEnd を通る | 宛先のコンテナーへ直接届ける |
+| 接続が切れている間 | BackEnd がためておき、つなぎ直すと届く | 送る側が待ち、届かなければ失敗になる |
+| 送ったものが届かないとき | AMS から `FAILURE` が届く | 同じ |
+| メインコンテナーが起動し直したとき | BackEnd を作り直し、登録し直す | 参加し直し、登録し直す |
+| メインコンテナーの予備への引き継ぎ | `others` につなぎ直す | 予備からの知らせで、続きのまま移る |
+| 一時休止、TLS、`jade.replica` | 使える | 使えない |
+
+- つないできた相手を確かめる仕組みは、JADE と同じく、ありません。`listen` に届くだれもがエージェントを作ったり消したりできるので、信用できるネットワークだけで待ち受けてください
+- 送信は、宛先のコンテナーに届くまで戻りません。同時に進めるのは 8 つまでです
+- エージェントの移動（JADE の `AgentMobilityService`）には対応していません。Java のクラスを運ぶ仕組みのためです
 
 ## Java のオブジェクト
 
@@ -297,6 +319,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
 | 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
 | WebAssembly のエージェントと、その移動（`jade.wasm`） | できます。約束がまだ案なので、変わることがあります |
+| 通常のコンテナーとしての参加（`Container.full`） | できます。メインコンテナーにはなれません |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -317,7 +340,7 @@ FrontEnd の側からは避けられません。
 |---|---|---|
 | [`jade`](jade) | コンテナー、エージェント、DF、トピック | 使う人が依存する API |
 | [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
-| [`jade.wire`](jade/wire) | メインコンテナーとの 1 本の接続と、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
+| [`jade.wire`](jade/wire) | 1 本の接続と待ち受け、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
 | [`jade.java`](jade/java) | Java の直列化の読み書き | Java の相手と話さない人には要らない。権限も要らない |
 | [`jade.replica`](jade/replica) | 控えのあるエージェント | 控えとの接続の鍵を作るのに、乱数の権限が要る |
@@ -325,7 +348,7 @@ FrontEnd の側からは避けられません。
 | [`jade.wasm`](jade/wasm) | WebAssembly のエージェントのホストと、移動 | 会話の ID を作るのに、乱数の権限が要る |
 | [`jade.wasm.engine`](jade/wasm/engine)、[`jade.wasm.wasmtime`](jade/wasm/wasmtime) | WASM の実行環境の形と、Wasmtime の層 | Wasmtime の FFI を、使う人にだけ求めるように |
 | [`jade.wasm.agent`](jade/wasm/agent) | エージェントを WebAssembly のモジュールとして書くもの | モジュールの中だけで使う |
-| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
+| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、通常のコンテナーとしての参加、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
 | [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
 | [`jade.internal.kind`](jade/internal/kind)、[`jade.internal.sl`](jade/internal/sl) | 種類の名前と、SL の読み書き | 権限の要らないパッケージからも使うため |
 | [`counter`](examples/counter)、[`wasm_host`](examples/wasm_host) | WebAssembly の見本 | Wasmtime が、見本にだけ要る |

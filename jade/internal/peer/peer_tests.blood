@@ -1,0 +1,73 @@
+/// 本物のJADEとの試験は`it/`にある。ここでは、そこで起こしにくいものだけを確かめる。
+namespace jade.internal.peer
+
+priv fn node() -> Node { Node { name: "Container-1", id: 7, platform: "P", spots: [Spot { host: "h", port: 1099 }] } }
+
+priv fn mail(text: str) -> jade.acl.Message {
+    jade.acl.Message { performative: .Request, sender: .Some(jade.acl.Aid.of("a@P")), receivers: [jade.acl.Aid.of("b@Q")], content: .Text(text.clone()) }
+}
+
+priv fn again(xs: Vec<Value>) -> Vec<Value> fails { jade.acl.Bad } { Call.decode(Call { code: ACCEPT, object: 7, params: xs.clone() }.encode()?)?.params }
+
+test "every value that is written can be read" {
+    let (envelope, payload) = seal(mail("x"), jade.acl.Aid.of("a@P"), jade.acl.Aid.of("b@Q"), 5)
+    let mtp = Mtp { name: "m", class: "c", addresses: ["http://h"], protocols: ["http"] }
+    let order = Order { service: MESSAGING, name: "1", params: [.Text("日本語"), .Null, .Flag(true)] }
+    let xs: Vec<Value> = [
+        .Null, .Text("t"), .Flag(true), .Int(4), .Id(jade.acl.Aid.of("a@P")), .Place { name: "n", host: "h" }, .Node(node()),
+        .Service { name: "s" }, .Slice { proxy: "p", node: .Some(node()) }, .Slice { proxy: "p", node: .None }, .Many([.Int(1), .Null]),
+        .Spot(Spot { host: "h", port: 65535 }), .Texts(["x", "y"]), .Bytes([1, 2]), .Mtp(mtp), .Envelope(envelope.clone()),
+        .Parcel(Parcel { payload, envelope: .Some(envelope) }), .Parcels([wrap(mail("1"))?, wrap(mail("2"))?]), .Order(order), .Java([9]),
+    ]
+    assert again(xs)? == xs
+}
+
+test "broken bytes are refused, not trusted" {
+    let good = Call { code: ACCEPT, object: 7, params: [.Many([.Text("t"), .Node(node())])] }.encode()?
+    for n in 0..good.len() { assert (try Call.decode(good[..n])) is .Err(_) }
+    // 数だけが大きい並びと、深い入れ子。
+    assert (try Call.decode(b"\0\0\0\x08\0\0\0\x07\x7f\xff\xff\xff")) is .Err(_)
+    let deep: Value = .Null
+    for _i in 0..40 { deep = .Many([deep]) }
+    assert (try again([deep])) is .Err(_)
+}
+
+test "a refusal is read back as the exception it stands for" {
+    let x = not_found("no such agent")?
+    let got = accepted(x) catch { Refused { class, message } => .Texts([class, message]), _ => ? }
+    assert got == .Texts(["jade.core.NotFoundException", "no such agent"])
+    assert accepted(.Flag(true))? == .Flag(true)
+}
+
+test "a letter keeps its text in either encoding" {
+    let from = jade.acl.Aid { name: "a@P", addresses: ["http://p"] }
+    for text in ["plain", "日本語😀"] {
+        let (envelope, payload) = seal(mail(text), from, jade.acl.Aid.of("b@Q"), 0)
+        let got = Parcel { payload, envelope: .Some(envelope) }.open()?
+        assert got.text() == text
+        // 返事が届くように、封筒の住所が付く。
+        assert got.sender == .Some(from.clone())
+    }
+    let (envelope, _payload) = seal(mail(""), from, from, 0)
+    envelope.encoding = "ISO-8859-1"
+    let latin = Parcel { payload: std.slice.to_vec(b"(inform :content \"caf\xe9\")"), envelope: .Some(envelope) }
+    assert latin.open()?.text() == "café"
+}
+
+test "a failure is not reported to the one who asked for silence, nor to the AMS" {
+    let to = jade.acl.Aid.of("b@Q")
+    let f = bounce("P", mail("x"), to, "Agent not found: b") ?? mail("no failure")
+    assert f.performative == .Failure && f.receivers[0].name == "a@P"
+    assert f.text() == "( (action (agent-identifier :name a@P) (ACLMessage) ) (MTS-error (agent-identifier :name b@Q) (internal-error \"Agent not found: b\")) )"
+    let quiet = mail("x")
+    quiet.properties.push(jade.acl.Property { key: "JADE-ignore-failure", value: "true" })
+    assert bounce("P", quiet, to, "x") is .None
+    let ams = mail("x")
+    ams.sender = .Some(jade.acl.Aid.of("ams@P"))
+    assert bounce("P", ams, to, "x") is .None
+}
+
+test "a topic template matches the topic itself and what is under it" {
+    assert matches("a.*", "a") && matches("a.*", "a.b.c") && matches("*", "z") && matches("a", "a")
+    assert !matches("a.*", "ab") && !matches("a", "a.b") && !matches("a.b.*", "a")
+}

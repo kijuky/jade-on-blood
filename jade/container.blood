@@ -1,7 +1,9 @@
-/// 分割コンテナーの端末側（FrontEnd）。
+/// エージェントの入れ物。
 ///
-/// 本物のJADEのメインコンテナーへ2本の接続を張る。OUTはこちらからのコマンド、INPはあちらからの
-/// コマンドを運ぶ。[[Container.run]]がその2つを受け持つ間だけ、エージェントは登録、送信、受信できる。
+/// [[Container.new]]は、分割コンテナーの端末側（FrontEnd）を作る。本物のJADEのメインコンテナーへ2本の接続を張り、
+/// OUTはこちらからのコマンド、INPはあちらからのコマンドを運ぶ。[[Container.full]]は、通常のコンテナーを作る。
+///
+/// [[Container.run]]が接続を受け持つ間だけ、エージェントは登録、送信、受信できる。
 /// エージェントは、使う側が自分の`scope`で`fork`する。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
@@ -78,7 +80,7 @@ priv linear struct Inbox {
 
 /// 使い終えたら[[Container.close]]する。
 pub struct Container {
-    priv link: jade.internal.jicp.Link
+    priv line: Line
     priv classes: Vec<str>
     priv inboxes: Mutex<Vec<Inbox>>
     priv births: std.sync.Channel<Birth>
@@ -108,10 +110,11 @@ pub fn Ended.of(e: jade.internal.jicp.Ended) -> Ended {
     }
 }
 
-pub fn Container.new(config: Config) -> Container {
-    let link = jade.internal.jicp.Link.new(config.settings())
+pub fn Container.new(config: Config) -> Container { assemble(config, move Line.of_split(jade.internal.jicp.Link.new(config.settings()))) }
+
+fn assemble(config: Config, move line: Line) -> Container {
     Container {
-        link: move link,
+        line: move line,
         classes: config.classes.clone(),
         inboxes: Mutex.new(Vec.new_linear<Inbox>()),
         births: std.sync.Channel.new<Birth>(0),
@@ -119,8 +122,8 @@ pub fn Container.new(config: Config) -> Container {
 }
 
 pub fn Container.close(move c: Container) {
-    let Container { link, classes: _, inboxes, births } = move c
-    jade.internal.jicp.Link.close(move link)
+    let Container { line, classes: _, inboxes, births } = move c
+    Line.close(move line)
     Vec.drain_with(Mutex.into_inner(move inboxes)) { move i => drop_inbox(move i) }
     std.sync.Channel.close_drain(move births) { move b => stillborn(move b) }
 }
@@ -134,16 +137,16 @@ priv fn drop_inbox(move i: Inbox) {
 }
 
 /// 終わりを頼む。メインコンテナーに知らせてから[[Container.run]]が戻る。
-pub fn Container.stop(c: Container) { c.link.stop() }
+pub fn Container.stop(c: Container) { c.line.stop() }
 
-/// 接続が休んでいたら、つなぎ直す。たまっていたメッセージが届く。
-pub fn Container.wake(c: Container) { c.link.wake() }
+/// 接続が休んでいたら、つなぎ直す。たまっていたメッセージが届く。通常のコンテナーでは、何もしない。
+pub fn Container.wake(c: Container) { c.line.wake() }
 
 /// プラットフォームの名前。まだつながっていなければ空。
-pub fn Container.platform(c: Container) -> str { c.link.platform() }
+pub fn Container.platform(c: Container) -> str { c.line.platform() }
 
 /// プラットフォームの、ほかのプラットフォームから届く住所（MTPの口）。まだつながっていないか、MTPがなければ空。
-pub fn Container.addresses(c: Container) -> Vec<str> { c.link.addresses() }
+pub fn Container.addresses(c: Container) -> Vec<str> { c.line.addresses() }
 
 /// 接続を受け持つ。[[Container.stop]]か、メインコンテナーからの終了の指示で戻る。
 /// 戻ったあとは、待っていた送受信がすべて[[Disconnected]]で終わる。
@@ -157,7 +160,7 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
     let ended = scope {
         // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
         let servant = fork { obey(c) }
-        let ended = try c.link.run()
+        let ended = try c.line.run()
         std.tasks.Task.join(move servant)
         ended
     }
