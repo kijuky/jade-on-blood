@@ -1,5 +1,4 @@
 .blood/
 /build/
-it/target/
-it/project/target/
+target/
 .bsp/
