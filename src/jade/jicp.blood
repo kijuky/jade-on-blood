@@ -109,6 +109,8 @@ pub const SYNCH: u8 = 16
 /// BackEndへ送るコマンドの番号。
 pub const BORN_AGENT: u8 = 20
 pub const DEAD_AGENT: u8 = 21
+pub const SUSPENDED_AGENT: u8 = 22
+pub const RESUMED_AGENT: u8 = 23
 pub const MESSAGE_OUT: u8 = 24
 /// BackEndで動くサービスの、エージェントごとの手続きを呼ぶ。
 pub const SERVICE_INVOCATION: u8 = 25

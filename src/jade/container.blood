@@ -70,6 +70,8 @@ linear struct Inbox {
     born: bool
     /// 購読しているトピック。
     topics: Vec<Aid>
+    gate: Gate
+    suspended: bool
 }
 
 /// BackEndとの間で、つなぎ直しをまたいで覚えておくこと。
@@ -135,8 +137,11 @@ priv fn drop_order(move o: Order) {
 }
 
 priv fn drop_inbox(move i: Inbox) {
-    let Inbox { sink, .. } = move i
+    let Inbox { sink, gate, suspended, .. } = move i
     std.sync.Sink.release(move sink)
+    // 止まったまま消されたエージェントも、受信が終わるように。
+    if suspended { gate.open() }
+    Gate.release(move gate)
 }
 
 /// 終わりを頼む。メインコンテナーに知らせてから[[Container.run]]が戻る。

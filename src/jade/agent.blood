@@ -11,6 +11,7 @@ pub linear struct Agent {
     priv inbox: std.sync.Channel<Message>
     /// 条件に合わずに取り置いたメッセージ。届いた順に並ぶ。
     priv aside: Vec<Message>
+    priv gate: Gate
 }
 
 /// `name`で登録する。まだつながっていなければ、つながるまで待つ。
@@ -22,13 +23,17 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
     let inbox = std.sync.Channel.new<Message>(0)
     errdefer std.sync.Channel.release(move inbox)
     let sink = inbox.sink()
+    let gate = Gate.new()
+    errdefer Gate.release(move gate)
+    let other = gate.share()
     // 登録の返事より先にメッセージが届いてもよいように、届け先を先に置く。
     let taken = c.inboxes.with { mut all =>
         if all.any({ i => i.name == name }) {
             std.sync.Sink.release(move sink)
+            Gate.release(move other)
             true
         } else {
-            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false, topics: [] })
+            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false, topics: [], gate: move other, suspended: false })
             false
         }
     }
@@ -52,15 +57,16 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
         }
     }
     let platform = c.platform()
-    Agent { aid: Aid.of("$actual@$platform"), inbox: move inbox, aside: [] }
+    Agent { aid: Aid.of("$actual@$platform"), inbox: move inbox, aside: [], gate: move gate }
 }
 
 /// 登録を消す。接続が終わっていれば、手元を片づけるだけ。
 pub fn Container.deregister(c: Container, move a: Agent) {
-    let Agent { aid, inbox, aside: _ } = move a
+    let Agent { aid, inbox, aside: _, gate } = move a
     let name = aid.local_name()
     let _ = expel(c, name)
     std.sync.Channel.release(move inbox)
+    Gate.release(move gate)
     let _ = call(c, jade.jicp.Command { code: jade.jicp.DEAD_AGENT, params: [.Text(name)] }) ?? Vec.new<jade.jicp.Param>()
 }
 
@@ -113,13 +119,19 @@ priv fn expel(c: Container, name: str) -> bool {
 
 /// 次のメッセージ。取り置いたものがあれば、それから返す。
 pub fn Agent.receive(mut a: Agent) -> Message fails { Disconnected } {
-    if a.aside.len() > 0 { return a.aside.remove(0) catch { std.NotFound {} => fail Disconnected {} } }
-    a.inbox.recv() catch { std.sync.ChannelClosed {} => fail Disconnected {} }
+    if a.aside.len() > 0 {
+        a.gate.pass()
+        return a.aside.remove(0) catch { std.NotFound {} => fail Disconnected {} }
+    }
+    let m = a.inbox.recv() catch { std.sync.ChannelClosed {} => fail Disconnected {} }
+    a.gate.pass()
+    m
 }
 
 /// `wanted`に合う最初のメッセージを、長くても`wait_ms`だけ待つ。合わないものは順番のまま取り置く。
 pub fn Agent.receive_where(mut a: Agent, wait_ms: u64, wanted: Message -> bool) -> Message needs { std.sys.Clock } fails { Disconnected, NoMessage } {
     if a.aside.find_index(wanted) is .Some(at) {
+        a.gate.pass()
         if Vec.try_remove(mut a.aside, at) is .Some(m) { return m }
     }
     let limit = std.sys.Clock.now() + nanos(wait_ms)
@@ -127,6 +139,7 @@ pub fn Agent.receive_where(mut a: Agent, wait_ms: u64, wanted: Message -> bool) 
         let now = std.sys.Clock.now()
         let left = if now < limit { limit - now } else { 0 }
         let m = next(a.inbox, left)?
+        a.gate.pass()
         if wanted(m) { return m }
         a.aside.push(m)
     }

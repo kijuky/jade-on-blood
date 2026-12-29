@@ -10,8 +10,10 @@ import jade.content.onto.basic.Result
 import jade.core.AID
 import jade.core.ProfileImpl
 import jade.core.Runtime
+import jade.domain.FIPAAgentManagement.AMSAgentDescription
 import jade.domain.FIPAAgentManagement.DFAgentDescription
 import jade.domain.FIPAAgentManagement.FIPAManagementOntology
+import jade.domain.FIPAAgentManagement.Modify
 import jade.domain.FIPAAgentManagement.Search
 import jade.domain.FIPAAgentManagement.SearchConstraints
 import jade.domain.FIPAAgentManagement.ServiceDescription
@@ -91,15 +93,34 @@ class JadePlatform extends AutoCloseable {
     val search = Search()
     search.setDescription(template)
     search.setConstraints(SearchConstraints())
-    val manager = ask("df", FIPAManagementOntology.getInstance, search)
-    val reply = next().getOrElse(throw AssertionError("DF の返事がありません"))
+    found("df", search).collect({ case entry: DFAgentDescription => entry })
+  }
+
+  /** AMS に頼んで、エージェントを止めたり動かしたりします。済むと、話し相手に AMS の返事が届きます。 */
+  def setState(name: String, state: String): Unit = {
+    val modify = Modify()
+    modify.setDescription(JadePlatform.entry(name, Some(state)))
+    ask("ams", FIPAManagementOntology.getInstance, modify)
+  }
+
+  /** AMS が知っている、エージェントの状態です。 */
+  def stateOf(name: String): Option[String] = {
+    val search = Search()
+    search.setDescription(JadePlatform.entry(name, None))
+    search.setConstraints(SearchConstraints())
+    found("ams", search)
+      .collectFirst({ case entry: AMSAgentDescription => entry.getState })
+  }
+
+  private def found(name: String, search: Search): Seq[AnyRef] = {
+    val manager = ask(name, FIPAManagementOntology.getInstance, search)
+    val reply = next().getOrElse(throw AssertionError(s"$name の返事がありません"))
     manager
       .extractContent(reply)
       .asInstanceOf[Result]
       .getItems
       .toArray
       .toSeq
-      .collect({ case found: DFAgentDescription => found })
   }
 
   private def askAms(action: AgentAction): Unit =
@@ -136,6 +157,13 @@ class JadePlatform extends AutoCloseable {
 }
 
 object JadePlatform {
+  private def entry(name: String, state: Option[String]) = {
+    val description = AMSAgentDescription()
+    description.setName(AID(name, AID.ISLOCALNAME))
+    state.foreach(description.setState)
+    description
+  }
+
   def freePort(): Int =
     Using.resource(ServerSocket(0, 1, InetAddress.getLoopbackAddress))(
       _.getLocalPort

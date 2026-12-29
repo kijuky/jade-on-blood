@@ -110,6 +110,8 @@ priv fn Container.perform(c: Container, command: jade.jicp.Command) -> jade.jicp
         jade.jicp.KILL_AGENT => {
             if expel(c, text_at(command.params, 0)) { jade.jicp.ok() } else { jade.jicp.failed("jade.core.NotFoundException", "no such agent") }
         },
+        jade.jicp.SUSPEND_AGENT => change_state(c, text_at(command.params, 0), true),
+        jade.jicp.RESUME_AGENT => change_state(c, text_at(command.params, 0), false),
         jade.jicp.SYNCH => register_again(c),
         jade.jicp.EXIT => jade.jicp.ok(),
         _ => jade.jicp.failed(IMTP, "not supported by jade-on-blood"),
