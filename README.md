@@ -54,8 +54,9 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | JADE が起動し直したあとの、BackEnd の作り直しと再登録 | できます |
 | メインコンテナーからの、エージェントやコンテナーの終了 | できます |
 | DF へのサービスの登録と検索（`jade.df`） | できます |
+| トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | 複数の住所を持つメインコンテナー、接続の一時休止（drop-down）、圧縮したパケット | まだです |
-| DF の新着の知らせ（購読）、トピック、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
+| DF の新着の知らせ（購読）、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 
@@ -64,13 +65,16 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | ファイル | 内容 |
 |---|---|
 | [`wire.blood`](src/jade/wire.blood) | `writeUTF` などの、バイト列の部品 |
-| [`acl.blood`](src/jade/acl.blood) | AID と ACL メッセージ |
+| [`aid.blood`](src/jade/aid.blood)、[`acl.blood`](src/jade/acl.blood) | AID と ACL メッセージ |
 | [`jicp.blood`](src/jade/jicp.blood) | JICP のパケットと、両側がやり取りするコマンド |
-| [`link.blood`](src/jade/link.blood) | 2 本の接続（OUT と INP）の受け持ちと、つなぎ直し |
+| [`link.blood`](src/jade/link.blood) | BackEnd との接続を開いて、パケットを往復させる |
+| [`out.blood`](src/jade/out.blood)、[`inp.blood`](src/jade/inp.blood) | 2 本の接続の、それぞれの受け持ちとつなぎ直し |
+| [`resynch.blood`](src/jade/resynch.blood) | BackEnd が作り直されたときの、登録し直し |
 | [`container.blood`](src/jade/container.blood) | `Container` と設定 |
 | [`agent.blood`](src/jade/agent.blood) | エージェントの登録、送信、受信 |
 | [`sl.blood`](src/jade/sl.blood) | 内容言語（FIPA-SL0）の読み書き |
 | [`df.blood`](src/jade/df.blood) | DF へのサービスの登録と検索 |
+| [`topic.blood`](src/jade/topic.blood) | トピックの購読 |
 
 ## 結合テスト
 

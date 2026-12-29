@@ -36,3 +36,36 @@ jobs:
       - name: 本物の JADE につないで確かめる
         working-directory: it
         run: sbt --server --batch scalafmtCheckAll scalafmtSbtCheck testFull
+
+  # 200 行 (コメントと空行を除く) を超えるファイルは、責務を持ちすぎなので失敗させる
+  file-length:
+    runs-on: ubuntu-24.04
+    env:
+      MISE_ENV: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # このジョブで使う道具だけを入れる（版は mise.ci.toml）
+          install_args: cloc
+      - name: Fail on files over 200 lines of code
+        # cloc は Blood を知らないので、コメントの書き方が同じ Rust として数える
+        # cloc が失敗したらステップも失敗させる（awk の終了コードで隠れないようにする）
+        shell: bash
+        run: |
+          set -o pipefail
+          cloc --force-lang=Rust,blood --include-lang=Scala,Rust --by-file --csv --quiet . | awk -F, '$1 ~ /^(Scala|Rust)$/ && $5 > 200 { print $5, $2; long = 1 } END { exit long }'
+
+  # 重複があれば失敗する。ファイル先頭のコメント、package、namespace、import の並びは比べない
+  duplication:
+    runs-on: ubuntu-24.04
+    env:
+      MISE_ENV: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # このジョブで使う道具だけを入れる（版は mise.ci.toml）
+          install_args: github:kucherenko/jscpd
+      # jscpd も Blood を知らないので、Rust として読む
+      - run: jscpd --format scala,rust --formats-exts rust:blood --min-tokens 50 --reporters console --ignore "**/target/**" --ignore-pattern '\A((\s*//[^\n]*)|(\s*(package|namespace|import)\s+[^\n{]+(\{[^}]*\})?))+' --exit-code 1 .

@@ -1,0 +1,5 @@
+# CI の検査に使う道具。MISE_ENV=ci のときだけ読むので、ビルドのジョブは入れない
+# java と sbt は .tool-versions に書く
+[tools]
+cloc = "2.12"
+"github:kucherenko/jscpd" = "5.4.3"

@@ -6,15 +6,18 @@ import jade.core.behaviours.CyclicBehaviour
 import jade.core.behaviours.TickerBehaviour
 import jade.lang.acl.ACLMessage
 
-/** 引数の名前のエージェントに話しかけ続け、返事を標準出力に書く、JADE のエージェント。 */
+/** 1 つ目の引数のエージェントに、2 つ目の引数を送り続け、返事を標準出力に書く、JADE のエージェント。
+  *
+  * 1 つ目の引数に `@` があれば、トピックなどの、完全な名前とみなします。
+  */
 class Asker extends Agent {
   override def setup(): Unit = {
-    val name = getArguments.head.toString
+    val Seq(name, content) = getArguments.toSeq.map(_.toString): @unchecked
     addBehaviour(new TickerBehaviour(this, 500) {
       override def onTick(): Unit = {
         val message = ACLMessage(ACLMessage.REQUEST)
-        message.addReceiver(AID(name, AID.ISLOCALNAME))
-        message.setContent("hello")
+        message.addReceiver(AID(name, name.contains('@')))
+        message.setContent(content)
         send(message)
       }
     })

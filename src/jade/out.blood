@@ -1,0 +1,157 @@
+/// OUTの受け持ち。こちらからのコマンドを順に送り、切れたらつなぎ直す。
+///
+/// 接続を持つのはここだけで、ほかからは[[Order]]で頼む。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIFEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// 返事をまだ受けていないコマンド。つなぎ直したら、同じ番号でもう1度送る。
+/// 相手が受け取り済みなら、相手は番号を見て、処理せずに返事だけを返す。
+linear struct Pending { body: Vec<u8>, answer: std.sync.Sink<Vec<u8>> }
+
+fn run_out(c: Container) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Disconnected, Refused, jade.wire.Bad } {
+    // INPの受け持ちは、これを見て終わる。
+    defer c.orders.close()
+    // 高々1つ。
+    let pending = Vec.new_linear<Pending>()
+    defer Vec.drain_with(move pending) { move p => forget(move p) }
+    let session: u8 = 0
+    loop {
+        let fd = c.connect_out(session)?
+        defer std.sys.Net.close_quiet(move fd)
+        let outcome = c.serve_out(fd, mut session, mut pending)?
+        if outcome is .Finished { return }
+    }
+}
+
+priv fn forget(move p: Pending) {
+    let Pending { answer, .. } = move p
+    std.sync.Sink.release(move answer)
+}
+
+/// OUTをつなぐ。BackEndがなければ作り、消えていれば作り直す。
+priv fn Container.connect_out(c: Container, session: u8) -> std.os.Fd needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Disconnected, Refused, jade.wire.Bad } {
+    let first = c.session.with { mut s => s.mediator.len() == 0 }
+    let gone = first
+    let started = std.sys.Clock.now()
+    loop {
+        try {
+            let fd = if gone { c.create_back_end(session)? } else { c.join_out()? }
+            c.session.with { mut s => s.outs += 1 }
+            std.Log.info(if gone { "BackEnd created" } else { "OUT connected" })
+            return fd
+        } catch {
+            Refused { class, message } => {
+                if first || class != NOT_FOUND { fail Refused { class, message } }
+                std.Log.warn("BackEnd is gone")
+                if !gone {
+                    gone = true
+                    continue
+                }
+            },
+            std.sys.IoError { kind, .. } => std.Log.warn("cannot connect OUT: $kind"),
+            std.tasks.Timeout {} => std.Log.warn("cannot connect OUT: no reply"),
+            jade.wire.Bad { what } => fail jade.wire.Bad { what },
+        }
+        if first || std.sys.Clock.now() - started > nanos(c.config.max_disconnection_ms) { fail Disconnected {} }
+        std.tasks.sleep(duration(c.config.retry_ms)) catch { std.tasks.Cancelled {} => fail Disconnected {} }
+    }
+}
+
+priv fn Container.join_out(c: Container) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+    let (fd, _rest) = c.join_back_end(OUT)?
+    fd
+}
+
+/// BackEndを作る。前のBackEndがあれば同じ名前を伝え、相手に`SYNCH`での登録し直しを求めさせる。
+/// 作るのに使った接続が、そのままOUTになる。
+priv fn Container.create_back_end(c: Container, session: u8) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+    let max = c.config.max_disconnection_ms
+    let alive = c.config.keep_alive_ms
+    let props = "mediator-class=jade.imtp.leap.JICP.BIBEDispatcher#max-disconnection-time=$max#keep-alive-time=$alive#"
+    if c.config.topics { props.push("be-required-services=$TOPIC_SERVICE#") }
+    c.session.with { mut s =>
+        if s.mediator.len() > 0 {
+            let last: u8 = if s.last is .Some(x) { x.session } else { 15 }
+            props.push("mediator-id=${s.mediator}#outcnt=$session#lastsid=$last#")
+        }
+    }
+    let body = std.bytes.of_str(props)
+    let (fd, reply, _rest) = c.open(jade.jicp.Packet { kind: jade.jicp.CREATE_MEDIATOR, data: .Some(body) })?
+    let told = jade.jicp.parse_props(reply)
+    c.session.with { mut s =>
+        s.platform = told.get_str("platform-id") ?? ""
+        s.mediator = told.get_str("mediator-id") ?? ""
+    }
+    // 作ったばかりのBackEndはINPを持たない。
+    if c.ready.is_set() { let _ = c.refresh.send(true) } else { c.ready.notify_all() }
+    fd
+}
+
+/// 依頼を1つずつ片づける。待つ間に何もなければ、生きていることを知らせる。
+priv fn Container.serve_out(c: Container, fd: std.os.Fd, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
+    loop {
+        if pending.is_empty_linear() {
+            match c.orders.recv_timeout(nanos(c.config.keep_alive_ms)) {
+                .Ok(o) => match move o {
+                    .Call { body, answer } => pending.push_linear(Pending { body, answer }),
+                    .Check => {
+                        if !c.alive(fd)? { return .Broken }
+                    },
+                    .Rejoin { out } => {
+                        if out == c.outs() { return .Broken }
+                    },
+                    .Stop => {
+                        transmit(fd, jade.jicp.Packet { kind: jade.jicp.COMMAND, flags: jade.jicp.TERMINATED }) ?? ()
+                        return .Finished
+                    },
+                },
+                .Err(.Closed) => return .Finished,
+                .Err(.Timeout) => {
+                    if !c.alive(fd)? { return .Broken }
+                },
+            }
+        }
+        if pending.is_empty_linear() { continue }
+        let p = jade.jicp.Packet { kind: jade.jicp.COMMAND, session: .Some(session), data: .Some(pending[0].body.clone()) }
+        let .Some(reply) = c.ask(fd, p)? else { return .Broken }
+        session = (session + 1) & 15
+        if Vec.try_pop(mut pending) is .Some(done) {
+            let Pending { answer, .. } = move done
+            // 頼んだ側がもう待っていなければ、返事は捨ててよい。
+            let _ = answer.send(reply.data ?? [])
+            std.sync.Sink.release(move answer)
+        }
+    }
+}
+
+fn Container.outs(c: Container) -> u64 { c.session.with { mut s => s.outs } }
+
+priv fn Container.alive(c: Container, fd: std.os.Fd) -> bool needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
+    c.ask(fd, jade.jicp.Packet { kind: jade.jicp.KEEP_ALIVE })? is .Some(_)
+}
+
+/// OUTで1往復する。接続がだめになっていれば`.None`。返事がINPのつなぎ直しを求めていれば伝える。
+///
+/// 求めに応じるのは、送る前からつながっていたINPについてだけ。INPをつないでいる間に作られた返事に従うと、
+/// つながったばかりのINPを捨てて、つなぎ直すことになる。
+priv fn Container.ask(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> Option<jade.jicp.Packet> needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
+    let before = c.inp()
+    let (reply, _rest) = exchange(c, fd, p) catch {
+        std.sys.IoError { kind, .. } => {
+            std.Log.warn("OUT broke: $kind")
+            return .None
+        },
+        std.tasks.Timeout {} => {
+            std.Log.warn("OUT broke: no reply")
+            return .None
+        },
+        jade.wire.Bad { what } => fail jade.wire.Bad { what },
+    }
+    if reply.has(jade.jicp.RECONNECT) && before != 0 && c.inp() == before {
+        let _ = c.refresh.send(true)
+    }
+    .Some(reply)
+}

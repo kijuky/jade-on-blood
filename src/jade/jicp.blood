@@ -110,6 +110,8 @@ pub const SYNCH: u8 = 16
 pub const BORN_AGENT: u8 = 20
 pub const DEAD_AGENT: u8 = 21
 pub const MESSAGE_OUT: u8 = 24
+/// BackEndで動くサービスの、エージェントごとの手続きを呼ぶ。
+pub const SERVICE_INVOCATION: u8 = 25
 /// 返事の番号。
 pub const OK: u8 = 1
 pub const FAILED: u8 = 2

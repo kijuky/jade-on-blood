@@ -28,7 +28,7 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
             std.sync.Sink.release(move sink)
             true
         } else {
-            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false })
+            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false, topics: [] })
             false
         }
     }
@@ -107,31 +107,6 @@ priv fn expel(c: Container, name: str) -> bool {
             .None => false,
         }
     }
-}
-
-/// JADEで、相手やその先に届かなかったことを表す例外。
-const IMTP: str = "jade.core.IMTPException"
-
-/// BackEndが作り直されたので、登録済みのエージェントをもう1度知らせる。
-priv fn register_again(c: Container) -> jade.jicp.Command needs { std.Log } {
-    let names: Vec<str> = []
-    c.inboxes.with { mut all =>
-        for i in all { if i.born { names.push(i.name.clone()) } }
-    }
-    for name in names {
-        std.Log.info("registering $name again")
-        let born = jade.jicp.Command { code: jade.jicp.BORN_AGENT, params: [.Text(name.clone())] }
-        try { let _ = call(c, born)? } catch {
-            Refused { class, message } => {
-                std.Log.warn("cannot register $name again: $class $message")
-                // 相手の側の一時の失敗。そう返すと、相手は少し待って、もう1度SYNCHを送ってくる。
-                if class == IMTP { return jade.jicp.failed(IMTP, message) }
-            },
-            Disconnected {} => return jade.jicp.failed(IMTP, "disconnected"),
-            jade.wire.Bad { what } => return jade.jicp.failed(IMTP, what),
-        }
-    }
-    jade.jicp.ok()
 }
 
 // 受信 --------------------------------------------------------------------------------------------

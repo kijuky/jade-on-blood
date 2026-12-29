@@ -11,8 +11,9 @@ lazy val it =
         "io.github.kijuky" % "jade-4.6.0" % "2.0.0" % Test,
         "org.scalameta" %% "munit" % "1.3.7" % Test
       ),
-      // JADE は JVM ごとの状態を持つので、sbt とは別の JVM で動かす
+      // JADE は JVM ごとの状態を持つので、sbt とは別の JVM で、1 つずつ動かす
       Test / fork := true,
+      Test / testForkedParallel := false,
       Test / javaOptions += {
         // 別の JVM で jade.Boot を動かすテストのため
         val converter = fileConverter.value

@@ -7,9 +7,8 @@ import scala.util.Using
 /** メインコンテナーごと BackEnd がなくなったときの動き。 */
 class RestartSuite extends FunSuite {
 
-  // Asker が blood に話しかけ、返事が来たら書き出す
   private def startJade(port: Int): Program =
-    Program.jade(port, s"asker:${classOf[Asker].getName}(blood)")
+    Program.asker(port, "blood", "hello")
 
   test("JADE が落ちて起動し直しても、BackEnd を作り直して登録し直す") {
     val port = JadePlatform.freePort()

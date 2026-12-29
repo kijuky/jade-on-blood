@@ -24,6 +24,7 @@ import jade.wrapper.AgentContainer
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.util.Using
@@ -45,6 +46,9 @@ class JadePlatform extends AutoCloseable {
       Array[AnyRef](heard)
     )
   correspondent.start()
+  // 最後の BackEnd まで終わると開く
+  private val ended = CountDownLatch(1)
+  Runtime.instance().invokeOnTermination(() => ended.countDown())
 
   /** 話し相手から送ります。 */
   def tell(message: ACLMessage): Unit =
@@ -120,7 +124,15 @@ class JadePlatform extends AutoCloseable {
     manager
   }
 
-  override def close(): Unit = main.kill()
+  /** 終わり切るのを待ちます。JADE は JVM ごとの状態を持つので、待たないと、次のテストのプラットフォームが起動に失敗します。 */
+  override def close(): Unit = {
+    if (ended.getCount > 0) {
+      shutdown()
+    }
+    if (!ended.await(20, TimeUnit.SECONDS)) {
+      throw AssertionError("JADE が終わりません")
+    }
+  }
 }
 
 object JadePlatform {
@@ -139,6 +151,8 @@ object JadePlatform {
       "-local-host",
       "127.0.0.1",
       "-nomtp",
+      "-services",
+      "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService",
       "-file-dir",
       s"${Files.createTempDirectory("jade")}/"
     )

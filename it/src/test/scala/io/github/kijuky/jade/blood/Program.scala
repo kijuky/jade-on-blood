@@ -97,8 +97,12 @@ object Program {
       Map("JADE_RETRY_MS" -> "300") ++ environment
     )
 
+  /** `to` に `content` を送り続ける [[Asker]] のいる JADE を、別の JVM で動かします。 */
+  def asker(port: Int, to: String, content: String): Program =
+    jade(port, s"asker:${classOf[Asker].getName}($to,$content)")
+
   /** `jade.Boot` を、別の JVM で動かします。 */
-  def jade(port: Int, agents: String): Program =
+  private def jade(port: Int, agents: String): Program =
     Program(
       Seq(
         s"${System.getProperty("java.home")}/bin/java",

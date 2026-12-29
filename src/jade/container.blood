@@ -11,7 +11,6 @@
 namespace jade
 
 /// つなぎ先と待ち時間。既定値はJADEと同じ。
-@derive(Copy)
 pub struct Config {
     /// メインコンテナーのJICPの口。JADEの既定のポートは1099。
     pub addr: std.sys.SocketAddr
@@ -23,6 +22,8 @@ pub struct Config {
     pub max_disconnection_ms: u64 = 600_000
     /// 1つの返事を待つ長さ。
     pub response_ms: u64 = 30_000
+    /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
+    pub topics: bool = false
 }
 
 /// 接続が終わっていて、これ以上は送ることも受け取ることもできない。
@@ -67,6 +68,8 @@ linear struct Inbox {
     sink: std.sync.Sink<Message>
     /// BackEndが登録を受け付けたか。作り直しのあとに登録し直すのは、受け付けられたものだけ。
     born: bool
+    /// 購読しているトピック。
+    topics: Vec<Aid>
 }
 
 /// BackEndとの間で、つなぎ直しをまたいで覚えておくこと。
@@ -102,7 +105,7 @@ pub struct Container {
 
 pub fn Container.new(config: Config) -> Container {
     Container {
-        config,
+        config: config.clone(),
         orders: std.sync.Channel.new<Order>(0),
         refresh: std.sync.Channel.new<bool>(0),
         ready: std.sync.WaitFlag.new(),

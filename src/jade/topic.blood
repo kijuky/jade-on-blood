@@ -1,0 +1,40 @@
+/// トピックの購読。トピックを宛先にして送ったメッセージは、購読しているすべてのエージェントに届く。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.messaging.TopicManagementFEService, TopicUtility).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// BackEndに読み込ませるサービスのクラス。
+const TOPIC_SERVICE: str = "jade.core.messaging.TopicManagementService"
+
+/// `topic`あてのメッセージを、`a`でも受け取る。[[Config]]の`topics`が要る。
+pub fn Container.subscribe(c: Container, a: Agent, topic: Aid) fails { Disconnected, Refused, jade.wire.Bad } {
+    let name = a.aid.local_name()
+    let _ = call(c, topic_command(name, "register", topic))?
+    c.inboxes.with { mut all =>
+        for i in mut all {
+            if i.name != name { continue }
+            i.topics.retain({ t => t.name != topic.name })
+            i.topics.push(topic.clone())
+        }
+    }
+}
+
+pub fn Container.unsubscribe(c: Container, a: Agent, topic: Aid) fails { Disconnected, Refused, jade.wire.Bad } {
+    let name = a.aid.local_name()
+    c.inboxes.with { mut all =>
+        for i in mut all {
+            if i.name == name { i.topics.retain({ t => t.name != topic.name }) }
+        }
+    }
+    let _ = call(c, topic_command(name, "deregister", topic))?
+}
+
+fn topic_command(name: str, method: str, topic: Aid) -> jade.jicp.Command {
+    let service = "jade.core.messaging.TopicManagement"
+    jade.jicp.Command {
+        code: jade.jicp.SERVICE_INVOCATION,
+        params: [.Text(name.clone()), .Text(service), .Text(method.clone()), .Id(topic.clone())],
+    }
+}

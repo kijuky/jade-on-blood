@@ -1,37 +1,9 @@
-/// ACLメッセージとAID、そのLEAPでの符号化。
+/// ACLメッセージと、そのLEAPでの符号化。
 ///
-/// Written with reference to JADE 4.6.0 (jade.core.AID, jade.lang.acl.ACLMessage,
-/// jade.imtp.leap.LEAPACLCodec).
+/// Written with reference to JADE 4.6.0 (jade.lang.acl.ACLMessage, jade.imtp.leap.LEAPACLCodec).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade
-
-/// AIDやメッセージに付く、名前と値の組。
-@derive(std.Eq, std.Show)
-pub struct Property { pub key: str, pub value: str }
-
-/// エージェントの識別子。
-@derive(std.Eq)
-pub struct Aid {
-    pub name: str
-    pub addresses: Vec<str> = []
-    pub resolvers: Vec<Aid> = []
-    pub slots: Vec<Property> = []
-}
-
-pub fn Aid.of(name: str) -> Aid { Aid { name: name.clone() } }
-
-/// `@`より前の、プラットフォームの中での名前。
-pub fn Aid.local_name(a: Aid) -> str { jade.local_name(a.name) }
-
-pub fn jade.local_name(name: str) -> str {
-    let at = name.len()
-    while at > 0 {
-        at -= 1
-        if name.byte(at) == '@' { return name[..at].clone() }
-    }
-    name.clone()
-}
 
 /// FIPAの遂行動詞。並びはLEAPが送る番号と同じ。
 @derive(Copy, std.Eq, std.Show)
@@ -108,75 +80,7 @@ pub fn Message.reply(m: Message, performative: Performative) -> Message {
     }
 }
 
-// AID -------------------------------------------------------------------------------------------
-
-const AID_NAME: u8 = 0x80
-const AID_ADDRESSES: u8 = 0x40
-const AID_RESOLVERS: u8 = 0x20
-/// 下の5ビットはスロットの数。
-const AID_SLOTS: u8 = 0x1f
-/// 入れ子のresolverをたどる深さの上限。壊れた入力でスタックを使い切らないため。
-const AID_DEPTH: u64 = 16
-
-pub fn Aid.encode(a: Aid, mut out: std.bytes.Bytes) fails { jade.wire.Bad } {
-    if a.slots.len() > AID_SLOTS.to_u64() { fail jade.wire.Bad { what: "more than 31 AID slots" } }
-    let head = a.slots.len().to_u8()
-    if a.name.len() > 0 { head |= AID_NAME }
-    if a.addresses.len() > 0 { head |= AID_ADDRESSES }
-    if a.resolvers.len() > 0 { head |= AID_RESOLVERS }
-    out.push_byte(head)
-    if a.name.len() > 0 { jade.wire.put_utf(mut out, a.name)? }
-    for i in 0..a.addresses.len() {
-        jade.wire.put_utf(mut out, a.addresses[i])?
-        jade.wire.put_bool(mut out, i + 1 < a.addresses.len())
-    }
-    for i in 0..a.resolvers.len() {
-        a.resolvers[i].encode(mut out)?
-        jade.wire.put_bool(mut out, i + 1 < a.resolvers.len())
-    }
-    put_properties(mut out, a.slots)?
-}
-
-pub fn Aid.decode(mut r: std.bytes.Reader) -> Aid fails { jade.wire.Bad } { decode_aid(mut r, 0)? }
-
-priv fn decode_aid(mut r: std.bytes.Reader, depth: u64) -> Aid fails { jade.wire.Bad } {
-    if depth > AID_DEPTH { fail jade.wire.Bad { what: "AID resolvers nested too deeply" } }
-    let head = jade.wire.get_u8(mut r)?
-    let name = if head & AID_NAME != 0 { jade.wire.get_utf(mut r)? } else { "" }
-    let addresses: Vec<str> = []
-    let more = head & AID_ADDRESSES != 0
-    while more {
-        addresses.push(jade.wire.get_utf(mut r)?)
-        more = jade.wire.get_bool(mut r)?
-    }
-    let resolvers: Vec<Aid> = []
-    more = head & AID_RESOLVERS != 0
-    while more {
-        resolvers.push(decode_aid(mut r, depth + 1)?)
-        more = jade.wire.get_bool(mut r)?
-    }
-    let slots = get_properties(mut r, (head & AID_SLOTS).to_u64())?
-    Aid { name, addresses, resolvers, slots }
-}
-
-priv fn put_properties(mut out: std.bytes.Bytes, ps: Vec<Property>) fails { jade.wire.Bad } {
-    for p in ps {
-        jade.wire.put_utf(mut out, p.key)?
-        jade.wire.put_utf(mut out, p.value)?
-    }
-}
-
-priv fn get_properties(mut r: std.bytes.Reader, n: u64) -> Vec<Property> fails { jade.wire.Bad } {
-    let out: Vec<Property> = []
-    for _i in 0..n {
-        let key = jade.wire.get_utf(mut r)?
-        let value = jade.wire.get_utf(mut r)?
-        out.push(Property { key, value })
-    }
-    out
-}
-
-// ACLメッセージ ------------------------------------------------------------------------------------
+// 符号化 ------------------------------------------------------------------------------------------
 
 const HAS_SENDER: u8 = 0x80
 const HAS_LANGUAGE: u8 = 0x40
