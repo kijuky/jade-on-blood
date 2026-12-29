@@ -1,0 +1,79 @@
+/// 接続の一時休止（drop-down）。しばらく何も流れなければ、BackEndを残したまま2本とも切り、送るものができたら
+/// つなぎ直す。
+///
+/// 休む間に届いたメッセージはBackEndにたまる。BackEndからこちらを起こす手段はないので、届くのはつなぎ直したあと。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIFEDispatcher, jade.imtp.leap.nio.NIOBEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// 起きたあとにすること。
+@derive(Copy)
+enum Waking { Serve, Leave, Closed }
+
+/// 休みに入ることを、何も流れなくなってから数え始める。
+fn Link.touch(l: Link) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    l.session.with { mut s => s.busy_at = now }
+}
+
+/// 休みに入るまでの残り。休まない設定か、INPがつながっていなければ`.None`。
+fn Link.until_rest(l: Link) -> Option<u64> needs { std.sys.Clock } {
+    let .Some(ms) = l.settings.drop_down_ms else { return .None }
+    let (inp, busy_at) = l.session.with { mut s => (s.inp, s.busy_at) }
+    if inp == 0 { .None } else { .Some(left(busy_at, ms)) }
+}
+
+/// `from`から`ms`が過ぎるまでの残り。
+fn left(from: u64, ms: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let limit = from + nanos(ms)
+    if now < limit { limit - now } else { 0 }
+}
+
+fn Link.resting(l: Link) -> bool { l.session.with { mut s => s.resting } }
+
+/// 休むことをBackEndに伝える。配りかけのコマンドがあれば断られ、`.None`になる。
+fn Link.lie_down(l: Link, fd: jade.wire.Conn) -> Option<Outcome> needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    // BackEndは返事のすぐあとにINPを切る。それをつなぎ直さないように、先に印を付ける。
+    l.session.with { mut s => s.resting = true }
+    let reply = l.ask(fd, Packet { kind: DROP_DOWN })?
+    if reply is .Some(r) && r.kind == RESPONSE {
+        std.Log.info("connection dropped")
+        return .Some(.Resting)
+    }
+    if reply is .None { return .Some(.Broken) }
+    std.Log.info("the BackEnd refused to drop the connection")
+    l.touch()
+    l.get_up()
+    .None
+}
+
+/// 休みを終える。
+///
+/// 印を見て待っているINPは、知らせを1つ受けるとつなぎ始める。印の付かない間に切れたINPは、自分でつなぎ直す。
+fn Link.get_up(l: Link) {
+    let lost = l.session.with { mut s =>
+        let was = s.resting
+        s.resting = false
+        was && s.inp == 0
+    }
+    if lost { let _ = l.refresh.send(true) }
+}
+
+/// 送るものができるか、起こされるか、終わるまで休む。
+fn Link.rest(l: Link, mut pending: Vec<Pending>) -> Waking {
+    loop {
+        match l.orders.recv() catch { std.sync.ChannelClosed {} => return .Closed } {
+            .Call { body, answer } => {
+                pending.push_linear(Pending { body, answer })
+                return .Serve
+            },
+            .Wake => return .Serve,
+            .Stop => return .Leave,
+            // 休む前の接続のこと。
+            .Check | .Rejoin { .. } => (),
+        }
+    }
+}

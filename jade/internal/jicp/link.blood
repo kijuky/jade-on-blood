@@ -14,6 +14,8 @@ pub struct Settings {
     pub response_ms: u64
     /// BackEndで動かすサービスのクラス。`;`で区切る。
     pub services: str
+    /// 何も流れないまま、これだけ過ぎたら休む。
+    pub drop_down_ms: Option<u64>
 }
 
 /// 接続が終わっていて、もう送れない。
@@ -37,6 +39,8 @@ linear enum Order {
     Check,
     /// `out`番目のOUTをつなぎ直す。BackEndが消えていれば作り直す。もうつなぎ直していれば何もしない。
     Rejoin { out: u64 },
+    /// 休んでいたら、つなぎ直す。
+    Wake,
     /// メインコンテナーに終わりを知らせて終える。
     Stop,
 }
@@ -68,6 +72,10 @@ struct Session {
     inps: u64 = 0
     /// これまでにつないだOUTの数。
     outs: u64 = 0
+    /// 最後にコマンドが流れた時刻。
+    busy_at: u64 = 0
+    /// 休みに入ろうとしている、または休んでいる。
+    resting: bool = false
 }
 
 struct Served { session: u8, reply: Packet }
@@ -117,12 +125,15 @@ priv fn drop_request(move r: Request) {
 priv fn drop_order(move o: Order) {
     match move o {
         .Call { answer, .. } => std.sync.Sink.release(move answer),
-        .Check | .Rejoin { .. } | .Stop => (),
+        .Check | .Rejoin { .. } | .Wake | .Stop => (),
     }
 }
 
 /// 終わりを頼む。メインコンテナーに知らせてから[[Link.run]]が戻る。
 pub fn Link.stop(l: Link) { order(l, .Stop) ?? () }
+
+/// 休んでいたら、つなぎ直す。
+pub fn Link.wake(l: Link) { order(l, .Wake) ?? () }
 
 priv fn order(l: Link, move o: Order) fails { Closed } {
     match l.orders.send(move o) {

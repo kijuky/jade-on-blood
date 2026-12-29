@@ -36,12 +36,21 @@ import scala.util.Using
 /** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。 */
 class JadePlatform extends AutoCloseable {
   val port: Int = JadePlatform.freePort()
+
+  /** `BEManagementService` の口です。接続の一時休止を受け付けるのは、こちらだけです。 */
+  val restfulPort: Int = JadePlatform.freePort()
   private val heard = LinkedBlockingQueue[ACLMessage]()
   private val main: AgentContainer =
     Runtime
       .instance()
       .createMainContainer(
-        ProfileImpl(Boot.parseCmdLineArgs(JadePlatform.options(port).toArray))
+        ProfileImpl(
+          Boot.parseCmdLineArgs(
+            (JadePlatform.options(port) ++ JadePlatform.restful(
+              restfulPort
+            )).toArray
+          )
+        )
       )
   private val correspondent =
     main.createNewAgent(
@@ -181,6 +190,20 @@ object JadePlatform {
       _.getLocalPort
     )
 
+  private def restful(port: Int): Seq[String] = {
+    val service = "jade_imtp_leap_nio_BEManagementService"
+    Seq(
+      s"-${service}_local-port",
+      port.toString,
+      s"-${service}_local-host",
+      "127.0.0.1",
+      s"-${service}_serversstartwait",
+      "0",
+      s"-${service}_ticktime",
+      "100"
+    )
+  }
+
   /** メインコンテナーの起動の引数です。 */
   def options(port: Int): Seq[String] =
     Seq(
@@ -192,7 +215,7 @@ object JadePlatform {
       "127.0.0.1",
       "-nomtp",
       "-services",
-      "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService",
+      "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService;jade.imtp.leap.nio.BEManagementService",
       "-file-dir",
       s"${Files.createTempDirectory("jade")}/"
     )

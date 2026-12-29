@@ -3,6 +3,7 @@ package io.github.kijuky.jade.blood
 import jade.imtp.leap.JICP.JICPPacket
 import jade.imtp.leap.JICP.JICPProtocol
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -91,7 +92,7 @@ class Relay(target: Int) extends AutoCloseable {
             first.getData.head == 1
           ) { Side.Inp }
           else { Side.Out }
-        first.writeTo(back.getOutputStream)
+        send(first, back)
         open.put(side, Seq(front, back))
         start(() => {
           Using.resource(front)(_ => {
@@ -101,6 +102,13 @@ class Relay(target: Int) extends AutoCloseable {
         pump(side, front, back, answers = side == Side.Inp)
       })
     })
+
+  // BEManagementService は、頭の部分が分かれて届くと読めないので、まとめて書く
+  private def send(packet: JICPPacket, to: Socket): Unit = {
+    val bytes = ByteArrayOutputStream()
+    packet.writeTo(bytes)
+    bytes.writeTo(to.getOutputStream)
+  }
 
   // answers は、この向きに流れる返事が、コマンドへの返事かどうか
   @tailrec
@@ -116,7 +124,7 @@ class Relay(target: Int) extends AutoCloseable {
       cut(side)
     } else {
       log.add(Passed(side, packet.getType, packet.getSessionID))
-      packet.writeTo(to.getOutputStream)
+      send(packet, to)
       pump(side, from, to, answers)
     }
   }

@@ -10,6 +10,7 @@ pub const RESPONSE: u8 = 1
 pub const KEEP_ALIVE: u8 = 2
 pub const CREATE_MEDIATOR: u8 = 22
 pub const CONNECT_MEDIATOR: u8 = 23
+pub const DROP_DOWN: u8 = 30
 pub const ERROR: u8 = 100
 
 const COMPRESSED: u8 = 1

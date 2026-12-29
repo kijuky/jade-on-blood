@@ -7,6 +7,7 @@
 /// 依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
 ///
 ///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
+///     wait MS / nap MS
 ///     df subscribe KIND / df unsubscribe
 ///     topic subscribe NAME / topic unsubscribe NAME / topic publish NAME TEXT
 namespace probe
@@ -45,12 +46,16 @@ priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Di
 }
 
 /// 購読をやめたあとの知らせは、`tester`に`late`と伝える。
-priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     loop {
         let m = me.receive()?
         if m.text() == "stop" { return }
         if std.text.starts_with(m.text(), "df subscribe ") {
             watch(c, mut me, m)?
+        } else if std.text.starts_with(m.text(), "nap ") {
+            // 何も送らずに、接続だけを起こす。
+            pause(word(split(m.text()), 1))
+            c.wake()
         } else if m.performative is .Inform && m.sender is .Some(who) && who.local_name() == "df" {
             c.send(me, jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of("tester")], content: .Text("late") })?
         } else {
@@ -60,7 +65,7 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fail
 }
 
 /// `df unsubscribe`が届くまで、知らせを`order`の送り主へ伝える。ほかの依頼も、その間に片づける。
-priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let template = jade.df.Description { services: [jade.df.Service { kind: word(split(order.text()), 2) }] }
     let news = jade.df.subscribe(c, me, template)?
     defer jade.df.Subscription.cancel(move news, c, me)
@@ -99,7 +104,7 @@ priv fn split(text: str) -> Vec<str> {
 }
 
 /// 依頼を片づけて、結果か、失敗のわけを返す。
-priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     if m.performative is .Failure | .NotUnderstood { return }
     let words = split(m.text())
     let reply = m.reply(.Inform)
@@ -115,11 +120,17 @@ priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs
     c.send(me, reply)?
 }
 
+priv fn pause(ms: str) needs { std.tasks.Tasks } {
+    let n: Option<u64> = try std.text.parse_u64(ms)
+    let slept: Option<()> = try std.tasks.sleep(std.time.millis((n ?? 0).to_i64()))
+    slept ?? ()
+}
+
 /// `i`番目の語。なければ空。
 priv fn word(words: Vec<str>, i: u64) -> str { if i < words.len() { words[i].clone() } else { "" } }
 
 /// 依頼を1つ片づけて、返事の内容を返す。
-priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, words: Vec<str>) -> str needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, words: Vec<str>) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
     match word(words, 0) {
         "df" => {
             let offered = jade.df.Description { services: [jade.df.Service { kind: word(words, 2), name: word(words, 3) }] }
@@ -146,6 +157,10 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
                     c.send(me, jade.acl.Message { performative: .Inform, receivers: [topic], reply_to: from, content: .Text(word(words, 3)) })?
                 },
             }
+            "done"
+        },
+        "wait" => {
+            pause(word(words, 1))
             "done"
         },
         _ => {

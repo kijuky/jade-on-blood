@@ -51,9 +51,9 @@ fn exchange(l: Link, fd: jade.wire.Conn, p: Packet) -> (Packet, std.bytes.Bytes)
     }
 }
 
-/// 接続1本を続けられるかどうか。
+/// 接続1本を終えたわけ。
 @derive(Copy, std.Eq)
-enum Outcome { Broken, Finished }
+enum Outcome { Broken, Finished, Resting }
 
 /// 新しい接続で`p`を送り、断られなければ、その接続と返事と、返事の後ろまで読んだ分を返す。
 fn Link.open(l: Link, p: Packet) -> (jade.wire.Conn, str, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {

@@ -23,6 +23,13 @@ pub struct Config {
     pub max_disconnection_ms: u64 = 600_000
     /// 1つの返事を待つ長さ。
     pub response_ms: u64 = 30_000
+    /// これだけ何も流れなければ、BackEndを残したまま接続を切って休む。送るものができるか、[[Container.wake]]すると、
+    /// つなぎ直す。休む間に届いたメッセージは、つなぎ直すまで受け取れない。返事を待つ間にも休むので、相手の返事に
+    /// かかる時間より長くすること。
+    ///
+    /// 設定するときは、つなぎ先を、メインコンテナーの`jade.imtp.leap.nio.BEManagementService`の口（既定のポートは
+    /// 2099）にすること。既定の口のBackEndは、休むことを受け付けない。
+    pub drop_down_ms: Option<u64> = .None
     /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
     pub topics: bool = false
     /// メインコンテナーから頼まれて作れるエージェントの種類。頼まれたら[[Container.next_birth]]で受け取る。
@@ -84,6 +91,7 @@ pub fn Container.new(config: Config) -> Container {
         retry_ms: config.retry_ms,
         max_disconnection_ms: config.max_disconnection_ms,
         response_ms: config.response_ms,
+        drop_down_ms: config.drop_down_ms,
         services: if config.topics { TOPIC_SERVICE } else { "" },
     })
     Container {
@@ -111,6 +119,9 @@ priv fn drop_inbox(move i: Inbox) {
 
 /// 終わりを頼む。メインコンテナーに知らせてから[[Container.run]]が戻る。
 pub fn Container.stop(c: Container) { c.link.stop() }
+
+/// 接続が休んでいたら、つなぎ直す。たまっていたメッセージが届く。
+pub fn Container.wake(c: Container) { c.link.wake() }
 
 /// プラットフォームの名前。まだつながっていなければ空。
 pub fn Container.platform(c: Container) -> str { c.link.platform() }

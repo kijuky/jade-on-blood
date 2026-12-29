@@ -72,6 +72,25 @@ blood build echo_tcp.main -o build/echo_tcp
 build/echo_tcp 127.0.0.1 1099 blood
 ```
 
+## 接続の一時休止
+
+`Config.drop_down_ms` を設定すると、その間何も流れなければ、メインコンテナーに BackEnd を残したまま接続を切ります（JADE の drop-down）。
+送るものができるか、`Container.wake` を呼ぶと、つなぎ直します。
+
+```blood
+let c = jade.Container.new(jade.Config { addr, drop_down_ms: .Some(60_000) })
+```
+
+受け付けるのは、JADE の `BEManagementService` が動かす BackEnd だけです。メインコンテナーでこのサービスを動かし、その口につないでください。
+
+```shell
+java -cp ... jade.Boot -port 1099 -jade_imtp_leap_nio_BEManagementService_local-port 2099 \
+  -services "jade.core.event.NotificationService;jade.imtp.leap.nio.BEManagementService"
+```
+
+- 休む間に届いたメッセージは BackEnd にたまり、つなぎ直すまで届きません。JADE の側から起こす手段はないので、受け取りたいときは `wake` を呼んでください
+- たまり始めてから `max_disconnection_ms` のうちにつなぎ直さなければ、BackEnd はあきらめて終わり、たまっていた分は送り主に失敗として返ります
+
 ## TLS
 
 接続は `jade.wire.Wire` のサービスが張り、何も選ばなければ平文の TCP になります。`jade.tls.Secure` を渡すと TLS で包みます。
@@ -117,7 +136,8 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
 | TLS（`jade.tls`） | できます。TLS 1.3 だけです |
 | FrontEnd の証明書を求める JADE への接続 | まだです |
-| 接続の一時休止（drop-down）、圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
+| 接続の一時休止（`drop_down_ms`） | できます。つなぎ先は `BEManagementService` の口です |
+| 圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 

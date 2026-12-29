@@ -22,12 +22,36 @@ fn run_out(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
     let pending = Vec.new_linear<Pending>()
     defer Vec.drain_with(move pending) { move p => forget(move p) }
     let session: u8 = 0
+    let leaving = false
     loop {
-        let fd = l.connect_out(session)?
-        defer jade.wire.Wire.close(move fd)
-        let outcome = l.serve_out(fd, mut session, mut pending)?
-        if outcome is .Finished { return }
+        match l.hold_out(leaving, mut session, mut pending)? {
+            .Finished => return,
+            .Broken => (),
+            .Resting => match l.rest(mut pending) {
+                .Serve => (),
+                .Leave => leaving = true,
+                .Closed => return,
+            },
+        }
     }
+}
+
+/// 接続1本を受け持つ。`leaving`なら、終わりを知らせるだけ。
+priv fn Link.hold_out(l: Link, leaving: bool, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Lost, Refused, jade.acl.Bad } {
+    let fd = l.connect_out(session)?
+    defer jade.wire.Wire.close(move fd)
+    if leaving { return leave(fd)? }
+    l.touch()
+    l.get_up()
+    l.serve_out(fd, mut session, mut pending)?
+}
+
+priv fn leave(fd: jade.wire.Conn) -> Outcome needs { jade.wire.Wire, std.Log } fails { jade.acl.Bad } {
+    transmit(fd, Packet { kind: COMMAND, flags: TERMINATED }) catch {
+        jade.wire.Broken { what } => std.Log.warn("cannot say goodbye: $what"),
+        jade.acl.Bad { what } => fail jade.acl.Bad { what },
+    }
+    .Finished
 }
 
 priv fn forget(move p: Pending) {
@@ -87,7 +111,9 @@ priv fn Link.create_anywhere(l: Link, session: u8) -> jade.wire.Conn needs { jad
 priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
     let max = l.settings.max_disconnection_ms
     let alive = l.settings.keep_alive_ms
-    let props = "mediator-class=jade.imtp.leap.JICP.BIBEDispatcher#max-disconnection-time=$max#keep-alive-time=$alive#"
+    // 休むことを受け付けるのは、`BEManagementService`の動かすBackEndだけ。
+    let class = if l.settings.drop_down_ms is .Some(_) { "jade.imtp.leap.nio.NIOBEDispatcher" } else { "jade.imtp.leap.JICP.BIBEDispatcher" }
+    let props = "mediator-class=$class#max-disconnection-time=$max#keep-alive-time=$alive#"
     if l.settings.services.len() > 0 { props.push("be-required-services=${l.settings.services}#") }
     l.session.with { mut s =>
         if s.mediator.len() > 0 {
@@ -101,6 +127,8 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
     l.session.with { mut s =>
         s.platform = told.get_str("platform-id") ?? ""
         s.mediator = told.get_str("mediator-id") ?? ""
+        // 休む前のBackEndはもういないので、起こすのは下の知らせだけでよい。
+        s.resting = false
     }
     // 作ったばかりのBackEndはINPを持たない。
     if l.ready.is_set() { let _ = l.refresh.send(true) } else { l.ready.notify_all() }
@@ -108,10 +136,14 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
 }
 
 /// 依頼を1つずつ片づける。待つ間に何もなければ、生きていることを知らせる。
-priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    // 最後にやり取りした時刻。
+    let heard = std.sys.Clock.now()
     loop {
         if pending.is_empty_linear() {
-            match l.orders.recv_timeout(nanos(l.settings.keep_alive_ms)) {
+            let alive = left(heard, l.settings.keep_alive_ms)
+            let rest = l.until_rest() ?? alive
+            match l.orders.recv_timeout(if rest < alive { rest } else { alive }) {
                 .Ok(o) => match move o {
                     .Call { body, answer } => pending.push_linear(Pending { body, answer }),
                     .Check => {
@@ -120,14 +152,20 @@ priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending
                     .Rejoin { out } => {
                         if out == l.outs() { return .Broken }
                     },
-                    .Stop => {
-                        transmit(fd, Packet { kind: COMMAND, flags: TERMINATED }) ?? ()
-                        return .Finished
-                    },
+                    .Wake => (),
+                    .Stop => return leave(fd)?,
                 },
                 .Err(.Closed) => return .Finished,
                 .Err(.Timeout) => {
-                    if !l.alive(fd)? { return .Broken }
+                    if l.until_rest() == Option.Some(0) {
+                        if l.lie_down(fd)? is .Some(end) { return end }
+                    } else if left(heard, l.settings.keep_alive_ms) == 0 {
+                        if !l.alive(fd)? { return .Broken }
+                    } else {
+                        // 休むまでを数えている間に、INPで何かが流れた。
+                        continue
+                    }
+                    heard = std.sys.Clock.now()
                 },
             }
         }
@@ -135,6 +173,8 @@ priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending
         let p = Packet { kind: COMMAND, session: .Some(session), data: .Some(pending[0].body.clone()) }
         let .Some(reply) = l.ask(fd, p)? else { return .Broken }
         session = (session + 1) & 15
+        heard = std.sys.Clock.now()
+        l.touch()
         if Vec.try_pop(mut pending) is .Some(done) {
             let Pending { answer, .. } = move done
             // 頼んだ側がもう待っていなければ、返事は捨ててよい。
@@ -154,7 +194,7 @@ priv fn Link.alive(l: Link, fd: jade.wire.Conn) -> bool needs { jade.wire.Wire, 
 ///
 /// 求めに応じるのは、送る前からつながっていたINPについてだけ。INPをつないでいる間に作られた返事に従うと、
 /// つながったばかりのINPを捨てて、つなぎ直すことになる。
-priv fn Link.ask(l: Link, fd: jade.wire.Conn, p: Packet) -> Option<Packet> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Link.ask(l: Link, fd: jade.wire.Conn, p: Packet) -> Option<Packet> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let before = l.inp()
     let (reply, _rest) = exchange(l, fd, p) catch {
         jade.wire.Broken { what } => {

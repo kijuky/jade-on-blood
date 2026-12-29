@@ -7,12 +7,13 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.jicp
 
-fn run_inp(l: Link) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if !l.ready.wait_cancel(.None) { return }
     let served = false
     // 取り消しは、待っている1つの読み書きの失敗としてしか届かない。終わったあとにつなぎ直すと、
     // 終わりかけのBackEndが終われなくなる。
     while !l.orders.is_closed() {
+        if l.resting() { let _ = l.refresh.recv() catch { std.sync.ChannelClosed {} => return } }
         // ここまでの知らせは、これからのつなぎ直しで満たされる。
         while l.refresh.try_recv() is .Ok(_) { continue }
         try {
@@ -37,8 +38,11 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { j
             continue
         } catch {
             jade.wire.Broken { what } => {
-                std.Log.warn("INP broke: $what")
-                order(l, .Check) ?? ()
+                // 休みに入るときは、BackEndが切る。
+                if !l.resting() {
+                    std.Log.warn("INP broke: $what")
+                    order(l, .Check) ?? ()
+                }
             },
             std.tasks.Timeout {} => {
                 std.Log.warn("cannot connect INP: no reply")
@@ -62,7 +66,7 @@ fn Link.inp(l: Link) -> u64 { l.session.with { mut s => s.inp } }
 priv fn Link.lose_inp(l: Link) { l.session.with { mut s => s.inp = 0 } }
 
 /// `rest`は、つなぐときに読んでしまった分。
-priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Outcome needs { jade.wire.Wire, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
     let buf = rest.clone()
     loop {
         let p = receive(fd, mut buf)?
@@ -83,6 +87,7 @@ priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Ou
                 r
             },
         }
+        if p.kind == COMMAND { l.touch() }
         transmit(fd, reply)?
         if reply.has(TERMINATED) { return .Finished }
     }
