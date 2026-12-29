@@ -53,8 +53,9 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | 切れた接続のつなぎ直し、届いたか分からないコマンドの再送、二重の受け取りの防止 | できます |
 | JADE が起動し直したあとの、BackEnd の作り直しと再登録 | できます |
 | メインコンテナーからの、エージェントやコンテナーの終了 | できます |
+| DF へのサービスの登録と検索（`jade.df`） | できます |
 | 複数の住所を持つメインコンテナー、接続の一時休止（drop-down）、圧縮したパケット | まだです |
-| DF、トピック、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
+| DF の新着の知らせ（購読）、トピック、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 
@@ -68,13 +69,16 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | [`link.blood`](src/jade/link.blood) | 2 本の接続（OUT と INP）の受け持ちと、つなぎ直し |
 | [`container.blood`](src/jade/container.blood) | `Container` と設定 |
 | [`agent.blood`](src/jade/agent.blood) | エージェントの登録、送信、受信 |
+| [`sl.blood`](src/jade/sl.blood) | 内容言語（FIPA-SL0）の読み書き |
+| [`df.blood`](src/jade/df.blood) | DF へのサービスの登録と検索 |
 
 ## 結合テスト
 
-[`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、`build/echo` をつないで確かめます。
+[`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、`build/echo` と、依頼のとおりに動く `build/probe`（[`src/probe.blood`](src/probe.blood)）をつないで確かめます。
 
 ```shell
 blood build echo.main -o build/echo
+blood build probe.main -o build/probe
 cd it && sbt testFull
 ```
 

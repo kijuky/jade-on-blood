@@ -68,8 +68,32 @@ object Program {
       name: String,
       environment: Map[String, String] = Map.empty
   ): Program =
+    blood("echo", port, name, environment)
+
+  /** Blood で書いた、依頼のとおりに動くエージェント。登録が済むまで待ちます。 */
+  def probe(
+      port: Int,
+      name: String,
+      environment: Map[String, String] = Map.empty
+  ): Program = {
+    val program = blood("probe", port, name, environment)
+    program.await(s"registered $name@")
+    program
+  }
+
+  private def blood(
+      program: String,
+      port: Int,
+      name: String,
+      environment: Map[String, String]
+  ): Program =
     Program(
-      Seq(System.getProperty("blood.echo"), "127.0.0.1", port.toString, name),
+      Seq(
+        s"${System.getProperty("blood.build")}/$program",
+        "127.0.0.1",
+        port.toString,
+        name
+      ),
       Map("JADE_RETRY_MS" -> "300") ++ environment
     )
 

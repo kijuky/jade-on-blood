@@ -30,6 +30,7 @@ jobs:
       - run: blood lint
       - run: blood test
       - run: blood build echo.main -o build/echo
+      - run: blood build probe.main -o build/probe
       # Java と sbt の版は .tool-versions にある
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: 本物の JADE につないで確かめる

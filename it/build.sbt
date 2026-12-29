@@ -1,5 +1,5 @@
 // Blood で書いた FrontEnd を、本物の JADE につないで確かめる
-// 先にリポジトリの直下で `blood build echo.main -o build/echo` をする
+// 先にリポジトリの直下で build/echo と build/probe を作っておく（README を参照）
 lazy val it =
   (project in file("."))
     .settings(
@@ -20,5 +20,5 @@ lazy val it =
           (Test / fullClasspath).value.map(e => converter.toPath(e.data))
         s"-Djade.classpath=${paths.mkString(java.io.File.pathSeparator)}"
       },
-      Test / javaOptions += s"-Dblood.echo=${baseDirectory.value / ".." / "build" / "echo"}"
+      Test / javaOptions += s"-Dblood.build=${baseDirectory.value / ".." / "build"}"
     )

@@ -24,7 +24,7 @@ priv fn argument(i: u64) -> str needs { std.sys.Env } fails { Usage } {
 }
 
 /// 起動の設定。待ち時間は、試験で短くできるように環境変数でも変えられる。
-priv fn config() -> jade.Config needs { std.sys.Env, std.sys.Dns } fails { Usage, std.sys.DnsError, std.Malformed, std.Overflow } {
+fn config() -> jade.Config needs { std.sys.Env, std.sys.Dns } fails { Usage, std.sys.DnsError, std.Malformed, std.Overflow } {
     let found = std.sys.Dns.resolve(argument(0)?)?
     let ip = std.sys.IpAddr.parse(found[0])?
     let port = std.text.parse_u64(argument(1)?)?

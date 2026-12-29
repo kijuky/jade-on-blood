@@ -4,10 +4,17 @@ import jade.Boot
 import jade.content.AgentAction
 import jade.content.ContentManager
 import jade.content.lang.sl.SLCodec
+import jade.content.onto.Ontology
 import jade.content.onto.basic.Action
+import jade.content.onto.basic.Result
 import jade.core.AID
 import jade.core.ProfileImpl
 import jade.core.Runtime
+import jade.domain.FIPAAgentManagement.DFAgentDescription
+import jade.domain.FIPAAgentManagement.FIPAManagementOntology
+import jade.domain.FIPAAgentManagement.Search
+import jade.domain.FIPAAgentManagement.SearchConstraints
+import jade.domain.FIPAAgentManagement.ServiceDescription
 import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.KillAgent
 import jade.domain.JADEAgentManagement.ShutdownPlatform
@@ -71,19 +78,46 @@ class JadePlatform extends AutoCloseable {
   /** AMS に頼んで、プラットフォームごと終わらせます。 */
   def shutdown(): Unit = askAms(ShutdownPlatform())
 
-  private def askAms(action: AgentAction): Unit = {
-    val ams = AID("ams", AID.ISLOCALNAME)
+  /** DF に登録されている、`kind` のサービスを探します。 */
+  def searchDf(kind: String): Seq[DFAgentDescription] = {
+    val service = ServiceDescription()
+    service.setType(kind)
+    val template = DFAgentDescription()
+    template.addServices(service)
+    val search = Search()
+    search.setDescription(template)
+    search.setConstraints(SearchConstraints())
+    val manager = ask("df", FIPAManagementOntology.getInstance, search)
+    val reply = next().getOrElse(throw AssertionError("DF の返事がありません"))
+    manager
+      .extractContent(reply)
+      .asInstanceOf[Result]
+      .getItems
+      .toArray
+      .toSeq
+      .collect({ case found: DFAgentDescription => found })
+  }
+
+  private def askAms(action: AgentAction): Unit =
+    ask("ams", JADEManagementOntology.getInstance, action)
+
+  private def ask(
+      name: String,
+      ontology: Ontology,
+      action: AgentAction
+  ): ContentManager = {
+    val to = AID(name, AID.ISLOCALNAME)
     val codec = SLCodec()
-    val ontology = JADEManagementOntology.getInstance
     val manager = ContentManager()
     manager.registerLanguage(codec)
     manager.registerOntology(ontology)
     val request = ACLMessage(ACLMessage.REQUEST)
-    request.addReceiver(ams)
+    request.addReceiver(to)
     request.setLanguage(codec.getName)
     request.setOntology(ontology.getName)
-    manager.fillContent(request, Action(ams, action))
+    manager.fillContent(request, Action(to, action))
     tell(request)
+    manager
   }
 
   override def close(): Unit = main.kill()

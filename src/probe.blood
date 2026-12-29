@@ -1,0 +1,85 @@
+/// 結合テストのためのエージェント。届いた依頼のとおりに動き、結果を返事にする。
+///
+///     probe HOST PORT NAME
+///
+/// 依頼は、内容を空白で区切った語の並び。知らない依頼には、頭に`heard:`を付けて返す。
+///
+///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
+namespace probe
+
+/// `i`番目の語。なければ空。
+priv fn std.Vec.word(words: Vec<str>, i: u64) -> str { if i < words.len() { words[i].clone() } else { "" } }
+
+/// 依頼を1つ片づけて、返事の内容を返す。
+priv fn perform(c: jade.Container, mut me: jade.Agent, words: Vec<str>) -> str needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.wire.Bad } {
+    match words.word(0) {
+        "df" => {
+            let offered = jade.df.Description { services: [jade.df.Service { kind: words.word(2), name: words.word(3) }] }
+            match words.word(1) {
+                "register" => jade.df.register(c, mut me, offered)?,
+                "modify" => jade.df.modify(c, mut me, offered)?,
+                "deregister" => jade.df.deregister(c, mut me)?,
+                _ => {
+                    let found: Vec<str> = []
+                    for d in jade.df.search(c, mut me, offered, 10)? {
+                        let who = if d.agent is .Some(a) { a.local_name() } else { "?" }
+                        for s in d.services { found.push("$who:${s.kind}:${s.name}") }
+                    }
+                    return std.text.join(found, " ")
+                },
+            }
+            "done"
+        },
+        _ => {
+            let text = std.text.join(words, " ")
+            "heard:$text"
+        },
+    }
+}
+
+priv fn obey(c: jade.Container, name: str) needs { std.sys.Clock, std.Log } fails { jade.Disconnected, jade.Refused, jade.wire.Bad } {
+    let me = c.register(name)?
+    defer c.deregister(move me)
+    std.Log.info("registered ${me.aid.name}")
+    loop {
+        let m = me.receive()?
+        if m.performative is .Failure | .NotUnderstood { continue }
+        let words: Vec<str> = []
+        for w in std.text.split(m.text(), " ") { words.push(w.clone()) }
+        let reply = m.reply(.Inform)
+        try { reply.content = .Text(perform(c, mut me, words)?) } catch {
+            jade.Disconnected {} => fail jade.Disconnected {},
+            jade.NoMessage {} => reply.performative = .Failure,
+            jade.Refused { class, message } => {
+                reply.performative = .Failure
+                reply.content = .Text("$class $message")
+            },
+            jade.wire.Bad { what } => fail jade.wire.Bad { what },
+        }
+        c.send(me, reply)?
+    }
+}
+
+priv fn run(c: jade.Container, name: str) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    scope {
+        let link = fork { c.run()? }
+        let ended: Option<()> = try obey(c, name)
+        if ended is .None { std.Log.warn("the agent has ended") }
+        c.stop()
+        std.tasks.Task.join(move link)?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, std.Log.Stderr } {
+        let config: Option<jade.Config> = try echo.config()
+        let .Some(known) = config else {
+            std.Log.error("usage: probe HOST PORT NAME")
+            return 2
+        }
+        let c = jade.Container.new(known)
+        defer jade.Container.close(move c)
+        let ended: Option<()> = try run(c, std.sys.Env.arg(2) ?? "probe")
+        if ended is .Some(_) { 0 } else { 1 }
+    }
+}
