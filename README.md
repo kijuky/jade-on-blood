@@ -127,7 +127,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
   -cp ... jade.Boot -port 1099 -icps "jade.imtp.leap.JICP.JICPSPeer(1099)"
 ```
 
-- つなぐ側は、証明書の発行元と名前（SAN）を確かめ、合わなければつなぎません
+- つなぐ側は、証明書の発行元と名前（SAN）を確かめ、合わなければつなぎません。切れてつなぎ直すときも、毎回確かめます
 - `JICPSPeer` は、つないでくる側の証明書を求めません。つなげる相手を限るなら、ほかの方法と組み合わせてください
 - 鍵を持たせない `JICPSPeer` は、今の Java が使わせない古い暗号だけで待ち受けるので、つながりません
 

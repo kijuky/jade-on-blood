@@ -1,13 +1,12 @@
 package io.github.kijuky.jade.blood
 
-import io.github.kijuky.jade.blood.Relay.Side
 import jade.imtp.leap.JICP.JICPProtocol
 import munit.FunSuite
 
 import scala.util.Using
 
 /** 接続が切れても、メッセージはなくならず、重なりもしません。 */
-class ReconnectSuite extends FunSuite {
+class ReconnectSuite extends FunSuite with ReconnectTests {
   private def withEcho(environment: (String, String)*)(
       body: (JadePlatform, Relay, Program) => Unit
   ): Unit =
@@ -24,25 +23,18 @@ class ReconnectSuite extends FunSuite {
       })
     })
 
-  private def assertOnce(platform: JadePlatform, content: String): Unit = {
-    assertEquals(platform.nextContent(), Some(s"heard:$content"))
-    assertEquals(platform.nextContent(seconds = 2), None)
-  }
+  override protected def prefix: String = "heard"
 
-  Seq(Seq(Side.Out), Seq(Side.Inp), Seq(Side.Out, Side.Inp)).foreach(sides => {
-    test(s"${sides.mkString("と")}が切れても、つなぎ直して届く") {
-      withEcho()((platform, relay, _) => {
-        relay.cut(sides*)
-        platform.tell("blood", "after")
-        assertOnce(platform, "after")
-      })
-    }
-  })
+  override protected def withAgent(
+      body: (JadePlatform, Proxy) => Unit
+  ): Unit =
+    withEcho()((platform, relay, _) => {
+      body(platform, relay)
+    })
 
   test("送ったあとに返事だけがなくなっても、相手には 1 回だけ届く") {
     withEcho()((platform, relay, _) => {
       relay.loseNextResponse(Side.Out)
-      platform.tell("blood", "once")
       assertOnce(platform, "once")
       // 同じ番号でもう 1 度送っている
       val sent =
@@ -57,7 +49,6 @@ class ReconnectSuite extends FunSuite {
   test("受けたあとに返事だけがなくなっても、エージェントは 1 回だけ受け取る") {
     withEcho()((platform, relay, echo) => {
       relay.loseNextResponse(Side.Inp)
-      platform.tell("blood", "once")
       assertOnce(platform, "once")
       echo.await("duplicated command")
     })
@@ -71,7 +62,6 @@ class ReconnectSuite extends FunSuite {
           packet.side == Side.Out && packet.kind == JICPProtocol.KEEP_ALIVE_TYPE
         )
       assert(alive >= 3, s"$alive 回")
-      platform.tell("blood", "still here")
       assertOnce(platform, "still here")
     })
   }
@@ -82,14 +72,13 @@ class ReconnectSuite extends FunSuite {
       platform.tell("blood", "marked")
       blood.await("compressed packets are not supported")
       relay.cut(Side.Inp)
-      assertOnce(platform, "marked")
+      assertAnsweredOnce(platform, "marked")
     })
   }
 
   test("JADE は、圧縮の印があっても、圧縮されていないものとして読む") {
     withEcho()((platform, relay, _) => {
       relay.markNextCommand(Side.Out)
-      platform.tell("blood", "plain")
       assertOnce(platform, "plain")
     })
   }

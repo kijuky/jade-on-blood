@@ -12,6 +12,13 @@ class KeyStore(host: String) {
   val certificate: Path = directory.resolve("server.pem")
   val password: String = UUID.randomUUID().toString
 
+  /** JADE に鍵の場所を伝える、システムプロパティです。 */
+  def properties: Map[String, String] =
+    Map(
+      "javax.net.ssl.keyStore" -> file.toString,
+      "javax.net.ssl.keyStorePassword" -> password
+    )
+
   // JADE は JKS だけを読む
   keytool(
     s"-genkeypair -alias server -keyalg EC -groupname secp256r1 -validity 2 -dname CN=$host -ext san=dns:$host -storetype JKS -keypass $password"

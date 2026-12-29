@@ -1,6 +1,5 @@
 package io.github.kijuky.jade.blood
 
-import io.github.kijuky.jade.blood.Relay.Side
 import jade.imtp.leap.JICP.JICPProtocol
 import jade.lang.acl.ACLMessage
 import munit.FunSuite

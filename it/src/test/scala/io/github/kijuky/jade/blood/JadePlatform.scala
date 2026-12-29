@@ -33,12 +33,18 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.util.Using
 
-/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。 */
-class JadePlatform extends AutoCloseable {
+/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。
+  */
+class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
+
   val port: Int = JadePlatform.freePort()
 
   /** `BEManagementService` の口です。接続の一時休止を受け付けるのは、こちらだけです。 */
   val restfulPort: Int = JadePlatform.freePort()
+  // JADE は、待ち受けを始めるときに読む
+  keys.foreach(
+    _.properties.foreach((name, value) => System.setProperty(name, value))
+  )
   private val heard = LinkedBlockingQueue[ACLMessage]()
   private val main: AgentContainer =
     Runtime
@@ -46,9 +52,9 @@ class JadePlatform extends AutoCloseable {
       .createMainContainer(
         ProfileImpl(
           Boot.parseCmdLineArgs(
-            (JadePlatform.options(port) ++ JadePlatform.restful(
-              restfulPort
-            )).toArray
+            (JadePlatform.options(port) ++
+              JadePlatform.restful(restfulPort) ++
+              keys.fold(Nil)(_ => JadePlatform.secure(port))).toArray
           )
         )
       )
@@ -203,6 +209,10 @@ object JadePlatform {
       "100"
     )
   }
+
+  /** 平文の代わりに、TLS で待ち受ける引数です。 */
+  def secure(port: Int): Seq[String] =
+    Seq("-icps", s"jade.imtp.leap.JICP.JICPSPeer($port)")
 
   /** メインコンテナーの起動の引数です。 */
   def options(port: Int): Seq[String] =

@@ -101,7 +101,7 @@ class DfSuite extends FunSuite {
           Using.resource(Program.probe(platform.port, "seller"))(_ => {
             platform.tell("buyer", "df subscribe book")
             assertEquals(platform.nextContent(), Some("watching"))
-            relay.cut(Relay.Side.values*)
+            relay.cut(Side.values*)
             platform.tell("seller", "df register book 本屋")
             assertEquals(platform.nextContent(), Some("done"))
             assertEquals(

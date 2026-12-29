@@ -115,11 +115,8 @@ object Program {
       port,
       to,
       content,
-      Seq(
-        s"-Djavax.net.ssl.keyStore=${keys.file}",
-        s"-Djavax.net.ssl.keyStorePassword=${keys.password}"
-      ),
-      Seq("-icps", s"jade.imtp.leap.JICP.JICPSPeer($port)")
+      keys.properties.map((name, value) => s"-D$name=$value").toSeq,
+      JadePlatform.secure(port)
     )
 
   private def asker(
