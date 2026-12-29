@@ -15,10 +15,11 @@ test "every handoff reads back what it wrote" {
         .Create { data: [], code: .None }, .Create { data: [0, 255], code: .Some([1, 2, 3]) },
         .Created, .Transfer, .Transferred, .Cancelled, .Returned,
         .Refused { reason: "busy" }, .Failed { reason: "bad-code" },
-        .Forwarded(jade.acl.Message { performative: .Inform, content: .Text("a \"b\"") }),
+        .Forwarded(jade.acl.Message { performative: .Inform, content: .Text("こんにちは \"b\"\n") }),
     ]
     for h in all {
         let m = h.to(jade.acl.Aid.of("x@y"), "talk")
+        assert !std.bytes.of_str(m.text()).any({ b => b >= 128 })
         assert is_mobility(m) && read_handoff(m) == Option.Some(h.clone())
     }
 }
@@ -40,4 +41,11 @@ test "a module that was sent but cannot be read is not taken as absent" {
 test "a failure from the AMS means that the other side could not be reached" {
     assert read_as(.Failure, "( (action ams) (MTS-error x))") == Option.Some(Handoff.Failed { reason: UNREACHABLE.clone() })
     assert read_as(.NotUnderstood, "") == Option.Some(Handoff.Refused { reason: UNSUPPORTED.clone() })
+}
+
+test "a forwarded message is read only from Base64" {
+    let plain = jade.acl.text.write(jade.acl.Message { performative: .Inform, content: .Text("x") })
+    assert read_as(.Propagate, plain) is .None
+    assert read_as(.Propagate, "(message :acl ${std.enc.base64_str(std.bytes.of_str(plain), .Standard)})") is .Some(.Forwarded(_))
+    assert read_as(.Propagate, "(message :acl /w==)") is .None
 }

@@ -96,7 +96,12 @@ priv fn Handoff.write(h: Handoff) -> str {
         .Cancelled => "(move)",
         .Returned => "(returned)",
         .Refused { reason } | .Failed { reason } => "(reason $reason)",
-        .Forwarded(m) => jade.acl.text.write(m),
+        // 途中のMTPが文字を変えることがあるので、ASCIIだけで運ぶ。
+        .Forwarded(m) => {
+            let f = jade.internal.sl.frame("message")
+            f.put("acl", .Word(std.enc.base64_str(std.bytes.of_str(jade.acl.text.write(m)), .Standard)))
+            f.term().write()
+        },
     }
 }
 
@@ -116,10 +121,6 @@ priv fn needs_out(needs: Vec<Need>) -> Vec<jade.internal.sl.Term> {
 
 /// 約束の形でなければ`.None`。
 fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
-    if m.performative == .Propagate {
-        let .Ok(inner) = try jade.acl.text.read(m.text()) else { return .None }
-        return .Some(.Forwarded(inner))
-    }
     if m.performative == .NotUnderstood { return .Some(.Refused { reason: UNSUPPORTED.clone() }) }
     let read: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
     let t = read ?? jade.internal.sl.Term.List([])
@@ -139,6 +140,7 @@ fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
         .Agree => if head == "move" { .Some(.Agreed { needed: t.field("code").text() != "held" }) } else { .None },
         .Inform => match head { "created" => .Some(.Created), "transferred" => .Some(.Transferred), _ => .None },
         .Cancel => if head == "move" { .Some(.Cancelled) } else { .None },
+        .Propagate => if head == "message" { forwarded(t) } else { .None },
         _ => .None,
     }
 }
@@ -174,6 +176,13 @@ priv fn creation(t: jade.internal.sl.Term) -> Option<Handoff> {
     let bytes = bytes_in(code)
     if bytes is .None && code.source() != "" { return .None }
     .Some(.Create { data, code: if code.source() == "" { .None } else { bytes } })
+}
+
+priv fn forwarded(t: jade.internal.sl.Term) -> Option<Handoff> {
+    let .Some(bytes) = bytes_in(t.field("acl")) else { return .None }
+    let .Ok(text) = try std.text.from_utf8(bytes) else { return .None }
+    let .Ok(inner) = try jade.acl.text.read(text) else { return .None }
+    .Some(.Forwarded(inner))
 }
 
 priv fn bytes_in(t: jade.internal.sl.Term) -> Option<Vec<u8>> { try std.enc.base64_decode_vec(std.bytes.of_str(t.text()), .Standard) }

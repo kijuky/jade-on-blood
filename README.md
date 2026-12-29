@@ -216,12 +216,13 @@ DF への頼みは、`jade.df.registering` や `jade.df.subscribing` で作っ�
 モジュールとの約束も、移動の会話も、[kijuky/jade#16](https://github.com/kijuky/jade/pull/16) の `PROTOCOL.md`（第 1 版、まだ案）のとおりです。同じ約束を守る JADE や Pekko のホストと行き来できます。
 
 WASM の実行環境は `jade.wasm.engine.Engine` の層として渡します。`jade.wasm.wasmtime` は、[Wasmtime](https://wasmtime.dev/) 48 の C API を使う層です。`include` と `libwasmtime.so` を `/usr/local` に置いてください。
+モジュールに使えるのは、約束のとおり WebAssembly 2.0 の範囲（SIMD を含む）です。末尾呼び出し、例外、GC、スレッドなどを使うモジュールは、読み込むときに断ります。
 
 見本の [`wasm_host`](examples/wasm_host) は、モジュールを起動し、同じモジュールのエージェントをほかのプラットフォームから受け入れます。
 
 ```shell
 blood build wasm_host.main -o build/wasm_host
-BLOOD_CPU=-mno-simd128 blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
+blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
 build/wasm_host 127.0.0.1 1099 counter build/counter.wasm other-platform
 ```
 
@@ -250,12 +251,12 @@ fn tally(s: Tally, e: jade.wasm.agent.Event, there: str) -> jade.wasm.agent.Next
 }
 ```
 
-モジュールの公開のしかたは、見本の [`counter`](examples/counter) を見てください。できるモジュールは約 340KB で、JVM の上の実行環境でもそのまま動きます。
+モジュールの公開のしかたは、見本の [`counter`](examples/counter) を見てください。できるモジュールは約 150KB で、JVM の上の実行環境でもそのまま動きます。
 状態は移動先に見え、書き換えられるので、鍵やパスワードを入れないでください。
 
 - 時間待ちはできません。動くのは、メッセージが届いたときだけです。約束に、まだその機能がないためです
 - 移動の途中でどちらかのプロセスが落ちると、そこに居たエージェントは失われます
-- ほかのプラットフォームとの間では、JADE 4.6.0 の HTTP の MTP が、ASCII のほかの文字を `?` に変えます。運ばれる状態は Base64 なので変わりませんが、転送されるメッセージは変わります
+- ほかのプラットフォームとの間では、JADE 4.6.0 の HTTP の MTP が、ASCII のほかの文字を `?` に変えます。運ばれる状態と、元の名前から転送されるメッセージは Base64 なので変わりません。エージェントの名前は ASCII だけにしてください
 
 ## 接続の一時休止
 
@@ -365,7 +366,7 @@ blood build echo_tcp.main -o build/echo_tcp
 blood build echo_tls.main -o build/echo_tls # OpenSSL 3 の開発用のファイルが要る
 blood build probe.main -o build/probe
 blood build wasm_host.main -o build/wasm_host # Wasmtime の C API が要る
-BLOOD_CPU=-mno-simd128 blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm # clang と wasm-ld が要る
+blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm # clang と wasm-ld が要る
 git submodule update --init
 cd it && sbt testFull
 ```

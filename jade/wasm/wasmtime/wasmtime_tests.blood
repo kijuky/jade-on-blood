@@ -1,0 +1,48 @@
+namespace jade.wasm.wasmtime
+
+/// `sections`は、モジュールの先頭の8バイトのあと。16進数で書く。
+priv fn start(sections: str) -> u64 needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } {
+    let code = std.enc.hex_decode_vec("0061736d01000000$sections") catch { std.Malformed { .. } => [] }
+    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: "x", memory: 1_048_576, table: 10 })?
+    finish(id)?
+    id
+}
+
+priv fn finish(id: u64) needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } { while jade.wasm.engine.Engine.poll(id)? != .Done {} }
+
+/// 使ってよい機能を1つずつ使うモジュール。値が違えば、`unreachable`で止まる。
+test "every feature the protocol allows runs" {
+    let sections = "010f0360017f027f7f60017f017f6000000304030100020405016f01010205030100010606017f0141000b0711030167030005616c6c6f630000016600020a7103040020000b0600200020000b630041c801c04148470440000b44ea8ca039593e2946fc0241ffffffff07470440000b410041074110fc0b00d06f4101fc0f004101470440000b410310016a4106470440000b4100fd0004004100fd000400fdae01fd1b01418e9cb8f000470440000b0b0016046e616d65010701010470616972040601000374776f"
+    provide { Shim } {
+        provide { Wasmtime } {
+            let id = start(sections)?
+            defer jade.wasm.engine.Engine.close(id)
+            jade.wasm.engine.Engine.call(id, "f", .None)?
+            finish(id)?
+        }
+    }
+}
+
+test "features outside the protocol are refused" {
+    let refused: Vec<(str, str)> = [
+        ("tail", "010401600000030201000a0601040012000b000b046e616d65010401000166"),
+        ("exceptions", "010401600000030201000d030100000a0601040008000b000b046e616d650b0401000165"),
+        ("gc", "0105015f017f00"),
+        ("funcref", "0109026000006001640000030201010a08010600200014000b000b046e616d65040401000174"),
+        ("multi-memory", "05050200010001"),
+        ("memory64", "0503010401"),
+        ("relaxed", "01060160017b017b030201000a090107002000fd81020b"),
+        ("threads", "050401030101"),
+    ]
+    provide { Shim } {
+        provide { Wasmtime } {
+            let taken: Vec<str> = []
+            for (name, sections) in refused {
+                let .Ok(id) = try start(sections) else { continue }
+                jade.wasm.engine.Engine.close(id)
+                taken.push(name.clone())
+            }
+            assert taken == []
+        }
+    }
+}
