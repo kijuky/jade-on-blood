@@ -1,0 +1,22 @@
+/// エージェントの状態と、バイト列の間。
+namespace jade.internal.bytes
+
+pub fn pack<S: bind.Pack>(s: S) -> Vec<u8> {
+    let body = std.buf.new<u8>()
+    s.pack(mut body)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(body.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn unpack<S: bind.Pack>(bytes: [u8]) -> S fails { jade.acl.Bad } {
+    try {
+        let r = bind.reader(bytes)?
+        let s: S = S.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        s
+    } catch {
+        bind.TooLarge { limit, .. } => fail jade.acl.Bad { what: "the state is longer than $limit bytes" },
+        std.Malformed { at } => fail jade.acl.Bad { what: "the state is broken at $at" },
+    }
+}

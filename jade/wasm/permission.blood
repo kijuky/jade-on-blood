@@ -1,0 +1,84 @@
+/// モジュールに使わせるもの。
+namespace jade.wasm
+
+/// ホストの機能を使う権限。
+@derive(std.Eq, std.Show)
+pub struct Permission {
+    /// `send`、`move`、`now`、`log`のどれか。
+    pub capability: str
+    /// 相手。`*`はすべて、`@jade`はそのプラットフォームのすべて、`echo@jade`はそのエージェント。
+    ///
+    /// AMSとDFは、`*`と`@jade`に入らない。AMSは、頼まれればほかのエージェントも止めるので、`ams@jade`と名指しで許したとき
+    /// だけ使える。
+    pub target: str = "*"
+}
+
+/// モジュールが要ると申告する権限。申告は許可ではなく、何を渡すかは、動かすホストが決める。
+@derive(std.Eq, std.Show)
+pub struct Need {
+    pub permission: Permission
+    /// 渡せないホストには、移動できないか。
+    pub required: bool = true
+}
+
+/// 移動してくるエージェントのうち、受け入れるもの。
+pub struct Rule {
+    /// 移動元のプラットフォームの名前。
+    pub platform: str
+    /// モジュールのSHA-256。
+    pub sha256: str
+    /// 使わせてよいもの。渡すのは、このうち申告のあったものだけ。
+    pub permissions: Vec<Permission>
+}
+
+/// `other`で許すことを、すべて許しているか。
+priv fn Permission.covers(p: Permission, other: Permission) -> bool {
+    let (own, wanted) = (p.target.lower(), other.target.lower())
+    if p.capability != other.capability { return false }
+    own == wanted || !is_steward(wanted) && (own == "*" || (std.text.starts_with(own, "@") && std.text.ends_with(wanted, own)))
+}
+
+/// プラットフォームを取り仕切るエージェントか。
+priv fn is_steward(target: str) -> bool {
+    let name = jade.acl.Aid.of(target).local_name()
+    name == "ams" || name == "df"
+}
+
+priv fn allows(granted: Vec<Permission>, capability: str, agents: Vec<jade.acl.Aid>) -> bool {
+    for a in agents {
+        let wanted = Permission { capability: capability.clone(), target: a.name.clone() }
+        if !granted.any({ p => p.covers(wanted) }) { return false }
+    }
+    true
+}
+
+/// 相手を選ばない機能を使えるか。
+priv fn allows_all(granted: Vec<Permission>, capability: str) -> bool { granted.any({ p => p.capability == capability && p.target == "*" }) }
+
+/// 申告したものを、すべて渡す。
+priv fn declared(needs: Vec<Need>) -> Vec<Permission> {
+    let out: Vec<Permission> = []
+    for n in needs { out.push(n.permission.clone()) }
+    out
+}
+
+/// `offered`が許す申告だけを渡す。必須のものを渡せなければ`.None`。
+priv fn granted(needs: Vec<Need>, offered: Vec<Permission>) -> Option<Vec<Permission>> {
+    let out: Vec<Permission> = []
+    for n in needs {
+        if offered.any({ p => p.covers(n.permission) }) {
+            out.push(n.permission.clone())
+        } else if n.required {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+/// `sender`から来る、ハッシュが`sha256`のモジュールに使わせてよいもの。受け入れなければ`.None`。
+priv fn admitted(rules: Vec<Rule>, sender: jade.acl.Aid, sha256: str) -> Option<Vec<Permission>> {
+    for r in rules {
+        if r.sha256 == sha256 && std.text.ends_with(sender.name.lower(), "@${r.platform.lower()}") { return .Some(r.permissions.clone()) }
+    }
+    .None
+}

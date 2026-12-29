@@ -14,9 +14,9 @@ priv const DEPTH: u64 = 64
 
 @derive(std.Eq)
 pub enum Term {
-    /// 語か文字列。書くときは、語として書けなければ引用符で囲む。読んだものは、項目の名前や数もこれになる。
+    /// 文字列。書くときは、語として書けなければ引用符で囲む。
     Word(str),
-    /// 項目の名前や数のように、そのまま書くもの。
+    /// 語や、項目の名前や、数。そのまま書く。引用符のないものは、読むとこれになる。
     Symbol(str),
     List(Vec<Term>),
 }
@@ -39,7 +39,11 @@ pub fn Term.write(t: Term) -> str {
 
 /// 語としてそのまま書けなければ、引用符で囲む。
 priv fn quoted(s: str) -> str {
-    if is_word(s) { return s.clone() }
+    if is_word(s) { s.clone() } else { quote(s) }
+}
+
+/// 引用符で囲む。
+pub fn quote(s: str) -> str {
     let escaped = std.text.replace(s, "\"", "\\\"")
     "\"$escaped\""
 }
@@ -73,10 +77,11 @@ priv fn read_term(s: str, mut at: u64, depth: u64) -> Term fails { jade.acl.Bad 
     let head = s.byte(at)
     if head == ')' { fail jade.acl.Bad { what: "unexpected ) in an SL expression" } }
     if head == '"' { return .Word(read_string(s, mut at)?) }
+    if head == '#' && read_counted(s, mut at)? is .Some(text) { return .Word(text) }
     if head != '(' {
         let from = at
         while at < s.len() && s.byte(at) > ' ' && s.byte(at) != '(' && s.byte(at) != ')' && s.byte(at) != '"' { at += 1 }
-        return .Word(s[from..at].clone())
+        return .Symbol(s[from..at].clone())
     }
     at += 1
     let xs: Vec<Term> = []
@@ -88,6 +93,19 @@ priv fn read_term(s: str, mut at: u64, depth: u64) -> Term fails { jade.acl.Bad 
         }
         xs.push(read_term(s, mut at, depth + 1)?)
     }
+}
+
+/// `#<バイト数>"<値>`。値は、引用符も含めてその長さだけ読む。形が違えば、ただの語とみなす。
+priv fn read_counted(s: str, mut at: u64) -> Option<str> fails { jade.acl.Bad } {
+    let from = at + 1
+    while from < s.len() && s.byte(from) >= '0' && s.byte(from) <= '9' { from += 1 }
+    if from >= s.len() || s.byte(from) != '"' { return .None }
+    let n = std.text.parse_u64(s[at + 1..from]) ?? std.u64.MAX
+    if n > s.len() - from - 1 { fail jade.acl.Bad { what: "string is cut short" } }
+    let bytes = std.bytes.of_str(s)[from + 1..from + 1 + n]
+    let text = std.text.from_utf8_slice(bytes) catch { _ => fail jade.acl.Bad { what: "string is cut inside a character" } }
+    at = from + 1 + n
+    .Some(text)
 }
 
 /// 引用符の中では、`\"`だけが`"`を表す。JADEと同じく、ほかの`\`はそのままの文字。
@@ -126,9 +144,13 @@ pub fn Frame.put(mut f: Frame, key: str, value: Term) {
 pub fn Frame.put_text(mut f: Frame, key: str, value: str) { if value.len() > 0 { f.put(key, .Word(value.clone())) } }
 
 /// `(set ...)`。空なら省く。
-pub fn Frame.put_set(mut f: Frame, key: str, values: Vec<Term>) {
+pub fn Frame.put_set(mut f: Frame, key: str, values: Vec<Term>) { f.put_group(key, "set", values) }
+
+pub fn Frame.put_sequence(mut f: Frame, key: str, values: Vec<Term>) { f.put_group(key, "sequence", values) }
+
+priv fn Frame.put_group(mut f: Frame, key: str, head: str, values: Vec<Term>) {
     if values.len() == 0 { return }
-    let xs: Vec<Term> = [.Word("set")]
+    let xs: Vec<Term> = [.Word(head.clone())]
     for v in values { xs.push(v.clone()) }
     f.put(key, .List(xs))
 }
@@ -141,6 +163,14 @@ pub fn words(xs: Vec<str>) -> Vec<Term> {
     out
 }
 
+/// 値としての文字列。括弧で囲んだ並びは、式のまま書き戻す。
+pub fn Term.source(t: Term) -> str {
+    match t {
+        .Word(s) | .Symbol(s) => s.clone(),
+        .List(xs) => if xs.len() == 0 { "" } else { t.write() },
+    }
+}
+
 /// 並びの`i`番目。なければ空の並び。
 pub fn Term.at(t: Term, i: u64) -> Term {
     if t is .List(xs) && i < xs.len() { return xs[i].clone() }
@@ -149,17 +179,30 @@ pub fn Term.at(t: Term, i: u64) -> Term {
 
 pub fn Term.text(t: Term) -> str { match t { .Word(s) | .Symbol(s) => s.clone(), .List(_) => "" } }
 
-/// `(name :key value ...)`の`key`の値。なければ空の並び。
+/// `(name :key value ...)`の`key`の値。なければ空の並び。`key`の大文字と小文字は区別しない。
 pub fn Term.field(t: Term, key: str) -> Term {
-    let wanted = ":$key"
+    let wanted = ":$key".lower()
     if t is .List(xs) {
         let i: u64 = 1
         while i + 1 < xs.len() {
-            if xs[i].text() == wanted { return xs[i + 1].clone() }
+            if xs[i].text().lower() == wanted { return xs[i + 1].clone() }
             i += 2
         }
     }
     .List([])
+}
+
+/// `:X-`で始まる、利用者の決めた項目。
+pub fn Term.extras(t: Term) -> Vec<jade.acl.Property> {
+    let out: Vec<jade.acl.Property> = []
+    let xs = t.items()
+    let i: u64 = 0
+    while i + 1 < xs.len() {
+        let key = xs[i].text()
+        if std.text.starts_with(key.lower(), ":x-") { out.push(jade.acl.Property { key: key[3..key.len()].clone(), value: xs[i + 1].text() }) }
+        i += 2
+    }
+    out
 }
 
 /// `(set ...)`か`(sequence ...)`の中身。

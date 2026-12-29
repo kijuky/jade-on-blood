@@ -1,0 +1,76 @@
+/// WebAssemblyのエージェントを動かし、同じモジュールのエージェントを、ほかのプラットフォームから受け入れる。
+///
+///     wasm_host HOST PORT NAME MODULE [PLATFORM...]
+///
+/// `MODULE`のファイルを、`NAME`で起動する。`NAME`が`-`なら、起動しない。`PLATFORM`から移動してくる、同じモジュールの
+/// エージェントを、`wasm-dock`で受け入れる。モジュールには、送信と移動だけを、相手を選ばずに許す。
+///
+/// AMSに頼んで起動することもできる。起動すると、その種類の名前を標準エラーに書く。
+namespace wasm_host
+
+pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
+    let (addr, name, module, from) = try {
+        let (addr, name) = echo.target()?
+        let .Some(path) = std.sys.Env.arg(3) else { fail echo.Usage {} }
+        (addr, name, std.sys.Fs.read(path)?, platforms())
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("usage: HOST PORT NAME MODULE [PLATFORM...]")
+            return 2
+        },
+    }
+    provide { std.tasks.PoolTasks, echo.Stderr, jade.wasm.wasmtime.Shim } {
+        provide { jade.wasm.wasmtime.Wasmtime } {
+            serve(addr, name, module, from) catch {
+                e => {
+                    std.Log.error("$e")
+                    return 1
+                },
+            }
+        }
+    }
+    0
+}
+
+priv fn platforms() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    while std.sys.Env.arg(4 + out.len()) is .Some(p) { out.push(p) }
+    out
+}
+
+priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: Vec<str>) needs { jade.wasm.engine.Engine, jade.wire.Wire, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    let allowed: Vec<jade.wasm.Permission> = [jade.wasm.Permission { capability: "send" }, jade.wasm.Permission { capability: "move" }]
+    let needs: Vec<jade.wasm.Need> = []
+    for p in allowed { needs.push(jade.wasm.Need { permission: p.clone() }) }
+    let code = jade.wasm.Code.new("Counter", "", move module, needs)
+    let rules: Vec<jade.wasm.Rule> = []
+    for platform in from { rules.push(jade.wasm.Rule { platform: platform.clone(), sha256: code.kind.sha256.clone(), permissions: allowed.clone() }) }
+    let host = jade.wasm.Host.new(jade.wasm.Limits {}, rules, [code.clone()])
+    let c = jade.Container.new(jade.Config { addr, classes: host.classes() })
+    defer {
+        jade.wasm.Host.close(move host, c)
+        jade.Container.close(move c)
+    }
+    std.Log.info("hosting ${code.kind.text()}")
+    scope {
+        let link = fork { c.run()? }
+        let house = fork { host.run(c) }
+        try {
+            host.open_dock(c, "wasm-dock")?
+            if name != "-" { host.start(c, name, code, [])? }
+            std.Log.info("ready on ${c.platform()}")
+        } catch {
+            jade.wasm.engine.Broken { what } => give_up(c, what),
+            jade.acl.Bad { what } => give_up(c, what),
+            jade.Refused { class, message } => give_up(c, "$class $message"),
+            jade.Disconnected {} => give_up(c, "disconnected"),
+        }
+        std.tasks.Task.join_ok(move house)
+        std.tasks.Task.join(move link)?
+    }
+}
+
+priv fn give_up(c: jade.Container, why: str) needs { std.Log } {
+    std.Log.error(why)
+    c.stop()
+}

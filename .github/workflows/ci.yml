@@ -15,9 +15,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # it/jade は、JADE の側で WASM のエージェントを動かすもののソース
+          submodules: true
       - name: Blood を入れる
         # 版は workspace.blood の toolchain に合わせる
         run: |
@@ -26,6 +29,18 @@ jobs:
           sh install.sh --version "$version"
           rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Wasmtime の C API を入れる
+        # 配布元はチェックサムを出していないので、手元で確かめたものの値と比べる
+        run: |
+          name="wasmtime-v$WASMTIME_VERSION-x86_64-linux-c-api"
+          curl -fsSLO "https://github.com/bytecodealliance/wasmtime/releases/download/v$WASMTIME_VERSION/$name.tar.xz"
+          echo "$WASMTIME_SHA256  $name.tar.xz" | sha256sum --check
+          sudo tar -xJf "$name.tar.xz" -C /usr/local --strip-components=1 "$name/include" "$name/lib/libwasmtime.so"
+          sudo ldconfig
+          rm "$name.tar.xz"
+        env:
+          WASMTIME_VERSION: 48.0.12
+          WASMTIME_SHA256: 90dc896b79480ac4725cad43cb2a3b9173eaf7501e3bdae919dc1c285723455c
       - run: blood check
       - run: blood lint
       - run: blood test
@@ -33,6 +48,8 @@ jobs:
           blood build echo_tcp.main -o build/echo_tcp
           blood build echo_tls.main -o build/echo_tls
           blood build probe.main -o build/probe
+          blood build wasm_host.main -o build/wasm_host
+          BLOOD_CPU=-mno-simd128 blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
       # Java と sbt の版は .tool-versions にある
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: 本物の JADE につないで確かめる

@@ -5,21 +5,6 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.df
 
-priv fn write_aid(a: jade.acl.Aid) -> jade.internal.sl.Term {
-    let f = jade.internal.sl.frame("agent-identifier")
-    f.put_text("name", a.name)
-    if a.addresses.len() > 0 {
-        let xs: Vec<jade.internal.sl.Term> = [.Word("sequence")]
-        for x in a.addresses { xs.push(.Word(x.clone())) }
-        f.put("addresses", .List(xs))
-    }
-    f.term()
-}
-
-priv fn read_aid(t: jade.internal.sl.Term) -> jade.acl.Aid {
-    jade.acl.Aid { name: t.field("name").text(), addresses: t.field("addresses").texts() }
-}
-
 priv fn Service.write(s: Service) -> jade.internal.sl.Term {
     let f = jade.internal.sl.frame("service-description")
     f.put_text("name", s.name)
@@ -57,7 +42,7 @@ priv fn Service.read(t: jade.internal.sl.Term) -> Service {
 
 pub fn Description.write(d: Description) -> jade.internal.sl.Term {
     let f = jade.internal.sl.frame("df-agent-description")
-    if d.agent is .Some(a) { f.put("name", write_aid(a)) }
+    if d.agent is .Some(a) { f.put("name", jade.internal.sl.write_aid(a)) }
     f.put_set("protocols", jade.internal.sl.words(d.protocols))
     f.put_set("languages", jade.internal.sl.words(d.languages))
     f.put_set("ontologies", jade.internal.sl.words(d.ontologies))
@@ -71,7 +56,7 @@ pub fn Description.read(t: jade.internal.sl.Term) -> Description {
     let services: Vec<Service> = []
     for s in t.field("services").items() { services.push(Service.read(s)) }
     Description {
-        agent: .Some(read_aid(t.field("name"))),
+        agent: .Some(jade.internal.sl.read_aid(t.field("name"))),
         services,
         protocols: t.field("protocols").texts(),
         ontologies: t.field("ontologies").texts(),

@@ -1,17 +1,5 @@
-/// 結合テストのエージェントの、設定、接続、記録。
+/// 結合テストのエージェントの、設定と接続。
 namespace probe
-
-/// 記録を標準エラーへ1行ずつ書く。
-layer std.Log.Stderr: std.Log needs { std.sys.Stdio } {
-    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
-        std.sys.Stdio.eprintln("${level.as_str()} $msg")
-    }
-    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
-    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
-        let _ = std.log.SpanOpen.into_parts(move open)
-    }
-}
 
 /// 起動の設定。待ち時間は、試験で短くできるように環境変数でも変えられる。
 priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails { echo.Usage, std.sys.DnsError, std.Malformed, std.Overflow } {

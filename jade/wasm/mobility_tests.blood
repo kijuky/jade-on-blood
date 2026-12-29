@@ -1,0 +1,78 @@
+namespace jade.wasm
+
+priv fn anyone() -> Vec<Permission> { declared(toy_code().needs) }
+
+test "an agent never runs twice and is never lost, wherever the network breaks" {
+    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+        for seed in 1..200u64 {
+            let h = Hosts.new(anyone())
+            defer Hosts.close(move h)
+            let w = World.new(seed)
+            w.spawn(h, anyone())?
+            for _ in 0..6u64 {
+                let target = match w.random(3) { 0 => "a", 1 => "b", _ => "c" }
+                for r in w.running() {
+                    w.tell(r, "add")
+                    w.tell(r, "go to dock@$target")
+                }
+                w.advance(h, w.random(90) * 1000)
+            }
+            w.lossy = false
+            w.advance(h, 300_000)
+            assert w.running().len() == 1
+            w.tell(w.running()[0], "add")
+            w.advance(h, 1000)
+            // 数が飛んだり戻ったりすれば、状態がどこかで分かれたか、なくなっている。
+            for i in 0..w.heard.len() { assert w.heard[i] == "count ${i + 1}" }
+            assert w.heard.len() > 0
+        }
+    }
+}
+
+/// `a`のエージェントに1つ頼み、聞こえた答えと、その間の頼みごとを確かめる。
+priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { jade.wasm.engine.Broken } {
+    let h = Hosts.new(permissions)
+    defer Hosts.close(move h)
+    let w = World.new(1)
+    w.lossy = false
+    w.spawn(h, permissions)?
+    for o in orders {
+        w.tell(jade.acl.Aid.of("counter@a"), o)
+        w.advance(h, 1000)
+    }
+    let out = w.heard.clone()
+    for r in w.running() { out.push(r.name.clone()) }
+    out
+}
+
+test "an agent moves only where it is admitted" {
+    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+        assert asked(anyone(), ["add", "go to dock@b", "add"])? == ["count 1", "count 2", "counter@b"]
+        // 移動先が使わせるものは、元の場所と同じとは限らない。ここでは、送信を許していないので断られる。
+        let mover: Vec<Permission> = [Permission { capability: "move" }]
+        assert asked(mover, ["go to dock@b"])? == ["counter@a"]
+    }
+}
+
+test "a flood is cut at the limit, and a runaway call ends the agent" {
+    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+        assert asked(anyone(), ["flood"])?.len() == 101
+        let quick = Guest.load(toy_code().bytes, jade.acl.Aid.of("q@a"), anyone(), Limits { step_ms: 0 })?
+        let meter = Meter {}
+        let spun = try quick.receive(jade.acl.Message { performative: .Request, content: .Text("spin") }, mut meter)
+        assert spun is .Err(e) && e.what == "ran for more than 0 ms"
+        quick.close()
+    }
+}
+
+test "the sends of a minute are counted together" {
+    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+        let g = Guest.load(toy_code().bytes, jade.acl.Aid.of("q@a"), anyone(), Limits { sends_per_minute: 150 })?
+        let meter = Meter {}
+        let flood = jade.acl.Message { performative: .Request, content: .Text("flood") }
+        assert g.receive(flood, mut meter)?.sent.len() == 100
+        assert g.receive(flood, mut meter)?.sent.len() == 50
+        assert g.receive(flood, mut meter)?.sent.len() == 0
+        g.close()
+    }
+}

@@ -1,0 +1,58 @@
+/// 期待する文字列は、本物のJADE 4.6.0の`StringACLCodec`が書いたもの。
+namespace jade.acl.text
+
+priv fn full() -> jade.acl.Message {
+    jade.acl.Message {
+        performative: .NotUnderstood,
+        sender: .Some(jade.acl.Aid {
+            name: "a@P",
+            addresses: ["http://h1:7778/acc"],
+            resolvers: [jade.acl.Aid.of("r@P")],
+            slots: [jade.acl.Property { key: "color", value: "red blue" }],
+        }),
+        receivers: [jade.acl.Aid.of("b@P"), jade.acl.Aid.of("c@P")],
+        reply_to: [jade.acl.Aid.of("d@P")],
+        content: .Text("say \"値\" (now)"),
+        language: .Some("fipa-sl"),
+        ontology: .Some("two words"),
+        conversation_id: .Some("42"),
+        reply_with: .Some("r1"),
+        reply_by: .Some(1_767_225_599_007),
+        properties: [jade.acl.Property { key: "k", value: "v" }],
+    }
+}
+
+test "a message survives the text form" {
+    let text = write(full())
+    assert read(text)? == full()
+    assert text.contains(":reply-by 20251231T235959007Z")
+    assert text.contains(":conversation-id \"42\"")
+}
+
+test "bytes travel as Base64" {
+    let m = jade.acl.Message { performative: .Inform, content: .Binary([0, 255, 128]) }
+    let text = write(m)
+    assert text.contains(":X-JADE-Encoding Base64")
+    assert read(text)? == m
+}
+
+test "unquoted, counted and oddly cased values are read" {
+    let m = read("(REQUEST :Sender (agent-identifier :NAME a@P) :content (move 3 \"x y\") :ontology #3\"a\"b :unknown 1)")?
+    assert m.performative == .Request && m.sender is .Some(s) && s.name == "a@P"
+    assert m.content == .Text("(move 3 \"x y\")")
+    assert m.ontology == Option.Some("a\"b")
+}
+
+test "what is not a message is refused" {
+    let texts: Vec<str> = ["", "inform", "(shout :content a)", "(inform", "(inform :content #9\"a)", "(inform :content \"%\" :X-JADE-Encoding Base64)"]
+    for t in texts {
+        let r: Option<jade.acl.Message> = try read(t)
+        assert r is .None
+    }
+}
+
+test "dates that do not exist are ignored" {
+    assert read_date("20260229T000000000Z") is .None
+    assert read_date("20261301T000000000Z") is .None
+    assert read_date("20240229T010203004") == Option.Some(1_709_168_523_004)
+}

@@ -1,0 +1,3 @@
+[submodule "it/jade"]
+	path = it/jade
+	url = https://github.com/kijuky/jade.git

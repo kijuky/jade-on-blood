@@ -142,6 +142,9 @@ pub fn Container.wake(c: Container) { c.link.wake() }
 /// プラットフォームの名前。まだつながっていなければ空。
 pub fn Container.platform(c: Container) -> str { c.link.platform() }
 
+/// プラットフォームの、ほかのプラットフォームから届く住所（MTPの口）。まだつながっていないか、MTPがなければ空。
+pub fn Container.addresses(c: Container) -> Vec<str> { c.link.addresses() }
+
 /// 接続を受け持つ。[[Container.stop]]か、メインコンテナーからの終了の指示で戻る。
 /// 戻ったあとは、待っていた送受信がすべて[[Disconnected]]で終わる。
 pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Ended } {

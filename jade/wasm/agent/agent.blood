@@ -1,0 +1,97 @@
+/// WebAssemblyのモジュールになるエージェント。
+///
+/// エージェントは、状態と、出来事を受けて次の状態を返す`step`で書く。移動すると、状態だけが運ばれ、移動先で続きをする。
+/// 使う側のモジュールは、次の4つを公開する。
+///
+///     @export("start") pub fn start(arguments: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.start(arguments, Count {}, step) }
+///     @export("resume") pub fn resume(data: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.resume<Count>(data, step) }
+///     @export("receive") pub fn receive(message: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.receive<Count>(message, step) }
+///     @export("save") pub fn save() needs { jade.wasm.agent.Host } { jade.wasm.agent.save<Count>() }
+///
+/// 状態は、移動先に見え、書き換えられる。パスワードや鍵を入れないこと。
+namespace jade.wasm.agent
+
+/// ホストの機能。使う側が直に呼ぶことはない。
+pub extern service Host {
+    fn send(text: [u8]) -> i32 = "jade_agent_send"
+    fn self_aid(mut to: [u8]) -> u32 = "jade_agent_self"
+    fn now() -> i64 = "jade_agent_now"
+    fn move_to(dock: [u8]) -> i32 = "jade_agent_move"
+    fn quit() = "jade_agent_quit"
+    fn state(data: [u8]) = "jade_agent_state"
+    fn log(text: [u8]) = "jade_agent_log"
+    fn trap() = "jade_agent_trap"
+    fn keep(handle: u64) = "jade_agent_keep"
+    fn kept() -> u64 = "jade_agent_kept"
+}
+
+/// 起きたこと。
+pub enum Event {
+    /// 新しく起動した。`arguments`は、起動の引数を改行でつないだもの。
+    Started { arguments: str },
+    /// 移動してきた。名前は、移動先のものに変わっている。
+    Arrived,
+    /// 移動できず、元の場所で続ける。`reason`は約束の語で、`timeout`や`not-allowed`など。
+    Stayed { reason: str },
+    Message(jade.acl.Message),
+    /// 前の`step`で頼んだことを、ホストが断った。
+    Declined { want: Want, reason: Declined },
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Declined {
+    /// 書いた形が、約束に合わない。
+    Unreadable,
+    /// 権限がない。
+    Forbidden,
+}
+
+/// してほしいこと。`step`が戻り、呼び出しが無事に終わってから行われる。
+pub enum Want {
+    /// 送り主は、いつもこのエージェントになる。
+    Send(jade.acl.Message),
+    /// `dock`の居るプラットフォームへ移動する。`dock`は、行き先の受け入れ係。
+    Move(jade.acl.Aid),
+    Quit,
+    Log(str),
+}
+
+/// 今の場所で分かること。
+pub struct Place {
+    pub me: jade.acl.Aid
+    /// 1970年からのミリ秒。権限がなければ`.None`。
+    pub now_ms: Option<u64>
+}
+
+/// 1つ片づけた結果。
+pub struct Next<S> { pub state: S, pub wants: Vec<Want> = [] }
+
+/// ホストが断ったことを、続けて知らせる回数。断られては頼み直すエージェントが、止まらなくならないように。
+priv const ROUNDS: u64 = 8
+
+pub fn start<S: bind.Pack + std.Storable>(arguments: [u8], move first: S, step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
+    hold(move first)
+    turn(.Started { arguments: std.text.from_utf8_lossy(arguments) }, step)
+}
+
+/// 読めない状態では動けないので、止まる。ホストは、移動を断る。
+pub fn resume<S: bind.Pack + std.Storable>(data: [u8], step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
+    let .Ok(state) = try jade.internal.bytes.unpack<S>(data) else {
+        Host.trap()
+        return
+    }
+    hold(move state)
+    turn(.Arrived, step)
+}
+
+pub fn receive<S: bind.Pack + std.Storable>(message: [u8], step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
+    let .Ok(m) = try jade.acl.text.read(std.text.from_utf8_lossy(message)) else { return }
+    let stayed = m.performative == .Failure && std.text.eq_ignore_ascii_case(m.protocol ?? "", "wasm-mobility-1")
+    turn(if stayed { .Stayed { reason: reason_in(m.text()) } } else { .Message(m) }, step)
+}
+
+pub fn save<S: bind.Pack + std.Storable>() needs { Host } {
+    let state = std.hot.box_take<S>(Host.kept())
+    Host.state(jade.internal.bytes.pack(state))
+    std.hot.box_put(Host.kept(), move state)
+}

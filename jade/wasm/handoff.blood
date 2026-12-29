@@ -1,0 +1,179 @@
+/// 移動の会話で交わす内容。
+namespace jade.wasm
+
+@derive(std.Eq)
+struct Proposal {
+    name: str
+    /// 移動しても変わらない、エージェントのID。
+    identity: str
+    kind: Kind
+    needs: Vec<Need>
+    abi: str
+    code_size: u64
+    data_size: u64
+}
+
+@derive(std.Eq)
+enum Handoff {
+    /// 移動を頼む。
+    Move(Proposal),
+    /// 受け入れる。`needed`は、モジュールも送ってほしいこと。
+    Agreed { needed: bool },
+    Create { data: Vec<u8>, code: Option<Vec<u8>> },
+    Created,
+    Transfer,
+    Transferred,
+    Cancelled,
+    /// 受け入れを断る。
+    Refused { reason: str },
+    /// 作れなかった、または届かなかった。
+    Failed { reason: str },
+    /// 元の名前に届いたメッセージを、移動先に転送する。
+    Forwarded(jade.acl.Message),
+    /// 受け入れ係が、同じプラットフォームに残る転送係に、戻ってきたことを知らせる。通信では使わない。
+    Returned,
+}
+
+const NOT_ALLOWED: str = "not-allowed"
+const UNSUPPORTED: str = "unsupported"
+const NOT_PERMITTED: str = "not-permitted"
+const TOO_LARGE: str = "too-large"
+const BUSY: str = "busy"
+const ALREADY_PRESENT: str = "already-present"
+const BAD_CODE: str = "bad-code"
+const BAD_DATA: str = "bad-data"
+const UNKNOWN_CONVERSATION: str = "unknown-conversation"
+const TIMEOUT: str = "timeout"
+const UNREACHABLE: str = "unreachable"
+
+// 書く --------------------------------------------------------------------------------------------
+
+fn Handoff.to(h: Handoff, receiver: jade.acl.Aid, conversation: str) -> jade.acl.Message {
+    jade.acl.Message {
+        performative: h.performative(),
+        receivers: [receiver.clone()],
+        content: .Text(h.write()),
+        protocol: .Some(PROTOCOL.clone()),
+        conversation_id: .Some(conversation.clone()),
+    }
+}
+
+priv fn Handoff.performative(h: Handoff) -> jade.acl.Performative {
+    match h {
+        .Move(_) | .Create { .. } | .Transfer | .Returned => .Request,
+        .Agreed { .. } => .Agree,
+        .Created | .Transferred => .Inform,
+        .Cancelled => .Cancel,
+        .Refused { .. } => .Refuse,
+        .Failed { .. } => .Failure,
+        .Forwarded(_) => .Propagate,
+    }
+}
+
+priv fn Handoff.write(h: Handoff) -> str {
+    match h {
+        .Move(p) => {
+            let f = jade.internal.sl.frame("move")
+            f.put_text("name", p.name)
+            f.put_text("identity", p.identity)
+            f.put_text("kind", p.kind.text())
+            f.put_set("needs", needs_out(p.needs))
+            f.put_text("abi", p.abi)
+            f.put("code-size", .Symbol("${p.code_size}"))
+            f.put("data-size", .Symbol("${p.data_size}"))
+            f.term().write()
+        },
+        .Agreed { needed } => if needed { "(move :code needed)" } else { "(move :code held)" },
+        .Create { data, code } => {
+            let f = jade.internal.sl.frame("create")
+            f.put("data", .Word(std.enc.base64_str(data, .Standard)))
+            if code is .Some(c) { f.put("code", .Word(std.enc.base64_str(c, .Standard))) }
+            f.term().write()
+        },
+        .Created => "(created)",
+        .Transfer => "(transfer)",
+        .Transferred => "(transferred)",
+        .Cancelled => "(move)",
+        .Returned => "(returned)",
+        .Refused { reason } | .Failed { reason } => "(reason $reason)",
+        .Forwarded(m) => jade.acl.text.write(m),
+    }
+}
+
+priv fn needs_out(needs: Vec<Need>) -> Vec<jade.internal.sl.Term> {
+    let out: Vec<jade.internal.sl.Term> = []
+    for n in needs {
+        let f = jade.internal.sl.frame("need")
+        f.put_text("capability", n.permission.capability)
+        f.put_text("target", n.permission.target)
+        f.put("required", .Symbol(if n.required { "true" } else { "false" }))
+        out.push(f.term())
+    }
+    out
+}
+
+// 読む --------------------------------------------------------------------------------------------
+
+/// 約束の形でなければ`.None`。
+fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
+    if m.performative == .Propagate {
+        let .Ok(inner) = try jade.acl.text.read(m.text()) else { return .None }
+        return .Some(.Forwarded(inner))
+    }
+    if m.performative == .NotUnderstood { return .Some(.Refused { reason: UNSUPPORTED.clone() }) }
+    let read: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
+    let t = read ?? jade.internal.sl.Term.List([])
+    let head = t.at(0).text().lower()
+    let reason: Option<str> = if head == "reason" { .Some(t.at(1).text()) } else { .None }
+    match m.performative {
+        // AMSが作るFAILUREは、内容が約束の形ではない。
+        .Failure => .Some(.Failed { reason: reason ?? UNREACHABLE.clone() }),
+        .Refuse => .Some(.Refused { reason: reason ?? NOT_ALLOWED.clone() }),
+        .Request => match head {
+            "move" => proposal(t),
+            "create" => creation(t),
+            "transfer" => .Some(.Transfer),
+            "returned" => .Some(.Returned),
+            _ => .None,
+        },
+        .Agree => if head == "move" { .Some(.Agreed { needed: t.field("code").text() != "held" }) } else { .None },
+        .Inform => match head { "created" => .Some(.Created), "transferred" => .Some(.Transferred), _ => .None },
+        .Cancel => if head == "move" { .Some(.Cancelled) } else { .None },
+        _ => .None,
+    }
+}
+
+priv fn proposal(t: jade.internal.sl.Term) -> Option<Handoff> {
+    let (name, identity) = (t.field("name").text(), t.field("identity").text())
+    let (.Ok(kind), .Some(needs)) = (try Kind.read(t.field("kind").text()), needs_in(t.field("needs"))) else { return .None }
+    let code_size: Option<u64> = try std.text.parse_u64(t.field("code-size").text())
+    let data_size: Option<u64> = try std.text.parse_u64(t.field("data-size").text())
+    let (.Some(code_size), .Some(data_size)) = (code_size, data_size) else { return .None }
+    if name == "" || identity == "" { return .None }
+    .Some(.Move(Proposal { name, identity, kind, needs, abi: t.field("abi").text(), code_size, data_size }))
+}
+
+/// 1つでも読めなければ、全体を読めないことにする。必須のものを見落とさないため。
+priv fn needs_in(t: jade.internal.sl.Term) -> Option<Vec<Need>> {
+    let out: Vec<Need> = []
+    if t.source() == "" { return .Some(out) }
+    if t.items().len() == 0 && t.write() != "(set)" { return .None }
+    for n in t.items() {
+        let (capability, target, required) = (n.field("capability").text(), n.field("target").text(), n.field("required").text())
+        if n.at(0).text() != "need" || capability == "" || !(required == "true" || required == "false") { return .None }
+        out.push(Need { permission: Permission { capability, target: if target == "" { "*" } else { target } }, required: required == "true" })
+    }
+    .Some(out)
+}
+
+priv fn creation(t: jade.internal.sl.Term) -> Option<Handoff> {
+    if t.field("data") is .List(_) { return .None }
+    let .Some(data) = bytes_in(t.field("data")) else { return .None }
+    // 書いてあるのに読めないモジュールは、書いていないことにしない。
+    let code = t.field("code")
+    let bytes = bytes_in(code)
+    if bytes is .None && code.source() != "" { return .None }
+    .Some(.Create { data, code: if code.source() == "" { .None } else { bytes } })
+}
+
+priv fn bytes_in(t: jade.internal.sl.Term) -> Option<Vec<u8>> { try std.enc.base64_decode_vec(std.bytes.of_str(t.text()), .Standard) }

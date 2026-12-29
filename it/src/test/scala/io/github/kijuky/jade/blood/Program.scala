@@ -118,6 +118,13 @@ object Program {
       name
     )
 
+  /** ほかのプラットフォームともやり取りする JADE を、別の JVM で動かします。起動が済むまで待ちます。 */
+  def platform(port: Int, outside: Outside): Program = {
+    val program = boot(Nil, JadeOptions.main(port, Some(outside)))
+    program.await("Main-Container@127.0.0.1 is ready")
+    program
+  }
+
   /** `to` に `content` を送り続ける [[Asker]] のいる JADE を、別の JVM で動かします。 */
   def asker(port: Int, to: String, content: String): Program =
     asker(port, to, content, Nil, Nil)
@@ -134,7 +141,7 @@ object Program {
       to,
       content,
       keys.properties.map((name, value) => s"-D$name=$value").toSeq,
-      JadePlatform.secure(port)
+      JadeOptions.secure(port)
     )
 
   private def asker(
@@ -144,15 +151,23 @@ object Program {
       javaOptions: Seq[String],
       jadeOptions: Seq[String]
   ): Program = {
+    val agent = s"asker:${classOf[Asker].getName}($to,$content)"
+    boot(
+      javaOptions,
+      JadeOptions.main(port) ++ jadeOptions ++ Seq("-agents", agent)
+    )
+  }
+
+  private def boot(javaOptions: Seq[String], options: Seq[String]): Program = {
     val java = s"${System.getProperty("java.home")}/bin/java"
     val classpath = System.getProperty("jade.classpath")
-    val agent = s"asker:${classOf[Asker].getName}($to,$content)"
     Program(
-      java +: javaOptions
-        :++ Seq("-cp", classpath, "jade.Boot")
-        :++ JadePlatform.options(port)
-        :++ jadeOptions
-        :++ Seq("-agents", agent),
+      (java +: javaOptions) ++ Seq(
+        Outside.Exports,
+        "-cp",
+        classpath,
+        "jade.Boot"
+      ) ++ options,
       Map.empty
     )
   }

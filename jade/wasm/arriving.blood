@@ -1,0 +1,34 @@
+/// やって来る側の手順。[[Resident.settle]]まで、モジュールは動かさない。
+namespace jade.wasm
+
+fn Arrival.is_with(a: Arrival, conversation: str, sender: jade.acl.Aid) -> bool { a.conversation == conversation && same_agent(a.from, sender) }
+
+/// できたことを、返事が届くまでくり返し知らせる。自分の判断では捨てない。
+fn Resident.announce(r: Resident, h: Host, arrival: Arrival, mut out: Vec<Effect>) {
+    let _ = r
+    out.push(.Send(Handoff.Created.to(arrival.from, arrival.conversation)))
+    out.push(.WakeAfter(h.limits.resend_ms))
+}
+
+fn Resident.settle(mut r: Resident, h: Host, arrival: Arrival, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    r.phase = .Running { guest: arrival.guest.clone() }
+    r.visits.push(Visit { conversation: arrival.conversation.clone(), from: arrival.from.name.clone() })
+    r.stepped(h, std.Result.Ok { value: arrival.first.clone() }, mut out)
+}
+
+fn Resident.abandon(mut r: Resident, h: Host, arrival: Arrival, before: Option<Away>, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine } {
+    let .Some(away) = before else {
+        out.push(.Stop)
+        return
+    }
+    arrival.guest.close()
+    h.mark(r.identity, r.own.local_name(), true)
+    if away.confirmed { r.follow(h, away, mut out) } else { r.transfer(h, away, mut out) }
+}
+
+/// 転送係に、本人が戻ってきた。移り終えるまでに届いたメッセージは、取っておく。
+fn Resident.welcome(mut r: Resident, h: Host, arrival: Arrival, away: Away, mut out: Vec<Effect>) {
+    h.mark(r.identity, r.own.local_name(), false)
+    r.announce(h, arrival, mut out)
+    r.phase = .Waiting { arrival: arrival.clone(), before: .Some(away.clone()) }
+}

@@ -1,0 +1,8 @@
+/// `jade.acl.text`: ACLメッセージとAIDの、文字列の形（`fipa.acl.rep.string.std`）。
+///
+/// 転送するメッセージを包むときや、WASMのエージェントとのやり取りに使う。外には何も触れない。
+Package {
+    name: "jade.acl.text"
+    caps: []
+    deps: [Dep { name: "jade.acl", caps: [] }, Dep { name: "jade.internal.sl", caps: [] }]
+}

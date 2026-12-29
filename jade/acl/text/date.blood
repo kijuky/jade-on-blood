@@ -1,0 +1,35 @@
+/// FIPAの日時の形、`yyyymmddThhmmssmmmZ`。
+namespace jade.acl.text
+
+priv const DAY_MS: u64 = 86_400_000
+
+/// `ms`は1970年からのミリ秒。
+priv fn write_date(ms: u64) -> str {
+    let d = std.time.civil_from_days((ms / DAY_MS).to_i64())
+    let t = ms % DAY_MS
+    let (year, month, day) = (pad(d.year.to_u64(), 4), pad(d.month.to_u64(), 2), pad(d.day.to_u64(), 2))
+    let (hour, minute, second, milli) = (pad(t / 3_600_000, 2), pad(t / 60_000 % 60, 2), pad(t / 1000 % 60, 2), pad(t % 1000, 3))
+    "$year$month${day}T$hour$minute$second${milli}Z"
+}
+
+priv fn pad(n: u64, width: u64) -> str {
+    let out = "$n"
+    while out.len() < width { out = "0$out" }
+    out
+}
+
+/// 読めなければ`.None`。末尾の`Z`がなくても、協定世界時とみなす。
+priv fn read_date(text: str) -> Option<u64> {
+    if text.len() < 18 || text.byte(8) != 'T' { return .None }
+    let parts: Vec<u64> = []
+    for (from, to) in [(0u64, 4u64), (4, 6), (6, 8), (9, 11), (11, 13), (13, 15), (15, 18)] {
+        let n: Option<u64> = try std.text.parse_u64(text[from..to])
+        let .Some(n) = n else { return .None }
+        parts.push(n)
+    }
+    let (.Some(month), .Some(day)) = (std.time.Month.check(parts[1].to_u8()), std.time.Day.check(parts[2].to_u8())) else { return .None }
+    let .Ok(d) = try std.time.date(parts[0].to_i32(), month, day) else { return .None }
+    let days = std.time.days_from_civil(d)
+    if days < 0 { return .None }
+    .Some(days.to_u64() * DAY_MS + parts[3] * 3_600_000 + parts[4] * 60_000 + parts[5] * 1000 + parts[6])
+}

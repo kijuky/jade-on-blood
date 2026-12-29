@@ -1,0 +1,72 @@
+/// 試験のための、WASMを動かさない実行環境。モジュールのふりをして数える。
+namespace jade.wasm
+
+/// `count`は、`save`で渡し、`resume`で受け取るもの。
+priv struct Toy { id: u64, own: str, count: u64, turns: Vec<jade.wasm.engine.Turn> }
+
+/// 中身が`counter`で始まるモジュールだけを読める。
+layer Toys: jade.wasm.engine.Engine {
+    let toys: Mutex<Vec<Toy>> = no_toys()
+    defer drop_toys(move toys)
+
+    fn open(code: [u8], room: jade.wasm.engine.Room) -> u64 fails { jade.wasm.engine.Broken } {
+        if !std.text.starts_with(std.text.from_utf8_lossy(code), "counter") { fail jade.wasm.engine.Broken { what: "not a module" } }
+        let id = std.sync.next_unique_id()
+        toys.with { mut all => all.push(Toy { id, own: room.own.clone(), count: 0, turns: [] }) }
+        id
+    }
+
+    fn has_memory(_id: u64) -> bool { true }
+    fn exports(_id: u64, _name: str, _params: u32, _results: u32) -> bool { true }
+
+    fn call(id: u64, name: str, data: Option<Vec<u8>>) fails { jade.wasm.engine.Broken } {
+        toys.with { mut all => for t in mut all { if t.id == id { t.begin(name, std.text.from_utf8_lossy(data ?? [])) } } }
+    }
+
+    fn poll(id: u64) -> jade.wasm.engine.Turn fails { jade.wasm.engine.Broken } {
+        toys.with { mut all =>
+            for t in mut all {
+                if t.id == id { return if t.turns.len() == 0 { .Done } else { t.turns.remove(0) catch { std.NotFound {} => .Done } } }
+            }
+            .Done
+        }
+    }
+
+    fn answer(_id: u64, _value: i64) {}
+
+    fn close(id: u64) { toys.with { mut all => all.retain({ t => t.id != id }) } }
+}
+
+priv fn no_toys() -> Mutex<Vec<Toy>> { Mutex.new(Vec.new<Toy>()) }
+
+priv fn drop_toys(move toys: Mutex<Vec<Toy>>) { let _ = Mutex.into_inner(move toys) }
+
+priv fn Toy.begin(mut t: Toy, name: str, data: str) {
+    match name {
+        "start" | "resume" => t.count = std.text.parse_u64(data) ?? 0,
+        "save" => t.turns.push(.Asked { what: .State, data: std.bytes.of_str("${t.count}").clone() }),
+        _ => t.receive(jade.acl.text.read(data) catch { jade.acl.Bad { .. } => return }),
+    }
+}
+
+/// `add`は1つ数えて答える。`go`と`tell`は、続きの宛先に移動と送信を頼む。`flood`は200通送ろうとし、`spin`は終わらない。
+priv fn Toy.receive(mut t: Toy, m: jade.acl.Message) {
+    let asked = m.text()
+    let rest = asked[std.num.min(5, asked.len())..asked.len()]
+    match asked[0..asked.len() - rest.len()] {
+        "add" => {
+            t.count += 1
+            t.send("tester@out", "count ${t.count}")
+        },
+        "go to" => t.turns.push(.Asked { what: .Move, data: std.bytes.of_str(jade.acl.text.write_aid(jade.acl.Aid.of(std.text.trim(rest)))).clone() }),
+        "tell " => t.send(rest, "hello"),
+        "flood" => for _ in 0..200u64 { t.send("tester@out", "flood") },
+        "spin" => for _ in 0..100u64 { t.turns.push(.Busy) },
+        _ => {},
+    }
+}
+
+priv fn Toy.send(mut t: Toy, to: str, content: str) {
+    let m = jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of(to)], content: .Text(content.clone()) }
+    t.turns.push(.Asked { what: .Send, data: std.bytes.of_str(jade.acl.text.write(m)).clone() })
+}

@@ -1,0 +1,124 @@
+/// 1つのプラットフォームで、WASMのエージェントを動かすための設定と名簿。
+namespace jade.wasm
+
+/// モジュールと移動の上限。
+pub struct Limits {
+    /// モジュールを1回呼ぶ時間。
+    pub step_ms: u64 = 5_000
+    /// 線形メモリのバイト数。
+    pub memory: u32 = 16_777_216
+    /// テーブルの要素の数。
+    pub table: u32 = 100_000
+    /// 1回の呼び出しで送れるメッセージの数と、その長さの合計。超えた分は断る。
+    pub sends: u64 = 100
+    pub sent_bytes: u64 = 4_194_304
+    /// 1分の間に送れるメッセージの数。
+    pub sends_per_minute: u64 = 1_000
+    /// 1回の呼び出しで残せる記録の数と、その長さの合計。超えた分は捨てる。
+    pub logs: u64 = 100
+    pub logged_bytes: u64 = 65_536
+    /// 受け入れるモジュールのバイト数。
+    pub code: u64 = 4_194_304
+    /// 受け入れる状態のバイト数。
+    pub data: u64 = 1_048_576
+    /// 受け入れ係が動かしておくエージェントの数。
+    pub residents: u64 = 100
+    /// 移動の返事を待つ長さ。過ぎると、元の場所で続ける。
+    pub answer_ms: u64 = 30_000
+    /// 返事が来ない知らせを、送り直す間隔。
+    pub resend_ms: u64 = 5_000
+    /// 移動したあとに、元の名前に届いたメッセージを転送する長さ。
+    pub forwarding_ms: u64 = 600_000
+}
+
+/// 居るエージェント。`away`なら、本人は移動していて、転送だけをしている。
+priv struct Presence { identity: str, name: str, away: bool }
+
+priv struct Books {
+    present: Vec<Presence> = []
+    codes: Vec<Code> = []
+    /// 移動で届いたモジュール。申告は相手が書いたものなので、バイト列だけを持つ。
+    received: Vec<(str, Vec<u8>)> = []
+    /// 戻ってきて、転送係に渡されるのを待つもの。
+    returning: Vec<Arrival> = []
+}
+
+/// 使い終えたら[[Host.close]]する。
+pub struct Host {
+    priv limits: Limits
+    priv admission: Vec<Rule>
+    priv books: Mutex<Books>
+    priv births: std.sync.Channel<Birth>
+    /// `births`に1つ入れるごとに、1つ入る。
+    priv knocks: std.sync.Channel<()>
+}
+
+/// `admission`に合うものだけを受け入れる。空なら、すべて断る。`codes`は、前もって持っておくモジュール。種類の名前で
+/// 起動でき、移動のときには送ってもらわない。
+pub fn Host.new(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host {
+    Host { limits: limits.clone(), admission: admission.clone(), books: Mutex.new(Books { codes: codes.clone() }), births: std.sync.Channel.new<Birth>(0), knocks: std.sync.Channel.new<()>(0) }
+}
+
+/// 起動できる種類の名前。`jade.Config`の`classes`に入れると、AMSから頼まれて起動できる。
+pub fn Host.classes(h: Host) -> Vec<str> {
+    let out: Vec<str> = []
+    h.books.with { mut b => for c in b.codes { out.push(c.kind.text()) } }
+    out
+}
+
+fn Host.add(h: Host, code: Code) {
+    h.books.with { mut b => if !b.codes.any({ c => c.kind.sha256 == code.kind.sha256 }) { b.codes.push(code.clone()) } }
+}
+
+fn Host.find(h: Host, sha256: str) -> Option<Code> {
+    h.books.with { mut b =>
+        for c in b.codes { if c.kind.sha256 == sha256 { return .Some(c.clone()) } }
+        .None
+    }
+}
+
+fn Host.bytes_of(h: Host, sha256: str) -> Option<Vec<u8>> {
+    if h.find(sha256) is .Some(c) { return .Some(c.bytes) }
+    h.books.with { mut b =>
+        for (hash, bytes) in b.received { if hash == sha256 { return .Some(bytes.clone()) } }
+        .None
+    }
+}
+
+fn Host.keep(h: Host, sha256: str, bytes: Vec<u8>) {
+    if h.bytes_of(sha256) is .None { h.books.with { mut b => b.received.push((sha256.clone(), bytes.clone())) } }
+}
+
+// 名簿 --------------------------------------------------------------------------------------------
+
+fn Host.presence(h: Host, identity: str) -> Option<Presence> {
+    h.books.with { mut b =>
+        for p in b.present { if p.identity == identity { return .Some(p.clone()) } }
+        .None
+    }
+}
+
+/// 動いているか、動き出すのを待っているエージェントの数。
+fn Host.residents(h: Host) -> u64 { h.books.with { mut b => b.present.filter({ p => !p.away }).len() } }
+
+fn Host.mark(h: Host, identity: str, name: str, away: bool) {
+    h.forget(identity)
+    h.books.with { mut b => b.present.push(Presence { identity: identity.clone(), name: name.clone(), away }) }
+}
+
+fn Host.forget(h: Host, identity: str) { h.books.with { mut b => b.present.retain({ p => p.identity != identity }) } }
+
+fn Host.offer(h: Host, arrival: Arrival) { h.books.with { mut b => b.returning.push(arrival.clone()) } }
+
+fn Host.take(h: Host, conversation: str) -> Option<Arrival> {
+    h.books.with { mut b =>
+        let .Some(at) = b.returning.find_index({ a => a.conversation == conversation }) else { return .None }
+        Vec.try_remove(mut b.returning, at)
+    }
+}
+
+/// 推測できない値。
+fn fresh_id() -> str needs { std.sys.Random } fails { jade.wasm.engine.Broken } {
+    let bytes = std.sys.Random.bytes(16) catch { e => fail jade.wasm.engine.Broken { what: "no randomness: $e" } }
+    std.enc.hex_str(bytes)
+}

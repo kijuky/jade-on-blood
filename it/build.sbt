@@ -1,14 +1,35 @@
 // Blood で書いた FrontEnd を、本物の JADE につないで確かめる
 // 先にリポジトリの直下で build/echo と build/probe を作っておく（README を参照）
+ThisBuild / scalaVersion := "3.10.1"
+
+val jade = "io.github.kijuky" % "jade-4.6.0" % "2.0.0"
+
+// JADE の側で WASM のエージェントを動かすものです。まだ公開されていないので、サブモジュールの jade のソースから作ります
+lazy val `jade-wasm` =
+  project
+    .settings(
+      publish / skip := true,
+      Compile / unmanagedSourceDirectories :=
+        Seq("jade-common", "jade-wasm-common", "jade-wasm").map(
+          (ThisBuild / baseDirectory).value / "jade" / _ / "src/main/scala"
+        ),
+      libraryDependencies ++= Seq(
+        jade,
+        "org.scala-lang.modules" %% "scala-parser-combinators" % "2.5.0",
+        "org.scodec" %% "scodec-core" % "2.3.3",
+        "run.endive" % "runtime" % "1.3.1"
+      )
+    )
+
 lazy val it =
   (project in file("."))
+    .dependsOn(`jade-wasm` % Test)
     .settings(
       name := "jade-on-blood-it",
-      scalaVersion := "3.10.1",
       scalacOptions ++= Seq("-deprecation", "-feature", "-Wunused:all"),
       publish / skip := true,
       libraryDependencies ++= Seq(
-        "io.github.kijuky" % "jade-4.6.0" % "2.0.0" % Test,
+        jade % Test,
         "org.scalameta" %% "munit" % "1.3.7" % Test
       ),
       // JADE は JVM ごとの状態を持つので、sbt とは別の JVM で、1 つずつ動かす
@@ -21,5 +42,8 @@ lazy val it =
           (Test / fullClasspath).value.map(e => converter.toPath(e.data))
         s"-Djade.classpath=${paths.mkString(java.io.File.pathSeparator)}"
       },
-      Test / javaOptions += s"-Dblood.build=${baseDirectory.value / ".." / "build"}"
+      Test / javaOptions += s"-Dblood.build=${baseDirectory.value / ".." / "build"}",
+      // 公開されている JADE 2.0.0 の HTTP の MTP は、JDK の中の XML の読み取り器を名指しで使う
+      Test / javaOptions += "--add-exports=java.xml/com.sun.org.apache.xerces.internal.jaxp=ALL-UNNAMED",
+      Test / javaOptions += s"-Djade.source=${baseDirectory.value / "jade"}"
     )

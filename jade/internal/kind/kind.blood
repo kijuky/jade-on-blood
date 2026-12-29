@@ -1,0 +1,34 @@
+/// エージェントの種類の名前。JVMの外でも同じ文字列で頼めるように、JADEの`ObjectManager`と同じ書き方を読む。
+///
+///     example.Echo[runtime=blood,version=1.2]
+///
+/// Written with reference to JADE 4.6.0 (jade.util.ObjectManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.kind
+
+/// 何で動かすかを表すキー。
+pub const RUNTIME: str = "runtime"
+
+pub struct Kind { pub name: str, pub options: Vec<jade.acl.Property> }
+
+/// 読めない書き方は断る。JADEは、`=`のない項目や`]`の後ろを黙って捨てる。
+pub fn Kind.read(text: str) -> Kind fails { jade.acl.Bad } {
+    let head = std.text.split_once(text, "[") catch { std.NotFound {} => return Kind { name: text.clone(), options: [] } }
+    let tail = std.text.split_once(head.after, "]") catch { std.NotFound {} => fail malformed(text) }
+    if head.before.len() == 0 || tail.after.len() > 0 { fail malformed(text) }
+    let options: Vec<jade.acl.Property> = []
+    for item in std.text.split(tail.before, ",") {
+        let pair = std.text.split_once(item, "=") catch { std.NotFound {} => fail malformed(text) }
+        options.push(jade.acl.Property { key: pair.before.clone(), value: pair.after.clone() })
+    }
+    Kind { name: head.before.clone(), options }
+}
+
+priv fn malformed(text: str) -> jade.acl.Bad { jade.acl.Bad { what: "malformed class name $text" } }
+
+/// `key`の値。
+pub fn Kind.option(k: Kind, key: str) -> Option<str> {
+    for o in k.options { if o.key == key { return .Some(o.value.clone()) } }
+    .None
+}

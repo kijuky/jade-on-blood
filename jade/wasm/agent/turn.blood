@@ -1,0 +1,55 @@
+/// `step`を1回進め、頼まれたことをホストに渡す。
+namespace jade.wasm.agent
+
+priv fn hold<S: bind.Pack + std.Storable>(move state: S) needs { Host } { Host.keep(std.hot.box_new(move state)) }
+
+priv fn turn<S: bind.Pack + std.Storable>(event: Event, step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
+    let events: Vec<Event> = [event.clone()]
+    let state = std.hot.box_take<S>(Host.kept())
+    let place = here()
+    for round in 0..ROUNDS {
+        let declined: Vec<Event> = []
+        for e in events {
+            let next = step(state, e, place)
+            state = next.state
+            for w in next.wants { if ask(w) is .Some(reason) { declined.push(.Declined { want: w.clone(), reason }) } }
+        }
+        if declined.len() == 0 { break }
+        events = declined
+    }
+    std.hot.box_put(Host.kept(), move state)
+}
+
+priv fn here() -> Place needs { Host } {
+    let room = Vec.filled(1024, 0u8)
+    let length = Host.self_aid(mut room).to_u64()
+    if length > room.len() {
+        room = Vec.filled(length, 0u8)
+        let _ = Host.self_aid(mut room)
+    }
+    let me: Option<jade.acl.Aid> = try jade.acl.text.read_aid(std.text.from_utf8_lossy(room[0..length]))
+    let now = Host.now()
+    Place { me: me ?? jade.acl.Aid.of(""), now_ms: if now < 0 { .None } else { .Some(now.to_u64()) } }
+}
+
+/// 断られたら、そのわけ。
+priv fn ask(w: Want) -> Option<Declined> needs { Host } {
+    let code = match w {
+        .Send(m) => Host.send(std.bytes.of_str(jade.acl.text.write(m))),
+        .Move(dock) => Host.move_to(std.bytes.of_str(jade.acl.text.write_aid(dock))),
+        .Quit => {
+            Host.quit()
+            0
+        },
+        .Log(text) => {
+            Host.log(std.bytes.of_str(text))
+            0
+        },
+    }
+    match code { 0 => .None, 1 => .Some(.Unreadable), _ => .Some(.Forbidden) }
+}
+
+priv fn reason_in(content: str) -> str {
+    let t: Option<jade.internal.sl.Term> = try jade.internal.sl.read(content)
+    if t is .Some(x) { x.at(1).text() } else { "" }
+}

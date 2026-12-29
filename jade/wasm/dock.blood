@@ -1,0 +1,89 @@
+/// 受け入れ係。許したエージェントを作り、あとの会話は、作ったエージェントに任せる。
+namespace jade.wasm
+
+/// 受け入れると答えて、状態が届くのを待っている会話。`until`は、単調な時計のナノ秒。
+priv struct Agreement { conversation: str, sender: jade.acl.Aid, proposal: Proposal, permissions: Vec<Permission>, until: u64 }
+
+struct Dock { own: jade.acl.Aid, agreements: Vec<Agreement> = [] }
+
+fn Dock.receive(mut d: Dock, h: Host, m: jade.acl.Message) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock } {
+    let sender = sender_of(m)
+    let conversation = m.conversation_id ?? ""
+    // 状態が届かないまま時間が過ぎた会話は忘れる。移動元は、もう元の場所で続けている。
+    let now = std.sys.Clock.now()
+    d.agreements.retain({ a => a.until > now })
+    let handoff: Option<Handoff> = if is_mobility(m) { read_handoff(m) } else { .None }
+    let answer: Handoff = match handoff {
+        .Some(.Move(p)) => d.consider(h, sender, conversation, p),
+        .Some(.Create { data, code }) => {
+            let .Some(at) = d.agreements.find_index({ a => a.conversation == conversation && same_agent(a.sender, sender) }) else {
+                return [.Send(Handoff.Failed { reason: UNKNOWN_CONVERSATION.clone() }.to(sender, conversation))]
+            }
+            let agreement = d.agreements[at].clone()
+            let _ = Vec.try_remove(mut d.agreements, at)
+            match try d.build(h, agreement, data, code) {
+                .Ok(effect) => return [effect],
+                .Err(e) => .Failed { reason: e.what.clone() },
+            }
+        },
+        .Some(.Cancelled) => {
+            d.agreements.retain({ a => a.conversation != conversation || !same_agent(a.sender, sender) })
+            return []
+        },
+        // 転送係が、もう終わっていた。
+        .Some(.Failed { .. }) => {
+            if h.take(conversation) is .Some(arrival) { arrival.guest.close() }
+            return []
+        },
+        .None => if m.performative == .Request { .Refused { reason: UNSUPPORTED.clone() } } else { return [] },
+        _ => return [],
+    }
+    [.Send(answer.to(sender, conversation))]
+}
+
+priv fn refused(reason: str) -> Handoff { .Refused { reason: reason.clone() } }
+
+priv fn Dock.consider(mut d: Dock, h: Host, sender: jade.acl.Aid, conversation: str, p: Proposal) -> Handoff needs { std.sys.Clock } {
+    let .Some(offered) = admitted(h.admission, sender, p.kind.sha256) else { return refused(NOT_ALLOWED) }
+    let .Some(permissions) = granted(p.needs, offered) else { return refused(NOT_PERMITTED) }
+    if p.abi != ABI { return refused(UNSUPPORTED) }
+    if p.code_size > h.limits.code || p.data_size > h.limits.data { return refused(TOO_LARGE) }
+    if h.presence(p.identity) is .Some(known) && !known.away { return refused(ALREADY_PRESENT) }
+    if h.residents() + d.agreements.len() >= h.limits.residents { return refused(BUSY) }
+    d.agreements.push(Agreement { conversation: conversation.clone(), sender: sender.clone(), proposal: p.clone(), permissions, until: std.sys.Clock.now() + h.limits.answer_ms * 1_000_000 })
+    .Agreed { needed: h.bytes_of(p.kind.sha256) is .None }
+}
+
+/// 失敗は、相手に返す理由の語。
+priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<Vec<u8>>) -> Effect needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    let p = a.proposal
+    let known = h.presence(p.identity)
+    if known is .Some(k) && !k.away { fail jade.wasm.engine.Broken { what: ALREADY_PRESENT.clone() } }
+    if data.len() > h.limits.data { fail jade.wasm.engine.Broken { what: TOO_LARGE.clone() } }
+    let name = if known is .Some(k) { k.name.clone() } else { p.name.clone() }
+    let own = jade.acl.Aid { name: "$name@${platform_of(d.own)}", addresses: d.own.addresses.clone() }
+    let bytes = sent ?? h.bytes_of(p.kind.sha256) ?? []
+    // 送られてきたものは、名乗ったとおりのモジュールかを、必ず確かめる。
+    if bytes.len() > h.limits.code || std.enc.hex_str(std.crypto.sha256(bytes)) != p.kind.sha256 { fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
+    let guest = Guest.load(bytes, own, a.permissions, h.limits) catch { jade.wasm.engine.Broken { .. } => fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
+    let meter = Meter {}
+    let first = guest.resume(data, mut meter) catch {
+        jade.wasm.engine.Broken { .. } => {
+            guest.close()
+            fail jade.wasm.engine.Broken { what: BAD_DATA.clone() }
+        },
+    }
+    h.keep(p.kind.sha256, bytes)
+    let arrival = Arrival { conversation: a.conversation.clone(), from: a.sender.clone(), guest, first }
+    if known is .Some(_) {
+        // 元の名前の転送係が残っているので、その名前に戻す。
+        h.offer(arrival)
+        return .Send(Handoff.Returned.to(own, a.conversation))
+    }
+    // 起動し終える前に、同じエージェントをもう1つ作らないように、先に名簿に載せる。
+    h.mark(p.identity, name, false)
+    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Waiting { arrival, before: .None }, held: std.VecDeque.new(), meter }
+    .Spawn { resident, refusal: Handoff.Failed { reason: ALREADY_PRESENT.clone() }.to(a.sender, a.conversation) }
+}
+
+priv fn platform_of(a: jade.acl.Aid) -> str { a.name[std.num.min(a.local_name().len() + 1, a.name.len())..a.name.len()].clone() }

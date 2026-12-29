@@ -1,0 +1,17 @@
+/// WebAssemblyのエージェントを動かし、ほかのプラットフォームから受け入れる見本。
+///
+/// Wasmtimeが要るので、ほかの見本とは分けている。
+Package {
+    name: "wasm_host"
+    entry: "wasm_host.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random, .Fs]
+    deps: [
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "jade.wasm", caps: [.Net, .Clock, .Scheduler, .Random] }
+        Dep { name: "jade.wasm.engine", caps: [] }
+        Dep { name: "jade.wasm.wasmtime", caps: [], allow_ffi: true }
+    ]
+}

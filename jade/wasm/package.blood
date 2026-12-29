@@ -1,0 +1,16 @@
+/// `jade.wasm`: WebAssemblyで書いたエージェントを動かし、ほかのプラットフォームとの間で移動させる。
+///
+/// モジュールとの約束も、移動の会話も、`kijuky/jade`の`jade-wasm-common/PROTOCOL.md`（第1版）のとおり。
+/// WASMの実行環境は選ばず、使う人が[[jade.wasm.engine.Engine]]の層として渡す。
+Package {
+    name: "jade.wasm"
+    caps: [.Net, .Clock, .Scheduler, .Random]
+    deps: [
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.acl.text", caps: [] }
+        Dep { name: "jade.wasm.engine", caps: [] }
+        Dep { name: "jade.internal.kind", caps: [] }
+        Dep { name: "jade.internal.sl", caps: [] }
+    ]
+}

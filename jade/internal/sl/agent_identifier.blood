@@ -1,0 +1,24 @@
+/// `(agent-identifier :name ... :addresses (sequence ...))`。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.AID, jade.lang.acl.StringACLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.sl
+
+pub fn write_aid(a: jade.acl.Aid) -> Term {
+    let f = frame("agent-identifier")
+    f.put_text("name", a.name)
+    f.put_sequence("addresses", words(a.addresses))
+    let resolvers: Vec<Term> = []
+    for r in a.resolvers { resolvers.push(write_aid(r)) }
+    f.put_sequence("resolvers", resolvers)
+    for s in a.slots { f.put_text("X-${s.key}", s.value) }
+    f.term()
+}
+
+/// 名前がなければ、空の名前になる。
+pub fn read_aid(t: Term) -> jade.acl.Aid {
+    let resolvers: Vec<jade.acl.Aid> = []
+    for r in t.field("resolvers").items() { resolvers.push(read_aid(r)) }
+    jade.acl.Aid { name: t.field("name").text(), addresses: t.field("addresses").texts(), resolvers, slots: t.extras() }
+}

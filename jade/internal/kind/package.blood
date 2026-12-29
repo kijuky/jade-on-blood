@@ -1,0 +1,6 @@
+/// `jade.internal.kind`: エージェントの種類の名前の読み書き。作成を頼まれる側と、WASMの移動の両方が使う。
+Package {
+    name: "jade.internal.kind"
+    caps: []
+    deps: [Dep { name: "jade.acl", caps: [] }]
+}

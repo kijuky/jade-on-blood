@@ -1,0 +1,111 @@
+/// ACLメッセージの文字列の形（FIPA SC00070）の読み書き。
+///
+/// Written with reference to JADE 4.6.0 (jade.lang.acl.StringACLCodec, jade.lang.acl.ISO8601).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.acl.text
+
+priv struct Verb { performative: jade.acl.Performative, name: str }
+
+priv const VERBS: [Verb; 22] = [
+    Verb { performative: .AcceptProposal, name: "accept-proposal" }, Verb { performative: .Agree, name: "agree" },
+    Verb { performative: .Cancel, name: "cancel" }, Verb { performative: .Cfp, name: "cfp" },
+    Verb { performative: .Confirm, name: "confirm" }, Verb { performative: .Disconfirm, name: "disconfirm" },
+    Verb { performative: .Failure, name: "failure" }, Verb { performative: .Inform, name: "inform" },
+    Verb { performative: .InformIf, name: "inform-if" }, Verb { performative: .InformRef, name: "inform-ref" },
+    Verb { performative: .NotUnderstood, name: "not-understood" }, Verb { performative: .Propose, name: "propose" },
+    Verb { performative: .QueryIf, name: "query-if" }, Verb { performative: .QueryRef, name: "query-ref" },
+    Verb { performative: .Refuse, name: "refuse" }, Verb { performative: .RejectProposal, name: "reject-proposal" },
+    Verb { performative: .Request, name: "request" }, Verb { performative: .RequestWhen, name: "request-when" },
+    Verb { performative: .RequestWhenever, name: "request-whenever" }, Verb { performative: .Subscribe, name: "subscribe" },
+    Verb { performative: .Proxy, name: "proxy" }, Verb { performative: .Propagate, name: "propagate" },
+]
+
+/// バイト列の内容は、Base64にして、この項目でそれと示す。JADEと同じ。
+priv const ENCODING_KEY: str = "JADE-Encoding"
+priv const BASE64: str = "Base64"
+
+pub fn write(m: jade.acl.Message) -> str {
+    let f = jade.internal.sl.frame(verb(m.performative))
+    if m.sender is .Some(s) { f.put("sender", jade.internal.sl.write_aid(s)) }
+    f.put_set("receiver", agents(m.receivers))
+    f.put_set("reply-to", agents(m.reply_to))
+    let content = match m.content { .Empty => "", .Text(s) => s.clone(), .Binary(bytes) => std.enc.base64_str(bytes, .Standard) }
+    // JADEは、内容を語として書くと読み違えるので、いつも引用符で囲む。
+    if content.len() > 0 { f.put("content", .Symbol(jade.internal.sl.quote(content))) }
+    if m.reply_by is .Some(at) { f.put("reply-by", .Symbol(write_date(at))) }
+    f.put_text("reply-with", m.reply_with ?? "")
+    f.put_text("in-reply-to", m.in_reply_to ?? "")
+    f.put_text("encoding", m.encoding ?? "")
+    f.put_text("language", m.language ?? "")
+    f.put_text("ontology", m.ontology ?? "")
+    f.put_text("protocol", m.protocol ?? "")
+    f.put_text("conversation-id", m.conversation_id ?? "")
+    for p in m.properties { f.put_text("X-${p.key}", p.value) }
+    if m.content is .Binary(_) { f.put_text("X-$ENCODING_KEY", BASE64) }
+    f.term().write()
+}
+
+pub fn read(text: str) -> jade.acl.Message fails { jade.acl.Bad } {
+    let t = jade.internal.sl.read(text)?
+    let name = t.at(0).text()
+    let .Some(at) = VERBS.find_index({ v => std.text.eq_ignore_ascii_case(v.name, name) }) else { fail jade.acl.Bad { what: "unknown performative $name" } }
+    let sender = t.field("sender")
+    let properties = t.extras()
+    let content = t.field("content").source()
+    let encoded = properties.any({ p => p.key == ENCODING_KEY && std.text.eq_ignore_ascii_case(p.value, BASE64) })
+    properties.retain({ p => p.key != ENCODING_KEY })
+    jade.acl.Message {
+        performative: VERBS[at].performative,
+        sender: if sender.items().len() > 0 { .Some(jade.internal.sl.read_aid(sender)) } else { .None },
+        receivers: aids(t.field("receiver")),
+        reply_to: aids(t.field("reply-to")),
+        content: if encoded { .Binary(decode(content)?) } else if content == "" { .Empty } else { .Text(content) },
+        language: known(t.field("language")),
+        ontology: known(t.field("ontology")),
+        encoding: known(t.field("encoding")),
+        protocol: known(t.field("protocol")),
+        conversation_id: known(t.field("conversation-id")),
+        in_reply_to: known(t.field("in-reply-to")),
+        reply_with: known(t.field("reply-with")),
+        reply_by: read_date(t.field("reply-by").text()),
+        properties,
+    }
+}
+
+/// `(agent-identifier :name ...)`。
+pub fn write_aid(a: jade.acl.Aid) -> str { jade.internal.sl.write_aid(a).write() }
+
+pub fn read_aid(text: str) -> jade.acl.Aid fails { jade.acl.Bad } {
+    let a = jade.internal.sl.read_aid(jade.internal.sl.read(text)?)
+    if a.name == "" { fail jade.acl.Bad { what: "not an agent-identifier" } }
+    a
+}
+
+priv fn verb(p: jade.acl.Performative) -> str {
+    for v in VERBS { if v.performative == p { return v.name.clone() } }
+    ""
+}
+
+priv fn agents(xs: Vec<jade.acl.Aid>) -> Vec<jade.internal.sl.Term> {
+    let out: Vec<jade.internal.sl.Term> = []
+    for a in xs { out.push(jade.internal.sl.write_aid(a)) }
+    out
+}
+
+priv fn aids(t: jade.internal.sl.Term) -> Vec<jade.acl.Aid> {
+    let out: Vec<jade.acl.Aid> = []
+    for x in t.items() { out.push(jade.internal.sl.read_aid(x)) }
+    out
+}
+
+priv fn known(t: jade.internal.sl.Term) -> Option<str> {
+    let s = t.source()
+    if s == "" { .None } else { .Some(s) }
+}
+
+priv fn decode(text: str) -> Vec<u8> fails { jade.acl.Bad } {
+    // JADEは76文字ごとに改行を入れる。
+    let solid = std.text.replace(std.text.replace(text, "\r", ""), "\n", "")
+    std.enc.base64_decode_vec(std.bytes.of_str(solid), .Standard) catch { _ => fail jade.acl.Bad { what: "broken Base64 content" } }
+}

@@ -1,0 +1,17 @@
+/// `jade.wasm.wasmtime`: [[jade.wasm.engine.Engine]]を、WasmtimeのC APIで動かす層。
+///
+/// `wasmtime.h`と`libwasmtime`が、`/usr/local`の下に要る。版は48。
+Package {
+    name: "jade.wasm.wasmtime"
+    caps: []
+    deps: [Dep { name: "jade.wasm.engine", caps: [] }]
+    ffi: Ffi {
+        symbols: ["jade_wasmtime_*"]
+        common: Link {
+            c_sources: ["imports.c", "guest.c", "call.c"]
+            c_flags: ["-O2"]
+            libs: ["wasmtime"]
+            ld_flags: ["-L/usr/local/lib"]
+        }
+    }
+}

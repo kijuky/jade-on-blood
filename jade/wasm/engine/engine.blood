@@ -1,0 +1,47 @@
+/// WASMの実行環境。使う人が層として渡す。
+namespace jade.wasm.engine
+
+/// ホストがモジュールに渡す関数のうち、ホストに尋ねるもの。残りの`self`には、実行環境が[[Room]]の`own`で答える。
+@derive(Copy, std.Eq, std.Show)
+pub enum Import { Send, Move, Now, Quit, State, Log }
+
+/// 実体に許す大きさ。
+pub struct Room {
+    /// 自分の`agent-identifier`。
+    pub own: str
+    /// 線形メモリのバイト数。
+    pub memory: u32
+    /// テーブルの要素の数。
+    pub table: u32
+}
+
+/// モジュールを少し進めた結果。
+@derive(std.Eq)
+pub enum Turn {
+    /// 頼んだことが終わった。
+    Done,
+    /// まだ計算している。続けるなら、もう一度進める。
+    Busy,
+    /// ホストの関数を呼んだ。[[Engine.answer]]してから進める。
+    Asked { what: Import, data: Vec<u8> },
+}
+
+/// モジュールを読み込めない、または途中で止まった。その実体は、もう使えない。
+@derive(std.Eq, std.Show)
+pub struct Broken { pub what: str }
+
+/// 1つの実体を、2つの仕事が同時に使うことはない。
+pub shareable service Engine {
+    /// 実体を作り始める。`Done`まで進めたら、呼び出せる。約束に無いものを取り込むモジュールは断る。
+    fn open(code: [u8], room: Room) -> u64 fails { Broken }
+    fn has_memory(id: u64) -> bool
+    /// `i32`を`params`個取り、`results`個返す`name`を公開しているか。
+    fn exports(id: u64, name: str, params: u32, results: u32) -> bool
+    /// `name`を呼び始める。`data`があれば、`alloc`に用意させた場所に書いて、位置と長さを渡す。
+    fn call(id: u64, name: str, data: Option<Vec<u8>>) fails { Broken }
+    /// 進める。計算が長くても、短い間に戻る。
+    fn poll(id: u64) -> Turn fails { Broken }
+    /// 返すもののない関数にも、0で答える。
+    fn answer(id: u64, value: i64)
+    fn close(id: u64)
+}

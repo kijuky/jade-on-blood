@@ -1,0 +1,110 @@
+/// WASMのエージェントを、[[jade.Container]]の中で動かす。
+namespace jade.wasm
+
+enum Soul { Dock(Dock), Resident(Resident) }
+
+/// 登録まで済んだ、まだ誰も動かしていないエージェント。
+linear struct Birth { agent: jade.Agent, soul: Soul, arguments: str }
+
+/// `code`を`name`で起動する。自分で起動するものなので、申告した権限をすべて渡す。`arguments`は、改行でつないで
+/// モジュールの`start`に渡す。動かすのは[[Host.run]]。
+pub fn Host.start(h: Host, c: jade.Container, name: str, code: Code, arguments: Vec<str>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken, jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let agent = c.register(name)?
+    let soul = conceive(h, c, agent.aid, code) catch { e => {
+        c.deregister(move agent)
+        fail e
+    } }
+    h.bear(c, move Birth { agent: move agent, soul, arguments: std.text.join(arguments, "\n") })
+}
+
+/// 受け入れ係を`name`で置く。`wasm-dock`を勧める。
+pub fn Host.open_dock(h: Host, c: jade.Container, name: str) needs { jade.wasm.engine.Engine } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let agent = c.register(name)?
+    let own = addressed(c, agent.aid)
+    h.bear(c, move Birth { agent: move agent, soul: .Dock(Dock { own }), arguments: "" })
+}
+
+/// 起動したものと、移動してきたもの、AMSから頼まれたものを動かす。接続が終わると戻る。
+///
+/// AMSから頼まれたエージェントは、すべてこれが受け取る。WASMのほかの種類も作るなら、コンテナーを分けること。
+pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+    scope {
+        let midwife = fork { h.adopt_all(c) }
+        let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            h.knocks.recv() catch { std.sync.ChannelClosed {} => break }
+            lives.push_linear(fork { h.live(c) })
+            reap(mut lives)
+        }
+        Vec.drain_with(move lives) { move t => std.tasks.Task.join_ok(move t) }
+        std.tasks.Task.join_ok(move midwife)
+    }
+}
+
+/// 動かさなかったエージェントを片づける。`c`を閉じるより先に呼ぶこと。
+pub fn Host.close(move h: Host, c: jade.Container) needs { jade.wasm.engine.Engine } {
+    let Host { limits: _, admission: _, books, births, knocks } = move h
+    std.sync.Channel.release(move knocks)
+    let _ = Mutex.into_inner(move books)
+    std.sync.Channel.close_drain(move births) { move b => miscarry(c, move b) }
+}
+
+priv fn miscarry(c: jade.Container, move b: Birth) needs { jade.wasm.engine.Engine } {
+    let Birth { agent, soul, .. } = move b
+    if soul is .Resident(r) { r.end() }
+    c.deregister(move agent)
+}
+
+/// 終わった仕事を片づける。
+priv fn reap(mut lives: Vec<std.tasks.Task<(), std.tasks.NoError>>) needs { std.tasks.Tasks } {
+    while lives.find_index({ t => std.tasks.Task.is_finished(t) }) is .Some(at) {
+        if Vec.try_remove(mut lives, at) is .Some(t) { std.tasks.Task.join_ok(move t) }
+    }
+}
+
+priv fn conceive(h: Host, c: jade.Container, aid: jade.acl.Aid, code: Code) -> Soul needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
+    let own = addressed(c, aid)
+    let identity = fresh_id()?
+    let guest = Guest.load(code.bytes, own, declared(code.needs), h.limits)?
+    h.add(code)
+    .Resident(Resident { own, kind: code.kind.clone(), needs: code.needs.clone(), identity, phase: .Running { guest }, held: std.VecDeque.new() })
+}
+
+priv fn addressed(c: jade.Container, aid: jade.acl.Aid) -> jade.acl.Aid { jade.acl.Aid { name: aid.name.clone(), addresses: c.addresses() } }
+
+/// 動かす側がもう終わっていたら、片づける。
+fn Host.bear(h: Host, c: jade.Container, move b: Birth) needs { jade.wasm.engine.Engine } {
+    match h.births.send(move b) {
+        .Ok(_) => { let _ = h.knocks.send(()) },
+        .Err(e) => {
+            let left = match move e { .Full { item } | .Closed { item } => move item }
+            if left.soul is .Resident(r) { h.forget(r.identity) }
+            miscarry(c, move left)
+        },
+    }
+}
+
+/// AMSから頼まれたエージェントを、種類の名前で見つけて動かす。
+priv fn Host.adopt_all(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.Log } {
+    defer {
+        h.births.close()
+        h.knocks.close()
+    }
+    loop {
+        let (agent, role) = c.next_birth() catch { jade.Disconnected {} => return }
+        let made = try h.adopt(c, agent.aid, role.class)
+        match made {
+            .Ok(soul) => h.bear(c, move Birth { agent: move agent, soul, arguments: std.text.join(role.args, "\n") }),
+            .Err(e) => {
+                std.Log.warn("cannot start ${role.class}: ${e.what}")
+                c.deregister(move agent)
+            },
+        }
+    }
+}
+
+priv fn Host.adopt(h: Host, c: jade.Container, aid: jade.acl.Aid, class: str) -> Soul needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
+    let kind = Kind.read(class) catch { jade.acl.Bad { what } => fail jade.wasm.engine.Broken { what } }
+    let .Some(code) = h.find(kind.sha256) else { fail jade.wasm.engine.Broken { what: "no such module" } }
+    conceive(h, c, aid, code)?
+}

@@ -1,0 +1,2 @@
+/// `jade.wasm.engine`: WASMの実行環境の形。`jade.wasm`が使い、`jade.wasm.wasmtime`のような層が満たす。
+Package { name: "jade.wasm.engine", caps: [] }

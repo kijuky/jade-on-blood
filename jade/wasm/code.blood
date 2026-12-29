@@ -1,0 +1,54 @@
+/// エージェントのモジュールと、その種類の名前。
+namespace jade.wasm
+
+/// どのモジュールか。`example.Echo[runtime=wasm,version=1.2,sha256=...]`と書く。
+@derive(std.Eq)
+pub struct Kind {
+    pub name: str
+    /// 人が見分けるためのもの。比べない。
+    pub version: str
+    /// モジュールのSHA-256。同じモジュールかどうかは、これだけで決まる。
+    pub sha256: str
+}
+
+/// エージェントのモジュール。
+pub struct Code {
+    pub kind: Kind
+    pub bytes: Vec<u8>
+    /// 要る権限。ここに書かない機能は使えない。
+    pub needs: Vec<Need>
+}
+
+/// `name`と`version`には、空白と`[`、`]`、`,`、`=`を使えない。
+pub fn Code.new(name: str, version: str, move bytes: Vec<u8>, needs: Vec<Need>) -> Code {
+    let digest = std.crypto.sha256(bytes)
+    Code { kind: Kind { name: name.clone(), version: version.clone(), sha256: std.enc.hex_str(digest) }, bytes: move bytes, needs: needs.clone() }
+}
+
+/// JADEの`create-agent`のクラス名にも書ける形。
+pub fn Kind.text(k: Kind) -> str {
+    let version = if k.version == "" { "" } else { "version=${k.version}," }
+    "${k.name}[runtime=wasm,${version}sha256=${k.sha256}]"
+}
+
+/// 知らない項目があれば断る。無視すると、求められたものと違うものを動かしてしまう。
+pub fn Kind.read(text: str) -> Kind fails { jade.acl.Bad } {
+    let k = jade.internal.kind.Kind.read(text)?
+    let seen: Vec<str> = []
+    for o in k.options {
+        if !(o.key == "runtime" || o.key == "version" || o.key == "sha256") || seen.any({ s => s == o.key }) { fail jade.acl.Bad { what: "unknown entry ${o.key} in $text" } }
+        seen.push(o.key.clone())
+    }
+    let sha256 = k.option("sha256") ?? ""
+    if k.option("runtime") != Option.Some("wasm") || !is_hash(sha256) { fail jade.acl.Bad { what: "not a WebAssembly agent: $text" } }
+    Kind { name: k.name.clone(), version: k.option("version") ?? "", sha256 }
+}
+
+priv fn is_hash(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}

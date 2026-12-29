@@ -1,0 +1,166 @@
+/// 3つのプラットフォームの間を、わざと失わせ、遅らせ、2度届ける通信でつなぐ。時刻は、試験の中だけのもの。
+namespace jade.wasm
+
+struct Site { platform: str, dock: Dock, residents: Vec<Resident> = [] }
+
+/// `at`に起きること。`.None`は、`to`を起こす。
+struct Due { at: u64, to: jade.acl.Aid, message: Option<jade.acl.Message>, ticket: u64 = 0 }
+
+struct World {
+    now: u64 = 0
+    sites: Vec<Site>
+    due: Vec<Due> = []
+    /// エージェントごとの、いちばん新しい目覚まし。前のものは鳴らさない。
+    tickets: Vec<(str, u64)> = []
+    tickets_made: u64 = 0
+    seed: u64
+    lossy: bool = true
+    heard: Vec<str> = []
+}
+
+fn World.random(mut w: World, n: u64) -> u64 {
+    w.seed = (w.seed ^ (w.seed << 13)) & 0xffff_ffff_ffff
+    w.seed = w.seed ^ (w.seed >> 7)
+    w.seed = (w.seed ^ (w.seed << 17)) & 0xffff_ffff_ffff
+    w.seed % n
+}
+
+fn World.post(mut w: World, m: jade.acl.Message) {
+    let delays: Vec<u64> = [1]
+    if w.lossy && is_mobility(m) {
+        delays = match w.random(10) {
+            0 | 1 | 2 => [],
+            3 | 4 => [w.random(60_000), w.random(60_000)],
+            5 | 6 => [w.random(60_000)],
+            _ => [w.random(100)],
+        }
+    }
+    for to in m.receivers { for d in delays { w.due.push(Due { at: w.now + d, to: to.clone(), message: .Some(m.clone()) }) } }
+}
+
+fn World.perform(mut w: World, h: Hosts, who: jade.acl.Aid, asked: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    for e in asked {
+        match e {
+            .Send(m) => {
+                let out = m.clone()
+                out.sender = .Some(who.clone())
+                w.post(out)
+            },
+            .WakeAfter(ms) => {
+                w.tickets_made += 1
+                w.tickets.retain({ t => t.0 != who.name })
+                w.tickets.push((who.name.clone(), w.tickets_made))
+                w.due.push(Due { at: w.now + ms, to: who.clone(), message: .None, ticket: w.tickets_made })
+            },
+            .Spawn { resident, .. } => {
+                let at = w.site(who)
+                let r = resident.clone()
+                let more = r.wake(h.at(at))
+                w.sites[at].residents.push(r)
+                w.perform(h, resident.own, more)
+            },
+            .Log(_) => {},
+            .Stop => {
+                let at = w.site(who)
+                for r in w.sites[at].residents { if r.own.name == who.name { r.close(h.at(at)) } }
+                w.sites[at].residents.retain({ r => r.own.name != who.name })
+            },
+        }
+    }
+}
+
+fn World.site(w: World, who: jade.acl.Aid) -> u64 { w.sites.find_index({ s => s.platform == platform_of(who) }) ?? 0 }
+
+fn World.deliver(mut w: World, h: Hosts, d: Due) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    if d.message is .None && !w.tickets.any({ t => t.1 == d.ticket }) { return }
+    if platform_of(d.to) == "out" {
+        if d.message is .Some(m) { w.heard.push(m.text()) }
+        return
+    }
+    let at = w.site(d.to)
+    if d.to.local_name() == "dock" {
+        let dock = w.sites[at].dock.clone()
+        let asked: Vec<Effect> = if d.message is .Some(m) { dock.receive(h.at(at), m) } else { [] }
+        w.sites[at].dock = dock
+        w.perform(h, d.to, asked)
+        return
+    }
+    let .Some(n) = w.sites[at].residents.find_index({ r => r.own.name == d.to.name }) else {
+        // 居ない宛先には、AMSが断りを返す。
+        if d.message is .Some(m) && m.performative != .Failure && m.sender is .Some(from) {
+            let sorry = jade.acl.Message { performative: .Failure, sender: .Some(jade.acl.Aid.of("ams@${w.sites[at].platform}")), receivers: [from.clone()], content: .Text("(not-found)"), protocol: m.protocol.clone(), conversation_id: m.conversation_id.clone() }
+            w.post(sorry)
+        }
+        return
+    }
+    let r = w.sites[at].residents[n].clone()
+    let asked = if d.message is .Some(m) { r.receive(h.at(at), m) } else { r.wake(h.at(at)) }
+    w.sites[at].residents[n] = r
+    w.perform(h, d.to, asked)
+}
+
+/// 動いているエージェントの名前。
+fn World.running(w: World) -> Vec<jade.acl.Aid> {
+    let out: Vec<jade.acl.Aid> = []
+    for s in w.sites { for r in s.residents { if r.phase is .Running { .. } { out.push(r.own.clone()) } } }
+    out
+}
+
+fn World.advance(mut w: World, h: Hosts, ms: u64) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.test.Asserts } {
+    let end = w.now + ms
+    loop {
+        let next: Option<u64> = .None
+        for i in 0..w.due.len() { if w.due[i].at <= end && (next is .None || next is .Some(n) && w.due[i].at < w.due[n].at) { next = .Some(i) } }
+        let .Some(i) = next else { break }
+        let d = w.due[i].clone()
+        let _ = Vec.try_remove(mut w.due, i)
+        w.now = std.num.max(w.now, d.at)
+        w.deliver(h, d)
+        assert w.running().len() <= 1
+    }
+    w.now = end
+}
+
+fn World.tell(mut w: World, to: jade.acl.Aid, content: str) {
+    w.post(jade.acl.Message { performative: .Request, sender: .Some(jade.acl.Aid.of("tester@out")), receivers: [to.clone()], content: .Text(content.clone()) })
+}
+
+/// 3つのホスト。[[World]]の`sites`と同じ順。
+struct Hosts { a: Host, b: Host, c: Host }
+
+fn Hosts.at(h: Hosts, i: u64) -> view Host from { h } { match i { 0 => h.a, 1 => h.b, _ => h.c } }
+
+fn Hosts.new(permissions: Vec<Permission>) -> Hosts {
+    let rules: Vec<Rule> = []
+    for from in ["a", "b", "c"] { rules.push(Rule { platform: from.clone(), sha256: toy_code().kind.sha256, permissions: permissions.clone() }) }
+    Hosts { a: Host.new(Limits {}, rules, []), b: Host.new(Limits {}, rules, []), c: Host.new(Limits {}, rules, []) }
+}
+
+fn Hosts.close(move h: Hosts) needs { jade.wasm.engine.Engine } {
+    let Hosts { a, b, c } = move h
+    let nowhere = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(1) })
+    defer jade.Container.close(move nowhere)
+    Host.close(move a, nowhere)
+    Host.close(move b, nowhere)
+    Host.close(move c, nowhere)
+}
+
+fn World.new(seed: u64) -> World {
+    let sites: Vec<Site> = []
+    for name in ["a", "b", "c"] { sites.push(Site { platform: name.clone(), dock: Dock { own: jade.acl.Aid.of("dock@$name") } }) }
+    World { sites, seed }
+}
+
+/// `a`で1つ起動する。
+fn World.spawn(mut w: World, h: Hosts, permissions: Vec<Permission>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
+    let own = jade.acl.Aid.of("counter@a")
+    let code = toy_code()
+    let guest = Guest.load(code.bytes, own, permissions, Limits {})?
+    h.a.add(code)
+    let r = Resident { own, kind: code.kind.clone(), needs: code.needs.clone(), identity: "id", phase: .Running { guest }, held: std.VecDeque.new() }
+    let asked = r.begin(h.a, "0")
+    w.sites[0].residents.push(r)
+    w.perform(h, jade.acl.Aid.of("counter@a"), asked)
+}
+
+fn toy_code() -> Code { Code.new("Toy", "1", std.bytes.of_str("counter").clone(), [Need { permission: Permission { capability: "send" } }, Need { permission: Permission { capability: "move" } }]) }

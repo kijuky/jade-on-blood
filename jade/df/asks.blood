@@ -90,7 +90,7 @@ priv fn limit(max: str) -> jade.internal.sl.Term {
 priv fn action(df: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
     let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.write()]
     if limits is .Some(x) { request.push(x.clone()) }
-    .List([.Word("action"), write_aid(df), .List(request)])
+    .List([.Word("action"), jade.internal.sl.write_aid(df), .List(request)])
 }
 
 /// 頼みどおりにならなかった返事。

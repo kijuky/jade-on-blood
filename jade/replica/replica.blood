@@ -71,11 +71,11 @@ pub struct Unheard { pub what: str }
 
 /// メッセージだけを片づけるエージェントを、終わるまで動かし、最後の状態を返す。ほかは[[run_events]]と同じ。
 pub fn run<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, jade.acl.Message) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
-    let end = run_encoded(config, pair, pack(start), { state, e =>
+    let end = run_encoded(config, pair, jade.internal.bytes.pack(start), { state, e =>
         let .Message(m) = e else { return .Ok(Turn { state: state.clone(), wants: [] }) }
         turn(state, { s => step(s, m) })
     })?
-    unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
+    jade.internal.bytes.unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
 }
 
 /// エージェントが終わるまで動かし、最後の状態を返す。控えも、代表が終わると一緒に終わる。
@@ -83,34 +83,14 @@ pub fn run<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, ja
 /// `step`は、代表が替わると同じ[[Event]]でもう1度呼ばれることがある。外に見えることは、すべて[[Want]]で頼む。
 /// `config`の`classes`と`drop_down_ms`は使えない。
 pub fn run_events<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, Event) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
-    let end = run_encoded(config, pair, pack(start), { state, e => turn(state, { s => step(s, e) }) })?
-    unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
+    let end = run_encoded(config, pair, jade.internal.bytes.pack(start), { state, e => turn(state, { s => step(s, e) }) })?
+    jade.internal.bytes.unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
 }
 
 priv fn turn<S: bind.Pack>(state: Vec<u8>, step: (S) -> Next<S> from { step }) -> Result<Turn, jade.acl.Bad> {
     try {
-        let next = step(unpack<S>(state)?)
-        Turn { state: pack(next.state), wants: next.wants }
-    }
-}
-
-priv fn pack<S: bind.Pack>(s: S) -> Vec<u8> {
-    let body = std.buf.new<u8>()
-    s.pack(mut body)
-    let out = std.bytes.Bytes.new()
-    out.push_bytes(body.view_of())
-    std.bytes.Bytes.into_vec(move out)
-}
-
-priv fn unpack<S: bind.Pack>(bytes: [u8]) -> S fails { jade.acl.Bad } {
-    try {
-        let r = bind.reader(bytes)?
-        let s: S = S.unpack(bytes, mut r)?
-        bind.finished(bytes, r)?
-        s
-    } catch {
-        bind.TooLarge { limit, .. } => fail jade.acl.Bad { what: "the state is longer than $limit bytes" },
-        std.Malformed { at } => fail jade.acl.Bad { what: "the state is broken at $at" },
+        let next = step(jade.internal.bytes.unpack<S>(state)?)
+        Turn { state: jade.internal.bytes.pack(next.state), wants: next.wants }
     }
 }
 

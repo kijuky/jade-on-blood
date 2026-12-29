@@ -126,6 +126,8 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
     let told = parse_props(reply)
     l.session.with { mut s =>
         s.platform = told.get_str("platform-id") ?? ""
+        s.addresses.clear()
+        for a in std.text.split(told.get_str("addresses") ?? "", ";") { if a.len() > 0 { s.addresses.push(a.clone()) } }
         s.mediator = told.get_str("mediator-id") ?? ""
         // 休む前のBackEndはもういないので、起こすのは下の知らせだけでよい。
         s.resting = false

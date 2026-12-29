@@ -8,6 +8,7 @@ import jade.content.onto.Ontology
 import jade.content.onto.basic.Action
 import jade.content.onto.basic.Result
 import jade.core.AID
+import jade.core.Agent
 import jade.core.ContainerID
 import jade.core.ProfileImpl
 import jade.core.Runtime
@@ -23,25 +24,29 @@ import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.KillAgent
 import jade.domain.JADEAgentManagement.KillContainer
 import jade.domain.JADEAgentManagement.ShutdownPlatform
+import jade.imtp.leap.Listening
 import jade.lang.acl.ACLMessage
 import jade.wrapper.AgentContainer
 
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.util.Using
 
-/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。
+/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。
   */
-class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
+class JadePlatform(
+    keys: Option[KeyStore] = None,
+    outside: Option[Outside] = None
+) extends AutoCloseable {
 
   val port: Int = JadePlatform.freePort()
 
   /** `BEManagementService` の口です。接続の一時休止を受け付けるのは、こちらだけです。 */
   val restfulPort: Int = JadePlatform.freePort()
+  outside.foreach(_ => settle())
   // JADE は、待ち受けを始めるときに読む
   keys.foreach(
     _.properties.foreach((name, value) => System.setProperty(name, value))
@@ -53,9 +58,9 @@ class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
       .createMainContainer(
         ProfileImpl(
           Boot.parseCmdLineArgs(
-            (JadePlatform.options(port) ++
-              JadePlatform.restful(restfulPort) ++
-              keys.fold(Nil)(_ => JadePlatform.secure(port))).toArray
+            (JadeOptions.main(port, outside) ++
+              JadeOptions.restful(restfulPort) ++
+              keys.fold(Nil)(_ => JadeOptions.secure(port))).toArray
           )
         )
       )
@@ -66,6 +71,11 @@ class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
       Array[AnyRef](heard)
     )
   correspondent.start()
+
+  /** この JVM で作ったエージェントを動かします。 */
+  def host(name: String, agent: Agent): Unit =
+    main.acceptNewAgent(name, agent).start()
+
   // 最後の BackEnd まで終わると開く
   private val ended = CountDownLatch(1)
   Runtime.instance().invokeOnTermination(() => ended.countDown())
@@ -190,7 +200,13 @@ class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
     if (!ended.await(20, TimeUnit.SECONDS)) {
       throw AssertionError("JADE が終わりません")
     }
+    outside.foreach(_ => settle())
   }
+
+  /** 前のプラットフォームの口が閉じるのを待ちます。名前の違うプラットフォームを続けて起動するときに要ります。 */
+  private def settle(): Unit =
+    Iterator.continually(Listening.continues).take(100).takeWhile(identity)
+      .foreach(_ => Thread.sleep(50))
 }
 
 object JadePlatform {
@@ -204,39 +220,5 @@ object JadePlatform {
   def freePort(): Int =
     Using.resource(ServerSocket(0, 1, InetAddress.getLoopbackAddress))(
       _.getLocalPort
-    )
-
-  private def restful(port: Int): Seq[String] = {
-    val service = "jade_imtp_leap_nio_BEManagementService"
-    Seq(
-      s"-${service}_local-port",
-      port.toString,
-      s"-${service}_local-host",
-      "127.0.0.1",
-      s"-${service}_serversstartwait",
-      "0",
-      s"-${service}_ticktime",
-      "100"
-    )
-  }
-
-  /** 平文の代わりに、TLS で待ち受ける引数です。 */
-  def secure(port: Int): Seq[String] =
-    Seq("-icps", s"jade.imtp.leap.JICP.JICPSPeer($port)")
-
-  /** メインコンテナーの起動の引数です。 */
-  def options(port: Int): Seq[String] =
-    Seq(
-      "-host",
-      "127.0.0.1",
-      "-port",
-      port.toString,
-      "-local-host",
-      "127.0.0.1",
-      "-nomtp",
-      "-services",
-      "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService;jade.imtp.leap.nio.BEManagementService",
-      "-file-dir",
-      s"${Files.createTempDirectory("jade")}/"
     )
 }

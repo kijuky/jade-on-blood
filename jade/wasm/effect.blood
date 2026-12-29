@@ -1,0 +1,42 @@
+/// 出来事に対して、ホストにしてほしいこと。通信も時間待ちもしない側が、順に並べて返す。
+namespace jade.wasm
+
+enum Effect {
+    Send(jade.acl.Message),
+    /// この時間のあとに起こす。前に頼んだものは取り消す。
+    WakeAfter(u64),
+    /// 同じプラットフォームで動かす。その名前で登録できなければ、片づけて`refusal`を送る。
+    Spawn { resident: Resident, refusal: jade.acl.Message },
+    Log(str),
+    /// エージェントを終える。
+    Stop,
+}
+
+/// 出かける移動。
+struct Trip { conversation: str, dock: jade.acl.Aid, data: Vec<u8> }
+
+/// やって来る移動。`first`は、`resume`の中で頼まれたこと。本人が移ってくるまで行わない。
+struct Arrival { conversation: str, from: jade.acl.Aid, guest: Guest, first: Step }
+
+/// 移したあとの、移動先。`confirmed`になってから、届いたメッセージを転送する。
+struct Away { conversation: str, to: jade.acl.Aid, confirmed: bool }
+
+/// 移動の段階。モジュールを動かすのは`Running`のときだけ。
+enum Phase {
+    Running { guest: Guest },
+    /// 受け入れてもらえるかを尋ねている。
+    Asking { guest: Guest, trip: Trip },
+    /// 状態を渡し、作られるのを待っている。ここまでは、やめて`Running`に戻れる。
+    Creating { guest: Guest, trip: Trip },
+    /// 本人を移した。もう動かない。
+    Gone(Away),
+    /// 移動先に作られ、本人が移ってくるのを待っている。`before`は、戻ってきた場合の、それまでの段階。
+    Waiting { arrival: Arrival, before: Option<Away> },
+}
+
+/// 移ってきた会話と、そのときの移動元の名前。
+struct Visit { conversation: str, from: str }
+
+fn same_agent(a: jade.acl.Aid, b: jade.acl.Aid) -> bool { std.text.eq_ignore_ascii_case(a.name, b.name) }
+
+fn sender_of(m: jade.acl.Message) -> jade.acl.Aid { if m.sender is .Some(s) { s.clone() } else { jade.acl.Aid.of("") } }

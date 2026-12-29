@@ -1,0 +1,8 @@
+/// `jade.internal.sl`: 括弧で囲んだ式。DFなどとの話に使う内容言語と、ACLメッセージの文字列の形の、読み書きに使う。
+///
+/// 権限の要らない`jade.acl.text`が、通信の権限を持つ`jade.internal`に依存しなくて済むように分けている。
+Package {
+    name: "jade.internal.sl"
+    caps: []
+    deps: [Dep { name: "jade.acl", caps: [] }]
+}

@@ -1,6 +1,6 @@
 /// `jade.internal`: 内部のもの。約束なしに変える。
 ///
-/// `jade.internal.jicp`はJICPの枠、LEAPの符号化、BackEndとの2本の接続、`jade.internal.sl`は内容言語。
+/// `jade.internal.jicp`はJICPの枠、LEAPの符号化、BackEndとの2本の接続、`jade.internal.noise`は控えとの接続の封。
 /// `internal/`にあるので、`jade/`の外のパッケージは依存できない。
 Package {
     name: "jade.internal"

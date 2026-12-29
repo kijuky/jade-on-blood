@@ -1,0 +1,71 @@
+/// 数えた回数と、移動を頼んだ相手を持って移動するエージェント。
+///
+///     add            1つ数えて、今の数を返す
+///     go <行き先>    行き先の受け入れ係に移り、着いたら、頼んだ相手に知らせる
+///     where          自分のagent-identifierを返す
+///     quit           終わる
+///
+/// `kijuky/jade`の`counter.c`と、同じ頼みに同じ返事をする。状態の形は違うので、入れ替えて続きをすることはできない。
+namespace counter
+
+/// 移動で運ぶもの。
+@derive(bind.Pack)
+struct Count {
+    n: u64
+    /// 移動を頼んだ相手の、agent-identifier。
+    asker: str
+}
+
+@export("start")
+pub fn start(arguments: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.start(arguments, Count { n: 0, asker: "" }, step) }
+
+@export("resume")
+pub fn resume(data: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.resume<Count>(data, step) }
+
+@export("receive")
+pub fn receive(message: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.receive<Count>(message, step) }
+
+@export("save")
+pub fn save() needs { jade.wasm.agent.Host } { jade.wasm.agent.save<Count>() }
+
+fn step(was: Count, event: jade.wasm.agent.Event, place: jade.wasm.agent.Place) -> jade.wasm.agent.Next<Count> {
+    let c = was.clone()
+    let wants: Vec<jade.wasm.agent.Want> = match event {
+        .Started { arguments } => {
+            c.n = std.text.parse_u64(arguments) ?? 0
+            []
+        },
+        .Arrived => c.tell_asker("arrived ${c.n}"),
+        .Stayed { reason } => c.tell_asker("stayed ${c.n} (reason $reason)"),
+        .Declined { want, reason } => if want is .Move(_) { c.tell_asker("${if reason == .Forbidden { "forbidden" } else { "unreadable" }} ${c.n}") } else { [] },
+        .Message(m) => c.serve(m, place),
+    }
+    jade.wasm.agent.Next { state: c, wants }
+}
+
+priv fn Count.serve(mut c: Count, m: jade.acl.Message, place: jade.wasm.agent.Place) -> Vec<jade.wasm.agent.Want> {
+    let asked = m.text()
+    if asked == "add" {
+        c.n += 1
+        return [answer(m, "count ${c.n}")]
+    }
+    if asked == "where" { return [answer(m, "here ${c.n} ${jade.acl.text.write_aid(place.me)}")] }
+    if asked == "quit" { return [.Quit] }
+    if std.text.starts_with(asked, "go ") && m.sender is .Some(asker) {
+        c.asker = jade.acl.text.write_aid(asker)
+        let dock = jade.acl.text.read_aid(asked[3..asked.len()]) catch { jade.acl.Bad { .. } => return c.tell_asker("unreadable ${c.n}") }
+        return [.Move(dock)]
+    }
+    []
+}
+
+priv fn answer(m: jade.acl.Message, content: str) -> jade.wasm.agent.Want {
+    let reply = m.reply(.Inform)
+    reply.content = .Text(content.clone())
+    .Send(reply)
+}
+
+priv fn Count.tell_asker(c: Count, content: str) -> Vec<jade.wasm.agent.Want> {
+    let .Ok(asker) = try jade.acl.text.read_aid(c.asker) else { return [] }
+    [.Send(jade.acl.Message { performative: .Inform, receivers: [asker], content: .Text(content.clone()) })]
+}

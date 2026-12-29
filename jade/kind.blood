@@ -1,43 +1,21 @@
-/// エージェントの種類の名前。JVMの外でも同じ文字列で頼めるように、JADEの`ObjectManager`と同じ書き方を読む。
-///
-///     example.Echo[runtime=blood,version=1.2]
+/// 頼まれたエージェントの種類が、作れるもののうちのどれかを選ぶ。
 ///
 /// Written with reference to JADE 4.6.0 (jade.util.ObjectManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade
 
-/// 何で動かすかを表すキー。
-priv const RUNTIME: str = "runtime"
-
-priv struct Kind { name: str, options: Vec<jade.acl.Property> }
-
-/// 読めない書き方は断る。JADEは、`=`のない項目や`]`の後ろを黙って捨てる。
-priv fn Kind.read(text: str) -> Kind fails { jade.acl.Bad } {
-    let head = std.text.split_once(text, "[") catch { std.NotFound {} => return Kind { name: text.clone(), options: [] } }
-    let tail = std.text.split_once(head.after, "]") catch { std.NotFound {} => fail malformed(text) }
-    if head.before.len() == 0 || tail.after.len() > 0 { fail malformed(text) }
-    let options: Vec<jade.acl.Property> = []
-    for item in std.text.split(tail.before, ",") {
-        let pair = std.text.split_once(item, "=") catch { std.NotFound {} => fail malformed(text) }
-        options.push(jade.acl.Property { key: pair.before.clone(), value: pair.after.clone() })
-    }
-    Kind { name: head.before.clone(), options }
-}
-
-priv fn malformed(text: str) -> jade.acl.Bad { jade.acl.Bad { what: "malformed class name $text" } }
-
 /// `known`から、頼まれた種類`asked`に合う最初のものを選ぶ。
 ///
 /// `asked`のキーは、すべて`known`の側にも同じ値で書いてあること。知らないキーを黙って無視すると、頼まれたのとは
 /// 違うものを動かしてしまう。
 priv fn resolve(known: Vec<str>, asked: str) -> str fails { jade.acl.Bad } {
-    let wanted = Kind.read(asked)?
+    let wanted = jade.internal.kind.Kind.read(asked)?
     let why = "class ${wanted.name} not found"
     for text in known {
-        let kind = Kind.read(text)?
+        let kind = jade.internal.kind.Kind.read(text)?
         if kind.name != wanted.name { continue }
-        if !kind.options.any({ o => o.key == RUNTIME }) { kind.options.push(jade.acl.Property { key: RUNTIME, value: "blood" }) }
+        if !kind.options.any({ o => o.key == jade.internal.kind.RUNTIME }) { kind.options.push(jade.acl.Property { key: jade.internal.kind.RUNTIME, value: "blood" }) }
         let .Some(at) = wanted.options.find_index({ o => !kind.options.any({ has => has == o }) }) else { return text.clone() }
         let lacking = wanted.options[at]
         why = "class ${wanted.name} is not available with ${lacking.key}=${lacking.value}"

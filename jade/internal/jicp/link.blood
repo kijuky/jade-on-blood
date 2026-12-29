@@ -58,6 +58,8 @@ struct Session {
     /// 今のつなぎ先の、[[Settings]]の`addrs`での位置。
     at: u64 = 0
     platform: str = ""
+    /// ほかのプラットフォームから届く住所。引き継いだ続きでは、分からない。
+    addresses: Vec<str> = []
     mediator: str = ""
     /// 次にOUTで送るコマンドの番号。
     out: u8 = 0
@@ -144,6 +146,8 @@ priv fn order(l: Link, move o: Order) fails { Closed } {
 }
 
 /// プラットフォームの名前。まだつながっていなければ空。
+pub fn Link.addresses(l: Link) -> Vec<str> { l.session.with { mut s => s.addresses.clone() } }
+
 pub fn Link.platform(l: Link) -> str { l.session.with { mut s => s.platform.clone() } }
 
 /// 2本ともつながるまで待つ。もうつながらなければ[[Closed]]。

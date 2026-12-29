@@ -20,13 +20,17 @@ Package {
         Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }
         Dep { name: "jade.java", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/java" }, caps: [] }
         Dep { name: "jade.replica", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/replica" }, caps: [.Net, .Clock, .Scheduler, .Random] }
+        Dep { name: "jade.wasm", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wasm" }, caps: [.Net, .Clock, .Scheduler, .Random] }
+        Dep { name: "jade.wasm.agent", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wasm/agent" }, caps: [], allow_ffi: true }
+        Dep { name: "jade.wasm.engine", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wasm/engine" }, caps: [] }
+        Dep { name: "jade.wasm.wasmtime", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wasm/wasmtime" }, caps: [], allow_ffi: true }
         Dep { name: "jade.wire", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wire" }, caps: [.Net] }
     ]
     grants: [Grant { via: ["jade", "jade.internal"], caps: [.Net, .Clock, .Scheduler] }]
 }
 ```
 
-`jade.java` と `jade.replica` は、使うときだけで構いません。
+`jade.java`、`jade.replica`、`jade.wasm` とその下は、使うときだけで構いません。
 
 接続は `run` が受け持ちます。自分の `scope` の中で `fork` し、エージェントが終わったら `stop` で終わらせます。
 
@@ -184,6 +188,52 @@ DF への頼みは、`jade.df.registering` や `jade.df.subscribing` で作っ�
 
 一時停止と、AMS からの作成には対応していません。
 
+## WebAssembly のエージェント
+
+`jade.wasm` は、WebAssembly で書いたエージェントを動かし、ほかのプラットフォームとの間で、状態を持ったまま移動させます。
+モジュールとの約束も、移動の会話も、[kijuky/jade#16](https://github.com/kijuky/jade/pull/16) の `PROTOCOL.md`（第 1 版、まだ案）のとおりです。同じ約束を守る JADE や Pekko のホストと行き来できます。
+
+WASM の実行環境は `jade.wasm.engine.Engine` の層として渡します。`jade.wasm.wasmtime` は、[Wasmtime](https://wasmtime.dev/) 48 の C API を使う層です。`include` と `libwasmtime.so` を `/usr/local` に置いてください。
+
+見本の [`wasm_host`](examples/wasm_host) は、モジュールを起動し、同じモジュールのエージェントをほかのプラットフォームから受け入れます。
+
+```shell
+blood build wasm_host.main -o build/wasm_host
+BLOOD_CPU=-mno-simd128 blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
+build/wasm_host 127.0.0.1 1099 counter build/counter.wasm other-platform
+```
+
+- 何も書かなければ、移動してくるエージェントはすべて断ります。受け入れるのは、`Rule` に書いたプラットフォームから来る、SHA-256 の合うモジュールだけです。送り主の名前は偽れるので、信用できないネットワークでは、MTP の側で相手を確かめてください
+- モジュールが使えるのは、申告したもの（`Need`）のうち、`Rule` で許したものだけです。自分で起動したものには、申告したものをすべて渡します
+- AMS と DF には、`ams@platform` のように名指しで許したときだけ送れます。`*` や `@platform` には入りません。返事の宛先（`:reply-to`）も同じように見ます
+- 1 回の呼び出しの時間、メモリ、送る数、残す記録には上限があり、`Limits` で変えられます。時間を超えたエージェントは終わり、送る数を超えた分は断ります
+- AMS に種類の名前（`Host.classes`）で頼んで起動することもできます
+
+エージェントは、`jade.wasm.agent` を使って Blood でも書けます。控えのあるエージェントと同じく、出来事と状態から、新しい状態と、してほしいことを返す関数にします。
+移動で運ばれるのは、この状態だけです。
+
+```blood
+@derive(bind.Pack)
+struct Tally { seen: u64 }
+
+/// 1 通ごとに数え、`go` が届いたら `there` へ移る。
+fn tally(s: Tally, e: jade.wasm.agent.Event, there: str) -> jade.wasm.agent.Next<Tally> {
+    let .Message(m) = e else { return jade.wasm.agent.Next { state: s.clone() } }
+    let state = Tally { seen: s.seen + 1 }
+    if m.text() == "go" { return jade.wasm.agent.Next { state, wants: [.Move(jade.acl.Aid.of(there))] } }
+    let reply = m.reply(.Inform)
+    reply.content = .Text("${state.seen}")
+    jade.wasm.agent.Next { state, wants: [.Send(reply)] }
+}
+```
+
+モジュールの公開のしかたは、見本の [`counter`](examples/counter) を見てください。できるモジュールは約 340KB で、JVM の上の実行環境でもそのまま動きます。
+状態は移動先に見え、書き換えられるので、鍵やパスワードを入れないでください。
+
+- 時間待ちはできません。動くのは、メッセージが届いたときだけです。約束に、まだその機能がないためです
+- 移動の途中でどちらかのプロセスが落ちると、そこに居たエージェントは失われます
+- ほかのプラットフォームとの間では、JADE 4.6.0 の HTTP の MTP が、ASCII のほかの文字を `?` に変えます。運ばれる状態は Base64 なので変わりませんが、転送されるメッセージは変わります
+
 ## 接続の一時休止
 
 `Config.drop_down_ms` を設定すると、その間何も流れなければ、メインコンテナーに BackEnd を残したまま接続を切ります（JADE の drop-down）。
@@ -245,6 +295,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
 | 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
+| WebAssembly のエージェントと、その移動（`jade.wasm`） | できます。約束がまだ案なので、変わることがあります |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -269,19 +320,29 @@ FrontEnd の側からは避けられません。
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
 | [`jade.java`](jade/java) | Java の直列化の読み書き | Java の相手と話さない人には要らない。権限も要らない |
 | [`jade.replica`](jade/replica) | 控えのあるエージェント | 控えとの接続の鍵を作るのに、乱数の権限が要る |
-| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、SL、2 本の接続の管理、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
+| [`jade.acl.text`](jade/acl/text) | ACL メッセージと AID の、文字列の形 | WASM のモジュールの中でも使うので、権限を求めないように |
+| [`jade.wasm`](jade/wasm) | WebAssembly のエージェントのホストと、移動 | 会話の ID を作るのに、乱数の権限が要る |
+| [`jade.wasm.engine`](jade/wasm/engine)、[`jade.wasm.wasmtime`](jade/wasm/wasmtime) | WASM の実行環境の形と、Wasmtime の層 | Wasmtime の FFI を、使う人にだけ求めるように |
+| [`jade.wasm.agent`](jade/wasm/agent) | エージェントを WebAssembly のモジュールとして書くもの | モジュールの中だけで使う |
+| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
 | [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
+| [`jade.internal.kind`](jade/internal/kind)、[`jade.internal.sl`](jade/internal/sl) | 種類の名前と、SL の読み書き | 権限の要らないパッケージからも使うため |
+| [`counter`](examples/counter)、[`wasm_host`](examples/wasm_host) | WebAssembly の見本 | Wasmtime が、見本にだけ要る |
 | [`echo`](examples/echo)、[`echo_tcp`](examples/echo_tcp)、[`echo_tls`](examples/echo_tls) | 見本 | 環境変数や標準出力の権限と、OpenSSL の FFI は、見本にだけ要る |
 | [`probe`](it/probe) | 結合テストのエージェント | テストにだけ要る |
 
 ## 結合テスト
 
 [`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、見本と [`probe`](it/probe) をつないで確かめます。TLS の鍵は、テストのたびに作ります。
+WASM のエージェントを動かす JADE の側はまだ公開されていないので、サブモジュールの `it/jade`（kijuky/jade#16 の途中のコミット）のソースから作ります。
 
 ```shell
 blood build echo_tcp.main -o build/echo_tcp
 blood build echo_tls.main -o build/echo_tls # OpenSSL 3 の開発用のファイルが要る
 blood build probe.main -o build/probe
+blood build wasm_host.main -o build/wasm_host # Wasmtime の C API が要る
+BLOOD_CPU=-mno-simd128 blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm # clang と wasm-ld が要る
+git submodule update --init
 cd it && sbt testFull
 ```
 

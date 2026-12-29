@@ -7,5 +7,7 @@ Package {
         Dep { name: "jade.acl", caps: [] }
         Dep { name: "jade.wire", caps: [.Net] }
         Dep { name: "jade.internal", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.internal.kind", caps: [] }
+        Dep { name: "jade.internal.sl", caps: [] }
     ]
 }
