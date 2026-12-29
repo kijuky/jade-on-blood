@@ -2,35 +2,40 @@
 
 [Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) の分割コンテナー（split container）の FrontEnd です。
 端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。
-Linux の x86_64 では、見本の実行ファイルは約 700KB で、libc のほかに要るものはありません。
+Linux の x86_64 では、平文でつなぐ見本の実行ファイルは約 750KB で、libc のほかに要るものはありません。
 
 試作の段階です。
 
 ## 使い方
 
-Blood は [`package.blood`](package.blood) の `toolchain` の版を使います。
+依存に加えます。Blood の版は [`workspace.blood`](workspace.blood) の `toolchain` に合わせてください。
 
-```shell
-blood check && blood test
-blood build echo.main -o build/echo
-build/echo 127.0.0.1 1099 blood
+```blood
+Package {
+    name: "app"
+    entry: "app.main"
+    toolchain: "0.0.26"
+    deps: [
+        Dep { name: "jade", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade" }, caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }
+        Dep { name: "jade.wire", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wire" }, caps: [.Net] }
+    ]
+    grants: [Grant { via: ["jade", "jade.internal"], caps: [.Net, .Clock, .Scheduler] }]
+}
 ```
-
-`build/echo` は、受け取ったメッセージの頭に `echo:` を付けて返すエージェントです（[`src/echo.blood`](src/echo.blood)）。
-内容が `stop` のメッセージで終わります。
 
 接続は `run` が受け持ちます。自分の `scope` の中で `fork` し、エージェントが終わったら `stop` で終わらせます。
 
 ```blood
 /// 5 秒のうちに届いた最初の依頼に、返事をする。
-fn answer_once(c: jade.Container) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.wire.Bad } {
+fn answer_once(c: jade.Container) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
     let me = c.register("blood")?
     defer c.deregister(move me)
     let m = me.receive_where(5000, { m => m.performative is .Request })?
     c.send(me, m.reply(.Inform))?
 }
 
-fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+fn join(addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     let c = jade.Container.new(jade.Config { addr })
     defer jade.Container.close(move c)
     scope {
@@ -42,6 +47,42 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
     }
 }
 ```
+
+見本の [`examples/echo`](examples/echo) は、受け取ったメッセージの頭に `echo:` を付けて返すエージェントです。
+平文でつなぐ [`echo_tcp`](examples/echo_tcp) と、TLS でつなぐ [`echo_tls`](examples/echo_tls) が、同じエージェントを使います。
+
+```shell
+blood build echo_tcp.main -o build/echo_tcp
+build/echo_tcp 127.0.0.1 1099 blood
+```
+
+## TLS
+
+接続は `jade.wire.Wire` のサービスが張り、何も選ばなければ平文の TCP になります。`jade.tls.Secure` を渡すと TLS で包みます。
+TLS の実装も差し替えられるので、`tls.Tls` の層を一緒に渡します。
+
+```blood
+provide {
+    std.tasks.PoolTasks,
+    tls.openssl.Sys,
+    tls.openssl.Live,
+    jade.tls.Secure(move name, move trusted),
+} { .. }
+```
+
+`tls.openssl.Live` のほか、Blood だけで書かれた `tls.Unaudited` でも、本物の JADE につながることを確かめました。
+どちらも、作者が「早期の版で未監査、本番では使わないこと」としているものです。
+
+JADE の側は、鍵を持たせて `JICPSPeer` で待ち受けます。鍵の形式は JKS だけです。
+
+```shell
+java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
+  -cp ... jade.Boot -port 1099 -icps "jade.imtp.leap.JICP.JICPSPeer(1099)"
+```
+
+- つなぐ側は、証明書の発行元と名前（SAN）を確かめ、合わなければつなぎません
+- `JICPSPeer` は、つないでくる側の証明書を求めません。つなげる相手を限るなら、ほかの方法と組み合わせてください
+- 鍵を持たせない `JICPSPeer` は、今の Java が使わせない古い暗号だけで待ち受けるので、つながりません
 
 ## できること
 
@@ -57,34 +98,31 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`）、一時停止と再開 | できます。止まるのは、次に受信するところです |
 | 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
-| DF の新着の知らせ（購読）、TLS | まだです |
+| TLS（`jade.tls`） | できます。TLS 1.3 だけです |
+| DF の新着の知らせ（購読）、FrontEnd の証明書を求める JADE への接続 | まだです |
 | 接続の一時休止（drop-down）、圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 
-## 作り
+## パッケージ
 
-| ファイル | 内容 |
-|---|---|
-| [`wire.blood`](src/jade/wire.blood) | `writeUTF` などの、バイト列の部品 |
-| [`aid.blood`](src/jade/aid.blood)、[`acl.blood`](src/jade/acl.blood) | AID と ACL メッセージ |
-| [`jicp.blood`](src/jade/jicp.blood) | JICP のパケットと、両側がやり取りするコマンド |
-| [`link.blood`](src/jade/link.blood) | BackEnd との接続を開いて、パケットを往復させる |
-| [`out.blood`](src/jade/out.blood)、[`inp.blood`](src/jade/inp.blood) | 2 本の接続の、それぞれの受け持ちとつなぎ直し |
-| [`resynch.blood`](src/jade/resynch.blood) | BackEnd が作り直されたときの、登録し直し |
-| [`container.blood`](src/jade/container.blood) | `Container` と設定 |
-| [`agent.blood`](src/jade/agent.blood) | エージェントの登録、送信、受信 |
-| [`sl.blood`](src/jade/sl.blood) | 内容言語（FIPA-SL0）の読み書き |
-| [`df.blood`](src/jade/df.blood) | DF へのサービスの登録と検索 |
-| [`topic.blood`](src/jade/topic.blood) | トピックの購読 |
-| [`birth.blood`](src/jade/birth.blood)、[`suspend.blood`](src/jade/suspend.blood) | AMS からの、エージェントの作成、一時停止と再開 |
+| パッケージ | 内容 | 分けた理由 |
+|---|---|---|
+| [`jade`](jade) | コンテナー、エージェント、DF、トピック | 使う人が依存する API |
+| [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
+| [`jade.wire`](jade/wire) | メインコンテナーとの 1 本の接続と、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
+| [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
+| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、SL、2 本の接続の管理 | 約束なしに変えるもの。外からは依存できない |
+| [`echo`](examples/echo)、[`echo_tcp`](examples/echo_tcp)、[`echo_tls`](examples/echo_tls) | 見本 | 環境変数や標準出力の権限と、OpenSSL の FFI は、見本にだけ要る |
+| [`probe`](it/probe) | 結合テストのエージェント | テストにだけ要る |
 
 ## 結合テスト
 
-[`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、`build/echo` と、依頼のとおりに動く `build/probe`（[`src/probe.blood`](src/probe.blood)）をつないで確かめます。
+[`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、見本と [`probe`](it/probe) をつないで確かめます。TLS の鍵は、テストのたびに作ります。
 
 ```shell
-blood build echo.main -o build/echo
+blood build echo_tcp.main -o build/echo_tcp
+blood build echo_tls.main -o build/echo_tls # OpenSSL 3 の開発用のファイルが要る
 blood build probe.main -o build/probe
 cd it && sbt testFull
 ```
