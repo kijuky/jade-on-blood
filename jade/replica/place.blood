@@ -1,0 +1,83 @@
+/// 代表、控え、空き、の決まり。
+///
+/// 番号の小さい代表の言うことは、いつも断る。代表は、控えが受け取ったと答えるまで、状態を変えたことにしない。
+/// だから、控えが代表になったあとは、前の代表が何をしても、状態は2つに分かれない。どちらも時計に頼らない。
+namespace jade.replica
+
+/// 1つのプロセスの、今の役。
+struct Place {
+    role: Role = .Blank
+    epoch: u64 = 0
+    /// 控えのとき、預かっている写し。
+    held: Option<Held> = .None
+    /// 控えのとき、代表から最後に聞いた時刻。
+    heard_at: u64 = 0
+    /// 代表のとき、控えの受け取りを要るとするか。控えから代表になった直後だけは、相手がいないので要らない。
+    paired: bool = false
+    /// 代表のとき、相手が写しを待っているか。
+    wanted: bool = false
+    over: bool = false
+}
+
+/// 相手から尋ねられたことに答える。
+fn Place.answer(mut p: Place, ask: Ask, now: u64) -> Answer {
+    match ask {
+        .Status => return .Told { epoch: p.epoch, role: p.role },
+        .Beat { epoch } | .Sent { epoch, .. } | .Over { epoch } => {
+            if p.is_stale(epoch) { return .Stale { epoch: p.epoch } }
+            p.follow(epoch)
+        },
+        .Keep(h) => {
+            if p.is_stale(h.epoch) { return .Stale { epoch: p.epoch } }
+            p.follow(h.epoch)
+        },
+    }
+    p.heard_at = now
+    match ask {
+        .Keep(h) => p.store(h),
+        .Sent { seq, sent, .. } => {
+            let .Some(old) = p.held else { return .Unknown }
+            if old.seq != seq { return .Unknown }
+            let h = old.clone()
+            h.sent = sent
+            p.store(h)
+        },
+        .Over { .. } => p.over = true,
+        .Beat { .. } | .Status => {
+            if p.held is .None { return .Unknown }
+        },
+    }
+    .Kept
+}
+
+priv fn Place.is_stale(p: Place, epoch: u64) -> bool { epoch < p.epoch || (epoch == p.epoch && p.role == .Leading) }
+
+/// 自分より新しい代表がいれば、代表を降りる。持っていた写しは、もう古い。
+priv fn Place.follow(mut p: Place, epoch: u64) {
+    if epoch > p.epoch { p.fall(epoch) }
+}
+
+priv fn Place.store(mut p: Place, h: Held) {
+    // 遅れて届いた古い写しで、新しいものを消さない。
+    if p.held is .Some(old) && old.epoch == h.epoch && (old.seq > h.seq || (old.seq == h.seq && old.sent > h.sent)) { return }
+    p.held = .Some(h.clone())
+    p.role = .Standby
+}
+
+/// 空きに戻る。
+fn Place.fall(mut p: Place, epoch: u64) {
+    if epoch > p.epoch { p.epoch = epoch }
+    p.role = .Blank
+    p.held = .None
+}
+
+/// 代表になる。`paired`は、相手が生きていることを、ついさっき確かめたか。
+fn Place.lead(mut p: Place, epoch: u64, paired: bool) {
+    p.role = .Leading
+    p.epoch = epoch
+    p.held = .None
+    p.paired = paired
+    p.wanted = false
+}
+
+fn Place.leads(p: Place, epoch: u64) -> bool { p.role == .Leading && p.epoch == epoch }

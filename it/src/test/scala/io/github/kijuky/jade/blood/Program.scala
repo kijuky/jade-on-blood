@@ -57,6 +57,18 @@ class Program(command: Seq[String], environment: Map[String, String])
     process.waitFor()
   }
 
+  /** 落とさずに止めます。接続は残り、相手からは、返事が遅いだけに見えます。 */
+  def freeze(): Unit = signal("STOP")
+
+  def thaw(): Unit = signal("CONT")
+
+  private def signal(name: String): Unit = {
+    val _ =
+      ProcessBuilder("kill", s"-$name", process.pid.toString)
+        .start()
+        .waitFor()
+  }
+
   override def close(): Unit = crash()
 }
 

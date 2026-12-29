@@ -111,6 +111,47 @@ fn answer_object(m: jade.acl.Message) -> jade.acl.Message fails { jade.acl.Bad }
 入れ子の深さは 64、値の数は 100 万までです。
 新しく作るエージェントどうしの約束には、言語によらない形を使ってください。
 
+## 控えのあるエージェント
+
+`jade.replica` は、同じエージェントを 2 つのプロセスで動かします。代表だけが JADE とやり取りし、代表がいなくなると、控えが続きをします。
+エージェントは、届いたものと今の状態から、新しい状態と、してほしいことを返す関数として書きます。
+
+```blood
+@derive(bind.Pack)
+struct Count { seen: i64 }
+
+fn count(s: Count, m: jade.acl.Message) -> jade.replica.Next<Count> {
+    let state = Count { seen: s.seen + 1 }
+    let reply = m.reply(.Inform)
+    reply.content = .Text("${state.seen}")
+    let wants: Vec<jade.replica.Want> = [.Send(reply)]
+    if m.text() == "stop" { wants.push(.Finish) }
+    jade.replica.Next { state, wants }
+}
+
+/// 2 つのプロセスで、`listen` と `peer` を入れ替え、片方だけ `first` を `true` にして動かす。
+fn run_counter(config: jade.Config, listen: std.sys.SocketAddr, peer: std.sys.SocketAddr, first: bool) -> Count needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended, jade.replica.Unheard } {
+    let pair = jade.replica.Pair { name: "counter", kind: "example.Counter[version=1]", listen, peer, first }
+    jade.replica.run(config, pair, Count { seen: 0 }, { s, m => count(s, m) })?
+}
+```
+
+代表は、1 通ごとに、新しい状態と送るものを控えに預けます。控えが受け取ってから、JADE に「届いた」と返し、送ります。
+引き継ぐ控えは、代表の BackEnd をそのまま引き取るので、登録も、片づいていないメッセージも残っています。
+
+| 起きること | どうなるか |
+|---|---|
+| 代表が落ちる | `patience_ms`（既定は 5 秒）のあとに控えが引き継ぐ。届いていたメッセージも、順番のまま片づける |
+| 代表が落ちずに止まる、またはマシンごと消える | 引き継いだあとの最初の 1 通だけ、最長で約 60 秒遅れる。JADE が、前の接続をあきらめるまで待つため |
+| 止まっていた代表が戻る | 更新はすべて断られ、控えになる |
+| 控えが落ちる | 代表は、次の 1 通を片づけずに待つ。控えを動かし直すと続ける。その間のメッセージは JADE にたまる |
+| 引き継いだ代表も、控えが戻る前に落ちる | 状態はなくなる。状態はメモリーにだけある |
+| 送ったものが届いたか分からないまま代表が落ち、BackEnd もなくなる | 同じメッセージが 2 回届く |
+
+- 2 つのプロセスの間の接続には、暗号も相手の確認もありません。信用できるネットワークだけで使ってください
+- 状態は 16 MiB までです。1 通ごとに丸ごと送ります
+- 自分自身への送信、DF、トピック、一時停止、AMS からの作成には、まだ対応していません
+
 ## 接続の一時休止
 
 `Config.drop_down_ms` を設定すると、その間何も流れなければ、メインコンテナーに BackEnd を残したまま接続を切ります（JADE の drop-down）。
@@ -171,6 +212,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | DF へのサービスの登録と検索（`jade.df`） | できます |
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
+| 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つです |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -186,7 +228,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 
 | パッケージ | 内容 | 分けた理由 |
 |---|---|---|
-| [`jade`](jade) | コンテナー、エージェント、DF、トピック | 使う人が依存する API |
+| [`jade`](jade) | コンテナー、エージェント、DF、トピック、控えによる引き継ぎ | 使う人が依存する API |
 | [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
 | [`jade.wire`](jade/wire) | メインコンテナーとの 1 本の接続と、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
@@ -206,6 +248,8 @@ blood build echo_tls.main -o build/echo_tls # OpenSSL 3 の開発用のファイ
 blood build probe.main -o build/probe
 cd it && sbt testFull
 ```
+
+代表をでたらめな時に落とすテストは、環境変数 `TWIN_CRASHES` で落とす回数を変えられます（既定は 5 回）。
 
 ## ライセンス
 

@@ -1,0 +1,89 @@
+/// 別のプロセスから引き取った接続。
+///
+/// BackEndは、IDを知っている者がつなげば、前の持ち主の続きとして扱う。配りかけのコマンドも、同じ番号で
+/// もう1度送ってくる。だから、IDと番号を引き継げば、登録もメッセージも残ったまま持ち主を替えられる。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIBEDispatcher, jade.imtp.leap.MicroStub).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// BackEndとの続きを、ほかのプロセスで始めるのに要るもの。
+@derive(std.Eq, bind.Pack)
+pub struct Seat {
+    /// つなぎ先の、[[Settings]]の`addrs`での位置。
+    pub at: u64
+    pub platform: str
+    pub mediator: str
+    /// 次に送るコマンドの番号。BackEndは、最後に受けたものと同じ番号なら、処理せずに前の返事を返す。
+    pub out: u8
+    /// 最後に応えたコマンドの番号と、[[Command.encode]]した返事。
+    pub last: Option<(u8, Vec<u8>)>
+}
+
+/// 前の持ち主がINPを手放したかを、確かめる間隔。
+priv const WAITING_MS: u64 = 200
+
+/// `seat`の続きを始める。
+///
+/// INPは、BackEndが「INPがない」と知らせてくるまでつながない。前の持ち主へ配りかけのコマンドがある間につなぐと、
+/// BackEndが固まる（`InpConnectionHolder.setConnection`が、錠を持ったまま、その錠を待つ仕事の終わりを待つ）。
+/// 配るものができれば、前の持ち主がいないことに、BackEndは長くても60秒で気付く。
+pub fn Link.resume(settings: Settings, seat: Seat) -> Link {
+    let l = Link.new(settings)
+    l.session.with { mut s =>
+        s.at = seat.at
+        s.platform = seat.platform.clone()
+        s.mediator = seat.mediator.clone()
+        s.out = seat.out
+        s.waiting = true
+        if seat.last is .Some((session, reply)) {
+            s.last = .Some(Served { session, reply: Packet { kind: RESPONSE, session: .Some(session), data: .Some(reply.clone()) } })
+        }
+    }
+    l.ready.notify_all()
+    l
+}
+
+/// 今の続きを、ほかのプロセスで始めるのに要るもの。
+pub fn Link.seat(l: Link) -> Seat {
+    l.session.with { mut s =>
+        Seat {
+            at: s.at,
+            platform: s.platform.clone(),
+            mediator: s.mediator.clone(),
+            out: s.out,
+            last: if s.last is .Some(x) { .Some((x.session, body(x.reply))) } else { .None },
+        }
+    }
+}
+
+priv fn body(p: Packet) -> Vec<u8> { if p.data is .Some(d) { d.clone() } else { [] } }
+
+/// メインコンテナーに終わりを知らせずに、接続を手放す。BackEndは残る。
+pub fn Link.abandon(l: Link) {
+    l.abandoned.notify_all()
+    l.orders.close()
+    l.refresh.close()
+}
+
+pub fn Link.is_closed(l: Link) -> bool { l.orders.is_closed() }
+
+/// INPをつなぎ直す。応えていないコマンドは、つなぎ直したあとに、同じ番号でまた届く。
+///
+/// 前の持ち主が手放すのを待っていれば、何もしない。
+pub fn Link.renew_inp(l: Link) { if !l.waiting() { let _ = l.refresh.send(true) } }
+
+fn Link.waiting(l: Link) -> bool { l.session.with { mut s => s.waiting } }
+
+/// 待つのを終える。待っていなければ`false`。
+fn Link.stop_waiting(l: Link) -> bool {
+    l.session.with { mut s =>
+        let was = s.waiting
+        s.waiting = false
+        was
+    }
+}
+
+/// 何も送るものがないとき、これだけ過ぎたら、生きていることを知らせる。
+fn Link.quiet_ms(l: Link) -> u64 { if l.waiting() { WAITING_MS } else { l.settings.keep_alive_ms } }

@@ -1,0 +1,77 @@
+/// 控えのあるエージェント。届いた語を日記に書き足し、何行目かを付けて返す。
+///
+///     list           これまでの行を、`,`で区切って返す
+///     twice WORD     返事を2つに分ける
+///     stop           終わる
+namespace probe
+
+@derive(bind.Pack)
+priv struct Diary { lines: Vec<str> }
+
+/// `JADE_TWIN`に書く`LISTEN PEER`（どちらも手元のポート）。3つ目の語があれば、始めの代表になる。
+priv fn pair(name: str, ports: str) -> jade.replica.Pair fails { std.Malformed, std.Overflow } {
+    let words = split(ports)
+    jade.replica.Pair {
+        name: name.clone(),
+        kind: "probe.Diary[version=1]",
+        listen: local(word(words, 0))?,
+        peer: local(word(words, 1))?,
+        first: words.len() > 2,
+        patience_ms: 1000,
+        beat_ms: 200,
+    }
+}
+
+priv fn local(port: str) -> std.sys.SocketAddr fails { std.Malformed, std.Overflow } { std.sys.SocketAddr.localhost(std.text.parse_u64(port)?.to_u16()) }
+
+priv fn write(d: Diary, m: jade.acl.Message) -> jade.replica.Next<Diary> {
+    if m.performative is .Failure | .NotUnderstood { return jade.replica.Next { state: d.clone(), wants: [] } }
+    let state = d.clone()
+    let wants: Vec<jade.replica.Want> = []
+    let words = split(m.text())
+    match word(words, 0) {
+        "list" => wants.push(say(m, std.text.join(state.lines, ","))),
+        "stop" => {
+            wants.push(say(m, "bye"))
+            wants.push(.Finish)
+        },
+        "twice" => {
+            state.lines.push(word(words, 1))
+            wants.push(say(m, "one:${word(words, 1)}"))
+            wants.push(say(m, "two:${word(words, 1)}"))
+        },
+        _ => {
+            state.lines.push(m.text())
+            wants.push(say(m, "${state.lines.len()}:${m.text()}"))
+        },
+    }
+    jade.replica.Next { state, wants }
+}
+
+priv fn say(m: jade.acl.Message, text: str) -> jade.replica.Want {
+    let reply = m.reply(.Inform)
+    reply.content = .Text(text.clone())
+    .Send(reply)
+}
+
+/// 終わるまで動かす。戻り値は終了コード。
+priv fn run_twin(config: jade.Config, name: str, ports: str) -> u8 needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let known: Option<jade.replica.Pair> = try pair(name, ports)
+    let .Some(p) = known else {
+        complain("JADE_TWIN: LISTEN PEER [first]")
+        return 2
+    }
+    let end = jade.replica.run(config, p, Diary { lines: [] }, { d, m => write(d, m) }) catch {
+        jade.replica.Unheard { what } => {
+            complain("cannot listen: $what")
+            return 1
+        },
+        e => {
+            complain("$e")
+            return 1
+        },
+    }
+    let lines = std.text.join(end.lines, ",")
+    std.Log.info("the end: $lines")
+    0
+}

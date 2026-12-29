@@ -76,7 +76,7 @@ priv fn release_agent(move a: Agent) {
 /// 同じコンテナーの中の宛先には、ここで届ける。BackEndは、そういう宛先へは届け返さない。
 pub fn Container.send(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
     let platform = c.platform()
-    let out = address(c, from, m)
+    let out = address(platform, from.aid, m)
     let remote = false
     for to in out.receivers {
         let name = to.local_name()
@@ -86,15 +86,14 @@ pub fn Container.send(c: Container, from: Agent, m: jade.acl.Message) fails { Di
     let _ = call(c, message_command(from.aid.local_name(), out))?
 }
 
-priv fn message_command(name: str, m: jade.acl.Message) -> jade.internal.jicp.Command {
+fn message_command(name: str, m: jade.acl.Message) -> jade.internal.jicp.Command {
     jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_OUT, params: [.Acl(m.clone()), .Text(name.clone())] }
 }
 
 /// 送り主と、宛先のプラットフォームを補う。
-priv fn address(c: Container, from: Agent, m: jade.acl.Message) -> jade.acl.Message {
-    let platform = c.platform()
+fn address(platform: str, from: jade.acl.Aid, m: jade.acl.Message) -> jade.acl.Message {
     let out = m.clone()
-    if out.sender is .None { out.sender = .Some(from.aid.clone()) }
+    if out.sender is .None { out.sender = .Some(from.clone()) }
     for to in mut out.receivers {
         if to.local_name().len() == to.name.len() { to.name = "${to.name}@$platform" }
     }

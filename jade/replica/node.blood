@@ -1,0 +1,116 @@
+/// 相手のプロセスとの、やり取りの口。
+namespace jade.replica
+
+/// 2つのプロセスのうちの1つ。使い終えたら[[Node.close]]する。
+struct Node {
+    pair: Pair
+    priv place: std.sync.Shared<Mutex<Place>>
+}
+
+fn Node.new(pair: Pair) -> Node { Node { pair: pair.clone(), place: std.sync.Shared.new_mutex(Place {}) } }
+
+/// 同じ役を見る、もう1つの口。
+fn Node.share(n: Node) -> Node { Node { pair: n.pair.clone(), place: n.place.share() } }
+
+fn Node.close(move n: Node) {
+    let Node { pair: _, place } = move n
+    std.sync.Shared.release_mutex(move place)
+}
+
+fn Node.see<R>(n: Node, f: |mut Place| -> R from { f }) -> R { std.sync.Shared.with_mutex(n.place, f) }
+
+fn Node.leads(n: Node, epoch: u64) -> bool { n.see { mut p => p.leads(epoch) } }
+
+/// 1つの言葉に許す長さ。状態の大きさも、これで決まる。
+const LETTER_MAX: u64 = bind.MAX_PACK_BYTES
+
+/// 相手から尋ねられたことに、取り消されるまで答え続ける。
+fn Node.receive_all(n: Node, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let _ = all {
+        n.receive_at(listener),
+        n.receive_at(listener),
+        n.receive_at(listener),
+    }
+}
+
+/// 1度に1つの接続を相手にする。
+priv fn Node.receive_at(n: Node, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    while !std.tasks.scope_cancelled() {
+        let fd = std.sys.Net.accept(listener) catch {
+            _ => {
+                std.tasks.sleep(std.time.millis(100)) catch { std.tasks.Cancelled {} => return }
+                continue
+            },
+        }
+        defer std.sys.Net.close_quiet(move fd)
+        let done: Option<()> = try n.receive_soon(fd)
+        done ?? ()
+    }
+}
+
+priv fn Node.receive_soon(n: Node, fd: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { std.tasks.Timeout, jade.wire.Broken, std.sys.IoError, jade.acl.Bad } {
+    with_timeout(std.time.millis(n.pair.patience_ms.to_i64())) { n.receive_one(fd)? }
+}
+
+priv fn Node.receive_one(n: Node, fd: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.Log } fails { jade.wire.Broken, std.sys.IoError, jade.acl.Bad } {
+    let letter: Letter = read(take(fd)?.view_of())?
+    if letter.name != n.pair.name || letter.kind != n.pair.kind {
+        std.Log.warn("refused ${letter.name} (${letter.kind})")
+        put(fd, Answer.Stranger.encode())?
+        return
+    }
+    let now = std.sys.Clock.now()
+    let (before, answer, after) = n.see { mut p =>
+        let before = p.role
+        let answer = p.answer(letter.ask, now)
+        (before, answer, p.role)
+    }
+    if before == .Leading && after != .Leading { std.Log.warn("stepping down for a newer leader") }
+    if before != .Standby && after == .Standby { std.Log.info("now a standby") }
+    if answer is .Stale { epoch } { std.Log.warn("refused an old leader, the epoch is now $epoch") }
+    put(fd, answer.encode())?
+}
+
+/// 相手に1つ尋ねる。答えがなければ`.None`。
+fn Node.ask(n: Node, ask: Ask, limit_ms: u64) -> Option<Answer> needs { std.sys.Net, std.tasks.Tasks, std.Log } {
+    let letter = Letter { name: n.pair.name.clone(), kind: n.pair.kind.clone(), ask: ask.clone() }.encode()
+    try {
+        with_timeout(std.time.millis(limit_ms.to_i64())) { exchange(n.pair.peer, limit_ms, letter)? }
+    } catch {
+        std.tasks.Timeout {} | jade.wire.Broken { .. } | std.sys.IoError { .. } => .None,
+        jade.acl.Bad { what } => {
+            std.Log.warn("cannot read the answer: $what")
+            .None
+        },
+    }
+}
+
+priv fn exchange(to: std.sys.SocketAddr, limit_ms: u64, letter: std.bytes.Bytes) -> Option<Answer> needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError, jade.acl.Bad } {
+    let fd = jade.wire.dial(to, limit_ms)?
+    defer std.sys.Net.close_quiet(move fd)
+    put(fd, letter)?
+    .Some(read(take(fd)?.view_of())?)
+}
+
+priv fn put(fd: std.os.Fd, body: std.bytes.Bytes) needs { std.sys.Net } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(body.len() + 4)
+    out.push_u32_be(body.len().to_u32())
+    out.push_bytes(body.view_of())
+    std.sys.Net.send(fd, out.view_of())?
+}
+
+priv fn take(fd: std.os.Fd) -> std.bytes.Bytes needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError, jade.acl.Bad } {
+    let head = take_exactly(fd, 4)?
+    let r = std.bytes.Reader.new(head.view_of())
+    let n = r.u32_be() ?? 0
+    if n.to_u64() > LETTER_MAX { fail jade.acl.Bad { what: "too long" } }
+    take_exactly(fd, n.to_u64())?
+}
+
+priv fn take_exactly(fd: std.os.Fd, n: u64) -> std.bytes.Bytes needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    while buf.len() < n {
+        if std.sys.Net.recv_upto(fd, mut buf, n - buf.len())? == 0 { fail jade.wire.Broken { what: "closed by the peer" } }
+    }
+    buf
+}

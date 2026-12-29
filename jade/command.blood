@@ -15,7 +15,7 @@ priv fn call(c: Container, command: jade.internal.jicp.Command) -> Vec<jade.inte
     fail Refused { class: text_at(reply.params, 1), message: text_at(reply.params, 2) }
 }
 
-priv fn text_at(params: Vec<jade.internal.jicp.Param>, i: u64) -> str {
+fn text_at(params: Vec<jade.internal.jicp.Param>, i: u64) -> str {
     if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" }
 }
 
@@ -24,7 +24,8 @@ priv fn obey(c: Container) needs { std.Log } {
     loop {
         let r = c.link.next_request() catch { jade.internal.jicp.Closed {} => return }
         let reply = perform(c, r.command)
-        jade.internal.jicp.Request.reply(move r, reply)
+        // 返事を送れなければ、相手は同じものをもう1度送ってくる。
+        c.link.reply(move r, reply) catch { jade.acl.Bad { what } => std.Log.warn("cannot answer: $what") }
     }
 }
 

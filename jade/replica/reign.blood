@@ -1,0 +1,224 @@
+/// 代表の仕事。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.replica
+
+/// 代表を降りた、または接続が終わった。
+@derive(Copy)
+priv struct Fallen {}
+
+/// 降りるまで代表を務める。エージェントが終わったら最後の状態、代表を降りたら`.None`。
+fn Node.reign(n: Node, settings: jade.internal.jicp.Settings, held: Held, fresh: bool, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) -> Option<Vec<u8>> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    let l = if fresh { jade.internal.jicp.Link.new(settings) } else { jade.internal.jicp.Link.resume(settings, held.next_seat()) }
+    defer jade.internal.jicp.Link.close(move l)
+    let h = held.clone()
+    let epoch = held.epoch
+    let (governed, ended) = scope {
+        let line = fork { provide { Fence(n.share()) } { l.run()? } }
+        let heart = fork { n.keep_beating(l, epoch) }
+        let governed = try n.govern(l, mut h, fresh, { s, m => step(s, m) })
+        // 片づけ終えたら、メインコンテナーに終わりを知らせる。降りたのなら、BackEndを残して手を放す。
+        if governed is .Ok(true) { l.stop() } else { l.abandon() }
+        let ended = std.tasks.Task.join(move line)
+        std.tasks.Task.cancel(move heart)
+        (governed, ended)
+    }
+    let _ = governed?
+    if !n.leads(epoch) { return .None }
+    if ended is .Err(e) { fail jade.Ended.of(e) }
+    let _ = n.ask(.Over { epoch }, n.pair.beat_ms)
+    .Some(h.state)
+}
+
+/// まだ送っていない`wants`から始めるための接続。
+fn Held.next_seat(h: Held) -> jade.internal.jicp.Seat {
+    let seat = h.seat.clone()
+    seat.out = ((seat.out.to_u64() + h.sent) & 15).to_u8()
+    seat
+}
+
+/// 相手に便りを出し続ける。代表を降りたら、接続を手放す。
+priv fn Node.keep_beating(n: Node, l: jade.internal.jicp.Link, epoch: u64) needs { std.sys.Net, std.tasks.Tasks, std.Log } {
+    let ticks: u64 = 0
+    while n.leads(epoch) {
+        if ticks * TICK_MS % n.pair.beat_ms < TICK_MS { n.greet(epoch) }
+        ticks += 1
+        if !pause(TICK_MS) { return }
+    }
+    l.abandon()
+}
+
+/// 1人で動いている代表は、相手が戻ったかを確かめる。
+priv fn Node.greet(n: Node, epoch: u64) needs { std.sys.Net, std.tasks.Tasks, std.Log } {
+    if n.is_paired() {
+        let _ = n.beat(epoch)
+    } else if n.ask(.Status, n.pair.beat_ms) is .Some(.Told { .. }) {
+        n.see { mut p => p.wanted = true }
+    }
+}
+
+/// メインコンテナーからのコマンドに応え続ける。エージェントが終わったら`true`、続けられなければ`false`。
+priv fn Node.govern(n: Node, l: jade.internal.jicp.Link, mut h: Held, fresh: bool, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    try {
+        if fresh {
+            l.wait()?
+            enroll(l, n.pair.name)?
+            n.snapshot(l, mut h)?
+        }
+        loop {
+            n.deliver(l, mut h)?
+            if h.finish {
+                retire(l, n.pair.name)?
+                return true
+            }
+            if n.is_wanted() { n.snapshot(l, mut h)? }
+            let .Some(r) = l.poll_request(TICK_MS)? else { continue }
+            if n.obey(l, move r, mut h, { s, m => step(s, m) })? { return true }
+        }
+    } catch {
+        jade.internal.jicp.Closed {} | Fallen {} => false,
+        jade.Refused { class, message } => fail jade.Ended.Refused { what: "$class $message" },
+        jade.acl.Bad { what } => fail jade.Ended.Garbled { what },
+    }
+}
+
+/// 1つのコマンドに応える。エージェントが終わったら`true`。
+priv fn Node.obey(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, mut h: Held, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen, jade.acl.Bad } {
+    let code = r.command.code
+    if code == jade.internal.jicp.MESSAGE_IN {
+        n.handle(l, move r, mut h, { s, m => step(s, m) })?
+        return false
+    }
+    let reply = match code {
+        // BackEndが作り直された。控えがいれば、新しい接続を伝える。
+        jade.internal.jicp.SYNCH => {
+            let again: Option<()> = try enroll(l, n.pair.name)
+            n.see { mut p => p.wanted = p.paired }
+            if again is .Some(_) { jade.internal.jicp.ok() } else { unable("cannot register again") }
+        },
+        jade.internal.jicp.KILL_AGENT | jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
+        _ => unable("not supported by a replicated agent"),
+    }
+    l.reply(move r, reply)?
+    code == jade.internal.jicp.KILL_AGENT
+}
+
+priv fn unable(what: str) -> jade.internal.jicp.Command { jade.internal.jicp.failed("jade.core.IMTPException", what) }
+
+/// 1通を片づける。控えに預けてから、JADEに受け取ったと返す。
+priv fn Node.handle(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, mut h: Held, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen, jade.acl.Bad } {
+    let next = try { turn(l, r, h, { s, m => step(s, m) })? }
+    let .Ok(kept) = next else {
+        jade.internal.jicp.Request.forget(move r)
+        let _ = next?
+        return
+    }
+    let held = try n.keep(l, kept)
+    if held is .Err(_) {
+        jade.internal.jicp.Request.forget(move r)
+        fail Fallen {}
+    }
+    l.reply(move r, jade.internal.jicp.ok())?
+    h = kept.clone()
+}
+
+/// `r`を片づけたあとの写し。まだ何も外に見せない。
+priv fn turn(l: jade.internal.jicp.Link, r: jade.internal.jicp.Request, h: Held, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
+    let ps = r.command.params
+    let .Acl(m) = ps[0] else { fail jade.acl.Bad { what: "no message" } }
+    let .Text(name) = ps[1] else { fail jade.acl.Bad { what: "no receiver" } }
+    let platform = l.platform()
+    let me = jade.acl.Aid.of("$name@$platform")
+    let done = step(h.state, m)?
+    let wants: Vec<Vec<u8>> = []
+    for x in done.sends {
+        let out = jade.address(platform, me, x)
+        // BackEndは、同じコンテナーの中の宛先には届け返さない。
+        if out.receivers.any({ to => to.name == me.name }) { fail jade.acl.Bad { what: "a replicated agent cannot send to itself" } }
+        wants.push(jade.message_command(name, out).encode()?)
+    }
+    let seat = l.seat()
+    seat.last = .Some((r.session, jade.internal.jicp.ok().encode()?))
+    Held { epoch: h.epoch, seq: h.seq + 1, state: done.state, wants, sent: 0, finish: done.finish, seat }
+}
+
+/// 送ると決めたものを、順に送る。2つ目からは、どこまで送ったかを控えに伝えてから送る。
+///
+/// 控えが送り直すとき、届いたか分からないのは1つだけになる。それは同じ番号で送るので、BackEndが重複を捨てる。
+priv fn Node.deliver(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
+    if h.sent == h.wants.len() && !h.finish { return }
+    loop {
+        if h.sent > 0 { n.report(l, h)? }
+        if h.sent == h.wants.len() { return }
+        let reply = l.call_encoded(h.wants[h.sent])?
+        if reply.code != jade.internal.jicp.OK { std.Log.warn("the main container refused a message") }
+        h.sent += 1
+        if h.sent == h.wants.len() && !h.finish { return }
+    }
+}
+
+priv fn Node.report(n: Node, l: jade.internal.jicp.Link, h: Held) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen } {
+    if !n.is_paired() { return }
+    if n.ask(.Sent { epoch: h.epoch, seq: h.seq, sent: h.sent }, n.pair.beat_ms) is .Some(.Kept) { return }
+    n.keep(l, h)?
+}
+
+priv fn Node.is_paired(n: Node) -> bool { n.see { mut p => p.paired } }
+
+priv fn Node.is_wanted(n: Node) -> bool { n.see { mut p => p.wanted } }
+
+/// 今の状態を、丸ごと控えに預ける。
+///
+/// 預ける前に、控えの受け取りを要るとする側に戻る。写しを持った控えは、いつ代表になってもおかしくない。
+priv fn Node.snapshot(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen } {
+    n.see { mut p =>
+        p.paired = true
+        p.wanted = false
+    }
+    h.seq += 1
+    h.wants = []
+    h.sent = 0
+    h.seat = l.seat()
+    n.keep(l, h)?
+    std.Log.info("the standby has seq ${h.seq}")
+}
+
+/// 控えが受け取るまで待つ。控えがいなければ、戻るまで待つ。
+priv fn Node.keep(n: Node, l: jade.internal.jicp.Link, h: Held) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { Fallen } {
+    let aside = false
+    while n.leads(h.epoch) && !l.is_closed() {
+        if !n.is_paired() { return }
+        match n.ask(.Keep(h.clone()), n.pair.patience_ms) {
+            .Some(.Kept) => {
+                if aside { l.renew_inp() }
+                return
+            },
+            .Some(.Stale { epoch: newer }) => {
+                n.step_down(h.epoch, newer)
+                break
+            },
+            _ => {
+                // 控えが代わりに務めることになっても困らないように、INPを手放す。
+                if !aside {
+                    std.Log.warn("waiting for the standby")
+                    l.renew_inp()
+                }
+                aside = true
+                if !pause(TICK_MS) { break }
+            },
+        }
+    }
+    fail Fallen {}
+}
+
+/// JADEに登録する。
+priv fn enroll(l: jade.internal.jicp.Link, name: str) fails { jade.Refused, jade.internal.jicp.Closed, jade.acl.Bad } {
+    let reply = l.call(jade.internal.jicp.Command { code: jade.internal.jicp.BORN_AGENT, params: [.Text(name.clone())] })?
+    if reply.code != jade.internal.jicp.OK { fail jade.Refused { class: jade.text_at(reply.params, 1), message: jade.text_at(reply.params, 2) } }
+}
+
+priv fn retire(l: jade.internal.jicp.Link, name: str) fails { jade.internal.jicp.Closed, jade.acl.Bad } {
+    let _ = l.call(jade.internal.jicp.Command { code: jade.internal.jicp.DEAD_AGENT, params: [.Text(name.clone())] })?
+}

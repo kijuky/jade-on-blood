@@ -45,17 +45,12 @@ linear enum Order {
     Stop,
 }
 
-/// メインコンテナーからのコマンド。[[Request.reply]]で必ず応える。
+/// メインコンテナーからのコマンド。[[Link.reply]]で必ず応える。
 pub linear struct Request {
     pub command: Command
-    answer: std.sync.Sink<Command>
-}
-
-pub fn Request.reply(move r: Request, reply: Command) {
-    let Request { answer, .. } = move r
-    // 接続の側がもう待っていなければ、返事は捨ててよい。
-    let _ = answer.send(reply.clone())
-    std.sync.Sink.release(move answer)
+    /// BackEndが付けた番号。返事が届かなければ、同じ番号でもう1度来る。
+    pub session: u8
+    answer: std.sync.Sink<Packet>
 }
 
 /// BackEndとの間で、つなぎ直しをまたいで覚えておくこと。
@@ -64,6 +59,8 @@ struct Session {
     at: u64 = 0
     platform: str = ""
     mediator: str = ""
+    /// 次にOUTで送るコマンドの番号。
+    out: u8 = 0
     /// 最後に受けたコマンドの番号と、それへの返事。同じ番号がまた来たら、処理せずに返事だけを送り直す。
     last: Option<Served> = .None
     /// 今のINPの通し番号。つながっていない間は0。
@@ -76,6 +73,8 @@ struct Session {
     busy_at: u64 = 0
     /// 休みに入ろうとしている、または休んでいる。
     resting: bool = false
+    /// 引き取ったBackEndが、前の持ち主のINPを手放すのを待っている。
+    waiting: bool = false
 }
 
 struct Served { session: u8, reply: Packet }
@@ -91,6 +90,8 @@ pub struct Link {
     ready: std.sync.WaitFlag
     /// 最初のINPがつながった、または、もうつながらない知らせ。
     linked: std.sync.WaitFlag
+    /// 接続を手放す知らせ。
+    abandoned: std.sync.WaitFlag
     session: Mutex<Session>
     requests: std.sync.Channel<Request>
 }
@@ -102,24 +103,21 @@ pub fn Link.new(settings: Settings) -> Link {
         refresh: std.sync.Channel.new<bool>(0),
         ready: std.sync.WaitFlag.new(),
         linked: std.sync.WaitFlag.new(),
+        abandoned: std.sync.WaitFlag.new(),
         session: Mutex.new(Session {}),
         requests: std.sync.Channel.new<Request>(0),
     }
 }
 
 pub fn Link.close(move l: Link) {
-    let Link { settings: _, orders, refresh, ready, linked, session, requests } = move l
+    let Link { settings: _, orders, refresh, ready, linked, abandoned, session, requests } = move l
     std.sync.Channel.close_drain(move orders) { move o => drop_order(move o) }
     std.sync.Channel.release(move refresh)
     std.sync.WaitFlag.close(move ready)
     std.sync.WaitFlag.close(move linked)
+    std.sync.WaitFlag.close(move abandoned)
     let _ = Mutex.into_inner(move session)
     std.sync.Channel.close_drain(move requests) { move r => drop_request(move r) }
-}
-
-priv fn drop_request(move r: Request) {
-    let Request { answer, .. } = move r
-    std.sync.Sink.release(move answer)
 }
 
 priv fn drop_order(move o: Order) {
@@ -158,17 +156,16 @@ pub fn Link.wait(l: Link) fails { Closed } {
 
 /// コマンドをBackEndへ送り、返事を待つ。接続が切れている間は、つながり直すまで待つ。
 pub fn Link.call(l: Link, command: Command) -> Command fails { Closed, jade.acl.Bad } {
-    let body = command.encode()?
-    let answer = std.sync.Channel.new<Vec<u8>>(1)
-    defer std.sync.Channel.release(move answer)
-    order(l, .Call { body, answer: answer.sink() })?
-    let bytes = answer.recv() catch { std.sync.ChannelClosed {} => fail Closed {} }
-    Command.decode(bytes)?
+    l.call_encoded(command.encode()?)?
 }
 
-/// メインコンテナーからの、次のコマンドを待つ。
-pub fn Link.next_request(l: Link) -> Request fails { Closed } {
-    l.requests.recv() catch { std.sync.ChannelClosed {} => fail Closed {} }
+/// [[Command.encode]]したものを送る。
+pub fn Link.call_encoded(l: Link, body: Vec<u8>) -> Command fails { Closed, jade.acl.Bad } {
+    let answer = std.sync.Channel.new<Vec<u8>>(1)
+    defer std.sync.Channel.release(move answer)
+    order(l, .Call { body: body.clone(), answer: answer.sink() })?
+    let bytes = answer.recv() catch { std.sync.ChannelClosed {} => fail Closed {} }
+    Command.decode(bytes)?
 }
 
 /// 接続を受け持つ。[[Link.stop]]か、メインコンテナーからの終了の指示で戻る。

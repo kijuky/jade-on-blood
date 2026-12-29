@@ -1,0 +1,91 @@
+/// 2つのプロセスの間の言葉。
+///
+/// 1つの接続で、1つ尋ねて1つ答える。どちらも、長さ4バイトのあとに、頭書きと`bind.Pack`の並びが続く。
+/// 並びには項目の名前が入らないので、形を変えたら`VERSION`を上げる。
+namespace jade.replica
+
+/// 控えが持つ、代表の続きを始めるのに要るもの。
+@derive(std.Eq, bind.Pack)
+struct Held {
+    /// 代表が替わるたびに増える番号。
+    epoch: u64
+    /// 状態が変わるたびに増える番号。
+    seq: u64
+    state: Vec<u8>
+    /// この状態になったときに送ると決めたもの。JADEへのコマンドを符号化してある。
+    wants: Vec<Vec<u8>>
+    /// `wants`のうち、JADEが受け取ったと分かっている数。
+    sent: u64
+    /// `wants`を送り終えたら終わる。
+    finish: bool
+    /// `wants`の1つ目を送る前の接続。
+    seat: jade.internal.jicp.Seat
+}
+
+@derive(std.Eq, std.Show, Copy, bind.Pack)
+enum Role {
+    /// 状態を持たない。起動したばかりか、代表を降りた。
+    Blank,
+    Standby,
+    Leading,
+}
+
+@derive(std.Eq, bind.Pack)
+enum Ask {
+    /// 今の役を尋ねる。何も変えない。
+    Status,
+    /// 代表が生きていることを知らせる。
+    Beat { epoch: u64 },
+    /// 写しを預ける。
+    Keep(Held),
+    /// `seq`の`wants`のうち、`sent`個はJADEが受け取った。
+    Sent { epoch: u64, seq: u64, sent: u64 },
+    /// エージェントは役目を終えた。
+    Over { epoch: u64 },
+}
+
+@derive(std.Eq, std.Show, Copy, bind.Pack)
+enum Answer {
+    Told { epoch: u64, role: Role },
+    Kept,
+    /// 尋ねた側の番号は、もう古い。`epoch`が今の番号。
+    Stale { epoch: u64 },
+    /// 写しを持っていないので、丸ごと預けてほしい。
+    Unknown,
+    /// 名前か種類が違う。
+    Stranger,
+}
+
+/// どのエージェントのことか。
+@derive(std.Eq, bind.Pack)
+struct Letter { name: str, kind: str, ask: Ask }
+
+priv const MAGIC: str = "jade.replica"
+priv const VERSION: u8 = 1
+
+priv fn frame<T: bind.Pack>(x: T) -> std.bytes.Bytes {
+    let body = std.buf.new<u8>()
+    x.pack(mut body)
+    let out = std.bytes.Bytes.new()
+    out.push_str(MAGIC)
+    out.push_byte(VERSION)
+    out.push_bytes(body.view_of())
+    out
+}
+
+fn Letter.encode(l: Letter) -> std.bytes.Bytes { frame(l) }
+
+fn Answer.encode(a: Answer) -> std.bytes.Bytes { frame(a) }
+
+fn read<T: bind.Pack>(bytes: [u8]) -> T fails { jade.acl.Bad } {
+    try {
+        let r = bind.reader(bytes)?
+        bind.expect_header(bytes, mut r, std.bytes.of_str(MAGIC), VERSION)?
+        let x: T = T.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        x
+    } catch {
+        bind.TooLarge { limit, .. } => fail jade.acl.Bad { what: "longer than $limit bytes" },
+        std.Malformed { at } => fail jade.acl.Bad { what: "not a frame of this version, at $at" },
+    }
+}

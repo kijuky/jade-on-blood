@@ -21,7 +21,7 @@ fn run_out(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
     // 高々1つ。
     let pending = Vec.new_linear<Pending>()
     defer Vec.drain_with(move pending) { move p => forget(move p) }
-    let session: u8 = 0
+    let session = l.session.with { mut s => s.out }
     let leaving = false
     loop {
         match l.hold_out(leaving, mut session, mut pending)? {
@@ -86,7 +86,7 @@ priv fn Link.connect_out(l: Link, session: u8) -> jade.wire.Conn needs { jade.wi
         }
         std.Log.warn("cannot connect OUT: $why")
         if first || std.sys.Clock.now() - started > nanos(l.settings.max_disconnection_ms) { fail Lost { what: why } }
-        std.tasks.sleep(duration(l.settings.retry_ms)) catch { std.tasks.Cancelled {} => fail Lost { what: "cancelled" } }
+        if l.abandoned.wait_cancel(.Some(nanos(l.settings.retry_ms))) || std.tasks.scope_cancelled() { fail Lost { what: "abandoned" } }
     }
 }
 
@@ -129,6 +129,7 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
         s.mediator = told.get_str("mediator-id") ?? ""
         // 休む前のBackEndはもういないので、起こすのは下の知らせだけでよい。
         s.resting = false
+        s.waiting = false
     }
     // 作ったばかりのBackEndはINPを持たない。
     if l.ready.is_set() { let _ = l.refresh.send(true) } else { l.ready.notify_all() }
@@ -141,7 +142,7 @@ priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending
     let heard = std.sys.Clock.now()
     loop {
         if pending.is_empty_linear() {
-            let alive = left(heard, l.settings.keep_alive_ms)
+            let alive = left(heard, l.quiet_ms())
             let rest = l.until_rest() ?? alive
             match l.orders.recv_timeout(if rest < alive { rest } else { alive }) {
                 .Ok(o) => match move o {
@@ -159,7 +160,7 @@ priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending
                 .Err(.Timeout) => {
                     if l.until_rest() == Option.Some(0) {
                         if l.lie_down(fd)? is .Some(end) { return end }
-                    } else if left(heard, l.settings.keep_alive_ms) == 0 {
+                    } else if left(heard, l.quiet_ms()) == 0 {
                         if !l.alive(fd)? { return .Broken }
                     } else {
                         // 休むまでを数えている間に、INPで何かが流れた。
@@ -173,6 +174,7 @@ priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending
         let p = Packet { kind: COMMAND, session: .Some(session), data: .Some(pending[0].body.clone()) }
         let .Some(reply) = l.ask(fd, p)? else { return .Broken }
         session = (session + 1) & 15
+        l.session.with { mut s => s.out = session }
         heard = std.sys.Clock.now()
         l.touch()
         if Vec.try_pop(mut pending) is .Some(done) {
@@ -207,7 +209,7 @@ fn Link.ask(l: Link, fd: jade.wire.Conn, p: Packet) -> Option<Packet> needs { ja
         },
         jade.acl.Bad { what } => fail jade.acl.Bad { what },
     }
-    if reply.has(RECONNECT) && before != 0 && l.inp() == before {
+    if reply.has(RECONNECT) && (l.stop_waiting() || (before != 0 && l.inp() == before)) {
         let _ = l.refresh.send(true)
     }
     .Some(reply)

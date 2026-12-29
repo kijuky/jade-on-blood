@@ -13,7 +13,7 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
     // 取り消しは、待っている1つの読み書きの失敗としてしか届かない。終わったあとにつなぎ直すと、
     // 終わりかけのBackEndが終われなくなる。
     while !l.orders.is_closed() {
-        if l.resting() { let _ = l.refresh.recv() catch { std.sync.ChannelClosed {} => return } }
+        if l.resting() || l.waiting() { let _ = l.refresh.recv() catch { std.sync.ChannelClosed {} => return } }
         // ここまでの知らせは、これからのつなぎ直しで満たされる。
         while l.refresh.try_recv() is .Ok(_) { continue }
         try {
@@ -88,11 +88,7 @@ priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Ou
                 std.Log.info("duplicated command $session")
                 r.clone()
             },
-            .None => {
-                let r = l.answer(p, session)?
-                l.session.with { mut s => s.last = .Some(Served { session, reply: r.clone() }) }
-                r
-            },
+            .None => l.answer(p, session)?,
         }
         if p.kind == COMMAND { l.touch() }
         transmit(fd, reply)?
@@ -101,21 +97,11 @@ priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Ou
 }
 
 /// メインコンテナーからの1つのパケットに応える。
-priv fn Link.answer(l: Link, p: Packet, session: u8) -> Packet fails { jade.acl.Bad } {
-    if p.kind == KEEP_ALIVE { return Packet { kind: RESPONSE, session: .Some(session) } }
-    let command = Command.decode(p.data ?? [])?
-    let reply = l.ask_owner(command)
-    let flags: u8 = if command.code == EXIT { TERMINATED } else { 0 }
-    Packet { kind: RESPONSE, flags, session: .Some(session), data: .Some(reply.encode()?) }
-}
-
-/// [[Link.next_request]]を待つ仕事に応えてもらう。
-priv fn Link.ask_owner(l: Link, command: Command) -> Command {
-    let answer = std.sync.Channel.new<Command>(1)
-    defer std.sync.Channel.release(move answer)
-    match l.requests.send(move Request { command: command.clone(), answer: answer.sink() }) {
-        .Ok(_) => (),
-        .Err(e) => match move e { .Full { item } | .Closed { item } => drop_request(move item) },
+priv fn Link.answer(l: Link, p: Packet, session: u8) -> Packet fails { jade.wire.Broken, jade.acl.Bad } {
+    if p.kind == KEEP_ALIVE {
+        let r = Packet { kind: RESPONSE, session: .Some(session) }
+        l.remember(session, r)
+        return r
     }
-    answer.recv() catch { std.sync.ChannelClosed {} => failed("jade.core.IMTPException", "shutting down") }
+    l.ask_owner(session, Command.decode(p.data ?? [])?)?
 }

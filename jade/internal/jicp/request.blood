@@ -1,0 +1,88 @@
+/// メインコンテナーからのコマンドを、応える仕事に渡す。
+///
+/// 返事は、送る前に覚えておく。返事を待つ間に接続が切れると、BackEndは同じ番号のコマンドをもう1度送ってくるが、
+/// 応える仕事には1度しか渡さない。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIBEDispatcher, jade.imtp.leap.MicroStub).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// [[Link.next_request]]を待つ仕事に応えてもらう。待つ間に接続を替えることになれば[[jade.wire.Broken]]。
+fn Link.ask_owner(l: Link, session: u8, command: Command) -> Packet fails { jade.wire.Broken } {
+    let answer = std.sync.Channel.new<Packet>(1)
+    defer std.sync.Channel.release(move answer)
+    match l.requests.send(move Request { command: command.clone(), session, answer: answer.sink() }) {
+        .Ok(_) => (),
+        .Err(e) => match move e { .Full { item } | .Closed { item } => drop_request(move item) },
+    }
+    answer.recv() catch { std.sync.ChannelClosed {} => fail jade.wire.Broken { what: "nobody has answered" } }
+}
+
+/// 応えずに捨てる。つなぎ直すと、同じものがまた届く。
+pub fn Request.forget(move r: Request) { drop_request(move r) }
+
+fn drop_request(move r: Request) {
+    let Request { answer, .. } = move r
+    std.sync.Sink.release(move answer)
+}
+
+fn Link.remember(l: Link, session: u8, reply: Packet) {
+    l.session.with { mut s => s.last = .Some(Served { session, reply: reply.clone() }) }
+}
+
+/// 番号の同じコマンドに、もう応えていれば、その返事。
+fn Link.answered(l: Link, session: u8) -> Option<Packet> {
+    l.session.with { mut s =>
+        if s.last is .Some(x) && x.session == session { Option.Some(x.reply.clone()) } else { Option<Packet>.None }
+    }
+}
+
+priv fn hand(move r: Request, reply: Packet) {
+    let Request { answer, .. } = move r
+    // 接続の側がもう待っていなければ、返事は捨ててよい。同じ番号がまた来たら、覚えている返事を送る。
+    let _ = answer.send(reply.clone())
+    std.sync.Sink.release(move answer)
+}
+
+/// メインコンテナーからの、次のコマンドを待つ。
+pub fn Link.next_request(l: Link) -> Request fails { Closed } {
+    loop {
+        let r = l.requests.recv() catch { std.sync.ChannelClosed {} => fail Closed {} }
+        if l.fresh(move r) is .Some(x) { return x }
+    }
+}
+
+/// [[Link.next_request]]を、長くても`wait_ms`だけ待つ。
+pub fn Link.poll_request(l: Link, wait_ms: u64) -> Option<Request> fails { Closed } {
+    match l.requests.recv_timeout(nanos(wait_ms)) {
+        .Ok(r) => l.fresh(move r),
+        .Err(.Timeout) => Option<Request>.None,
+        .Err(.Closed) => fail Closed {},
+    }
+}
+
+/// もう応えたものがまた来たのなら、覚えている返事を渡して済ませる。
+priv fn Link.fresh(l: Link, move r: Request) -> Option<Request> {
+    if l.answered(r.session) is .Some(reply) {
+        hand(move r, reply)
+        return .None
+    }
+    .Some(move r)
+}
+
+pub fn Link.reply(l: Link, move r: Request, reply: Command) fails { jade.acl.Bad } {
+    let packet = response(r, reply) catch {
+        jade.acl.Bad { what } => {
+            drop_request(move r)
+            fail jade.acl.Bad { what }
+        },
+    }
+    l.remember(r.session, packet)
+    hand(move r, packet)
+}
+
+priv fn response(r: Request, reply: Command) -> Packet fails { jade.acl.Bad } {
+    let flags: u8 = if r.command.code == EXIT { TERMINATED } else { 0 }
+    Packet { kind: RESPONSE, flags, session: .Some(r.session), data: .Some(reply.encode()?) }
+}

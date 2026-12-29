@@ -1,0 +1,55 @@
+/// 代表でなくなったプロセスを、JADEへつながせない柵。
+namespace jade.replica
+
+/// つなぐ直前に、まだ代表かを相手に確かめる。
+///
+/// BackEndは、あとからつないだほうを選んで、前の接続を切る。前の代表がつなぎ直すと、今の代表の接続が切れるので、
+/// 確かめられない間はつながない。
+layer Fence(move node: Node): jade.wire.Wire needs { jade.wire.Wire, std.sys.Net, std.tasks.Tasks, std.Log } {
+    let n: Node = keep_node(move node)
+    defer Node.close(move n)
+
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } {
+        n.confirm()?
+        jade.wire.Wire.connect(addr, limit_ms)?
+    }
+    fn send(c: jade.wire.Conn, data: [u8]) fails { jade.wire.Broken } { jade.wire.Wire.send(c, data)? }
+    fn recv(c: jade.wire.Conn, mut buf: std.bytes.Bytes) -> u64 fails { jade.wire.Broken } { jade.wire.Wire.recv(c, mut buf)? }
+    fn close(move c: jade.wire.Conn) { jade.wire.Wire.close(move c) }
+}
+
+priv fn keep_node(move n: Node) -> Node { n }
+
+/// 代表のままか。降りていたら、または相手に確かめられなければ失敗する。
+fn Node.confirm(n: Node) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Broken } {
+    let (role, epoch, paired) = n.see { mut p => (p.role, p.epoch, p.paired) }
+    if role != .Leading { fail jade.wire.Broken { what: "no longer the leader" } }
+    if !paired { return }
+    if !n.beat(epoch) { fail jade.wire.Broken { what: "the other replica does not answer" } }
+}
+
+/// 代表でいることを相手に知らせる。相手が認めたか。
+fn Node.beat(n: Node, epoch: u64) -> bool needs { std.sys.Net, std.tasks.Tasks, std.Log } {
+    match n.ask(.Beat { epoch }, n.pair.beat_ms) {
+        .Some(.Kept) => true,
+        .Some(.Unknown) => {
+            n.see { mut p => p.wanted = true }
+            true
+        },
+        .Some(.Stale { epoch: newer }) => {
+            n.step_down(epoch, newer)
+            false
+        },
+        .Some(.Told { .. }) | .Some(.Stranger) | .None => false,
+    }
+}
+
+/// `epoch`の代表を降りる。もう降りて、控えになっていれば、何もしない。
+fn Node.step_down(n: Node, epoch: u64, newer: u64) needs { std.Log } {
+    let fell = n.see { mut p =>
+        let led = p.leads(epoch)
+        if led { p.fall(newer) }
+        led
+    }
+    if fell { std.Log.warn("stepping down, the epoch is now $newer") }
+}

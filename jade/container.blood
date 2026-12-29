@@ -84,10 +84,10 @@ pub struct Container {
     priv births: std.sync.Channel<Birth>
 }
 
-pub fn Container.new(config: Config) -> Container {
+fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
     let addrs: Vec<std.sys.SocketAddr> = [config.addr]
     for a in config.others { addrs.push(a) }
-    let link = jade.internal.jicp.Link.new(jade.internal.jicp.Settings {
+    jade.internal.jicp.Settings {
         addrs,
         keep_alive_ms: config.keep_alive_ms,
         retry_ms: config.retry_ms,
@@ -95,7 +95,19 @@ pub fn Container.new(config: Config) -> Container {
         response_ms: config.response_ms,
         drop_down_ms: config.drop_down_ms,
         services: if config.topics { TOPIC_SERVICE } else { "" },
-    })
+    }
+}
+
+fn Ended.of(e: jade.internal.jicp.Ended) -> Ended {
+    match e {
+        .Unreachable { what } => .Unreachable { what: what.clone() },
+        .Refused { what } => .Refused { what: what.clone() },
+        .Garbled { what } => .Garbled { what: what.clone() },
+    }
+}
+
+pub fn Container.new(config: Config) -> Container {
+    let link = jade.internal.jicp.Link.new(config.settings())
     Container {
         link: move link,
         classes: config.classes.clone(),
@@ -137,18 +149,12 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
             while Vec.try_pop(mut all) is .Some(i) { drop_inbox(move i) }
         }
     }
-    try {
-        let ended = scope {
-            // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
-            let servant = fork { obey(c) }
-            let ended = try c.link.run()
-            std.tasks.Task.join(move servant)
-            ended
-        }
-        ended?
-    } catch {
-        jade.internal.jicp.Ended.Unreachable { what } => fail Ended.Unreachable { what },
-        jade.internal.jicp.Ended.Refused { what } => fail Ended.Refused { what },
-        jade.internal.jicp.Ended.Garbled { what } => fail Ended.Garbled { what },
+    let ended = scope {
+        // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
+        let servant = fork { obey(c) }
+        let ended = try c.link.run()
+        std.tasks.Task.join(move servant)
+        ended
     }
+    if ended is .Err(e) { fail Ended.of(e) }
 }

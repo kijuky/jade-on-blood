@@ -21,6 +21,7 @@ import jade.domain.FIPAAgentManagement.ServiceDescription
 import jade.domain.JADEAgentManagement.CreateAgent
 import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.KillAgent
+import jade.domain.JADEAgentManagement.KillContainer
 import jade.domain.JADEAgentManagement.ShutdownPlatform
 import jade.lang.acl.ACLMessage
 import jade.wrapper.AgentContainer
@@ -98,12 +99,21 @@ class JadePlatform(keys: Option[KeyStore] = None) extends AutoCloseable {
     askAms(kill)
   }
 
+  private val firstBackEnd = ContainerID(s"BE-127.0.0.1_$port-1", null)
+
+  /** AMS に頼んで、最初につながった FrontEnd の BackEnd を消します。済むと、話し相手に AMS の返事が届きます。 */
+  def killBackEnd(): Unit = {
+    val kill = KillContainer()
+    kill.setContainer(firstBackEnd)
+    askAms(kill)
+  }
+
   /** AMS に頼んで、最初につながった FrontEnd にエージェントを作ります。済むと、話し相手に AMS の返事が届きます。 */
   def createAgent(name: String, kind: String, arguments: String*): Unit = {
     val create = CreateAgent()
     create.setAgentName(name)
     create.setClassName(kind)
-    create.setContainer(ContainerID(s"BE-127.0.0.1_$port-1", null))
+    create.setContainer(firstBackEnd)
     arguments.foreach(create.addArguments)
     askAms(create)
   }
