@@ -39,6 +39,16 @@ class WasmHostSuite extends FunSuite, WasmAgents {
     })
   }
 
+  test("1 回の呼び出しで送れる数には上限があり、超えたことはモジュールに伝わる") {
+    hosted("counter")((platform, _) => {
+      platform.tell("counter", "flood")
+      val floods = Iterator.continually(platform.nextContent(seconds = 3))
+      assertEquals(floods.takeWhile(_.nonEmpty).size, 100)
+      // 断られたときの答えは 3
+      assertEquals(ask(platform, counter, "add"), (counter.getName, "count 4"))
+    })
+  }
+
   test("メモリは上限までしか増えない") {
     hosted("counter")((platform, _) => {
       val pages = "pages 256"

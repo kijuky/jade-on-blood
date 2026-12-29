@@ -1,0 +1,31 @@
+namespace jade.wasm
+
+priv fn at(name: str, address: str) -> jade.acl.Aid { jade.acl.Aid { name: name.clone(), addresses: [address.clone()] } }
+
+/// `far`の場所だけを知っている。
+priv fn reach(target: str) -> Reach {
+    Reach { own: at("me@jade", "http://jade"), permissions: [Permission { capability: "send", target: target.clone() }], places: [Place { platform: "far", addresses: ["http://far"] }] }
+}
+
+priv fn sent(target: str, to: jade.acl.Aid, reply_to: Vec<jade.acl.Aid>) -> Option<jade.acl.Message> {
+    reach(target).message(jade.acl.Message { performative: .Request, receivers: [to.clone()], reply_to: reply_to.clone() })
+}
+
+test "a narrowed permission sends only to the places the host knows" {
+    for target in ["@far", "echo@far"] { assert sent(target, at("Echo@FAR", "http://evil"), []) is .Some(m) && m.receivers[0].addresses == ["http://far"] }
+    assert sent("*", at(" echo@far ", "http://evil"), []) is .Some(m) && m.receivers[0] == at("echo@far", "http://evil")
+    // 知らない場所と、自分のプラットフォームには、住所を付けない。
+    for name in ["echo@near", "echo@jade"] { assert sent(name, at(name, "http://evil"), []) is .Some(m) && m.receivers[0].addresses.len() == 0 }
+}
+
+test "replies cannot be turned to an agent that may not be reached" {
+    let echo = jade.acl.Aid.of("echo@jade")
+    assert sent("echo@jade", echo, [at("ME@jade", "http://evil")]) is .Some(m) && m.reply_to[0] == at("me@jade", "http://jade")
+    assert sent("echo@jade", echo, [jade.acl.Aid.of("other@jade")]) is .None
+    assert sent("*", echo, [jade.acl.Aid.of("ams@jade")]) is .None
+}
+
+test "names and addresses that would break the HTTP envelope are not read" {
+    assert is_plain(at(" echo@far ", "http://far/acc"))
+    for a in [at("x@far</name><name>ams@far", ""), at("x@far", "http://far</url><url>http://evil"), at("a&b", ""), at("a\nb", "")] { assert !is_plain(a) }
+}

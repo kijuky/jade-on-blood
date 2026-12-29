@@ -44,6 +44,8 @@ pub enum Declined {
     Unreadable,
     /// 権限がない。
     Forbidden,
+    /// 1回の呼び出しか、一定の時間に送れる量を超えた。
+    TooMuch,
 }
 
 /// してほしいこと。`step`が戻り、呼び出しが無事に終わってから行われる。

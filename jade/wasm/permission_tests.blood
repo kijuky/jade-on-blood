@@ -1,18 +1,18 @@
 namespace jade.wasm
 
-priv fn may(target: str, wanted: str) -> bool { allows([Permission { capability: "send", target: target.clone() }], "send", [jade.acl.Aid.of(wanted)]) }
+priv fn may(target: str, wanted: str) -> bool { Permission { capability: "send", target: target.clone() }.covers(Permission { capability: "send", target: wanted.clone() }) }
 
 test "a target covers an agent, a platform or anyone" {
     assert may("*", "echo@jade") && may("@jade", "echo@JADE") && may("Echo@jade", "echo@jade")
     assert !may("@jade", "echo@other") && !may("echo@jade", "echo2@jade") && !may("@jade", "echo")
-    assert !allows([Permission { capability: "move" }], "send", [jade.acl.Aid.of("echo@jade")])
+    assert !Permission { capability: "move" }.covers(Permission { capability: "send", target: "echo@jade" })
 }
 
 test "the AMS and the DF have to be named" {
-    for name in ["ams@jade", "AMS@jade", "df@jade", "ams"] {
+    for name in ["ams@jade", "AMS@jade", "df@other", "ams", " ams@jade ", "amſ@jade", "ams@x@jade"] {
         assert !may("*", name) && !may("@jade", name) && may(name, name)
     }
-    assert may("*", "teams@jade")
+    assert may("*", "amsterdam@jade") && may("ams@jade", "AMS@jade") && !may("ams@jade", "df@jade")
 }
 
 test "what is granted was both declared and offered" {
@@ -22,16 +22,6 @@ test "what is granted was both declared and offered" {
     // `*`を申告しても、`*`を許したことにAMSは入らない。
     let ams: Vec<Need> = [Need { permission: Permission { capability: "send", target: "ams@jade" } }]
     assert granted(ams, [Permission { capability: "send" }]) is .None
-}
-
-test "replies of an agent that may be reached cannot be turned to the AMS" {
-    let g = Guest { id: 0, own: "me@jade", permissions: [Permission { capability: "send" }], limits: Limits {} }
-    let m = jade.acl.Message { performative: .Request, receivers: [jade.acl.Aid.of("echo@jade")] }
-    assert g.may_reach(m)
-    m.reply_to = [jade.acl.Aid.of("ME@jade")]
-    assert g.may_reach(m)
-    m.reply_to = [jade.acl.Aid.of("ams@jade")]
-    assert !g.may_reach(m)
 }
 
 test "a kind is read only in the form of the contract" {

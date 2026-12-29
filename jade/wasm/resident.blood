@@ -11,7 +11,7 @@ struct Resident {
     /// モジュールにまだ渡していないメッセージ。
     held: std.VecDeque<jade.acl.Message>
     visits: Vec<Visit> = []
-    meter: Meter = Meter {}
+    meters: Meters = Meters {}
 }
 
 /// 新しく起動する。
@@ -19,7 +19,7 @@ fn Resident.begin(mut r: Resident, h: Host, arguments: str) -> Vec<Effect> needs
     let out: Vec<Effect> = []
     let .Running { guest } = r.phase else { return out }
     h.mark(r.identity, r.own.local_name(), false)
-    r.stepped(h, try guest.start(arguments, mut r.meter), mut out)
+    r.stepped(h, try guest.start(arguments, mut r.meters), mut out)
     out
 }
 
@@ -64,7 +64,7 @@ fn Resident.receive(mut r: Resident, h: Host, m: jade.acl.Message) -> Vec<Effect
 /// モジュールあてのメッセージ。動いていなければ取っておき、移動したあとなら転送する。
 priv fn Resident.accept(mut r: Resident, h: Host, m: jade.acl.Message, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     match r.phase.clone() {
-        .Running { guest } => r.stepped(h, try guest.receive(m, mut r.meter), mut out),
+        .Running { guest } => r.stepped(h, try guest.receive(m, mut r.meters), mut out),
         .Gone(away) => if away.confirmed { out.push(forward(m, away)) } else { r.held.push_back(m.clone()) },
         _ => r.held.push_back(m.clone()),
     }
@@ -130,6 +130,6 @@ fn Resident.stepped(mut r: Resident, h: Host, result: std.Result<Step, jade.wasm
             return
         }
         let .Some(m) = r.held.pop_front() else { return }
-        got = try guest.receive(m, mut r.meter)
+        got = try guest.receive(m, mut r.meters)
     }
 }

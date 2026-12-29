@@ -46,7 +46,7 @@ priv fn ask(w: Want) -> Option<Declined> needs { Host } {
             0
         },
     }
-    match code { 0 => .None, 1 => .Some(.Unreadable), _ => .Some(.Forbidden) }
+    match code { 0 => .None, 1 => .Some(.Unreadable), 3 => .Some(.TooMuch), _ => .Some(.Forbidden) }
 }
 
 priv fn reason_in(content: str) -> str {

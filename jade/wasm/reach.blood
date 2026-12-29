@@ -1,0 +1,69 @@
+/// モジュールの書いた相手を、権限に照らして、実際に送る相手にする。
+namespace jade.wasm
+
+/// プラットフォームの場所。
+struct Place { platform: str, addresses: Vec<str> }
+
+struct Reach {
+    /// モジュールを動かすエージェント。
+    own: jade.acl.Aid
+    permissions: Vec<Permission>
+    /// ホストが知っている場所。
+    places: Vec<Place> = []
+}
+
+/// 送ってよければ、実際に送る形にする。
+fn Reach.message(r: Reach, written: jade.acl.Message) -> Option<jade.acl.Message> {
+    // 移動の会話を話すのは、ホストだけ。
+    if is_mobility(written) { return .None }
+    let out = written.clone()
+    out.receivers.clear()
+    for a in written.receivers {
+        let .Some(to) = r.agent("send", a) else { return .None }
+        out.receivers.push(to)
+    }
+    // 許した相手の返事を、許していない相手に向けさせないように、返事の宛先も同じに見る。
+    out.reply_to.clear()
+    for a in written.reply_to {
+        let to: Option<jade.acl.Aid> = if key(a.name) == key(r.own.name) { .Some(r.own.clone()) } else { r.agent("send", a) }
+        let .Some(known) = to else { return .None }
+        out.reply_to.push(known)
+    }
+    .Some(out)
+}
+
+/// `capability`を使ってよい相手なら、実際の相手にする。
+fn Reach.agent(r: Reach, capability: str, written: jade.acl.Aid) -> Option<jade.acl.Aid> {
+    // JADEは前後の空白を除くので、確かめる名前と送る名前をそろえる。
+    let name = std.text.trim(written.name).clone()
+    let wanted = Permission { capability: capability.clone(), target: name.clone() }
+    let covering = r.permissions.filter({ p => p.covers(wanted) })
+    if covering.len() == 0 { return .None }
+    // 相手を名前で絞っても、住所を選べれば、別の場所に送れてしまう。
+    let addresses = if covering.any({ p => key(p.target) == "*" }) { written.addresses.clone() } else { r.located(platform_of(jade.acl.Aid.of(name))) }
+    .Some(jade.acl.Aid { name, addresses })
+}
+
+/// 自分のプラットフォームには、住所は要らない。
+priv fn Reach.located(r: Reach, platform: str) -> Vec<str> {
+    if key(platform) == key(platform_of(r.own)) { return [] }
+    for p in r.places { if key(p.platform) == key(platform) { return p.addresses.clone() } }
+    []
+}
+
+/// 名前と住所に、使えない文字がないか。JADEは、HTTPの封筒のXMLに、置き換えずに書く。
+fn is_plain(a: jade.acl.Aid) -> bool {
+    if !is_plain_text(std.text.trim(a.name)) { return false }
+    for address in a.addresses { if !is_plain_text(address) { return false } }
+    true
+}
+
+priv fn is_plain_text(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < ' ' || c == '<' || c == '>' || c == '&' { return false }
+    }
+    true
+}
+
+fn is_mobility(m: jade.acl.Message) -> bool { std.text.eq_ignore_ascii_case(m.protocol ?? "", PROTOCOL) }

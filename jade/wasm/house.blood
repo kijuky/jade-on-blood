@@ -65,7 +65,7 @@ priv fn reap(mut lives: Vec<std.tasks.Task<(), std.tasks.NoError>>) needs { std.
 priv fn conceive(h: Host, c: jade.Container, aid: jade.acl.Aid, code: Code) -> Soul needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
     let own = addressed(c, aid)
     let identity = fresh_id()?
-    let guest = Guest.load(code.bytes, own, declared(code.needs), h.limits)?
+    let guest = Guest.load(code.bytes, h.reach(own, declared(code.needs)), h.limits)?
     h.add(code)
     .Resident(Resident { own, kind: code.kind.clone(), needs: code.needs.clone(), identity, phase: .Running { guest }, held: std.VecDeque.new() })
 }

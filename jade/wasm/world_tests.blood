@@ -155,7 +155,7 @@ fn World.new(seed: u64) -> World {
 fn World.spawn(mut w: World, h: Hosts, permissions: Vec<Permission>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
     let own = jade.acl.Aid.of("counter@a")
     let code = toy_code()
-    let guest = Guest.load(code.bytes, own, permissions, Limits {})?
+    let guest = Guest.load(code.bytes, h.a.reach(own, permissions), Limits {})?
     h.a.add(code)
     let r = Resident { own, kind: code.kind.clone(), needs: code.needs.clone(), identity: "id", phase: .Running { guest }, held: std.VecDeque.new() }
     let asked = r.begin(h.a, "0")

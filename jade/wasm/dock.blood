@@ -65,9 +65,9 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     let bytes = sent ?? h.bytes_of(p.kind.sha256) ?? []
     // 送られてきたものは、名乗ったとおりのモジュールかを、必ず確かめる。
     if bytes.len() > h.limits.code || std.enc.hex_str(std.crypto.sha256(bytes)) != p.kind.sha256 { fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
-    let guest = Guest.load(bytes, own, a.permissions, h.limits) catch { jade.wasm.engine.Broken { .. } => fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
-    let meter = Meter {}
-    let first = guest.resume(data, mut meter) catch {
+    let guest = Guest.load(bytes, h.reach(own, a.permissions), h.limits) catch { jade.wasm.engine.Broken { .. } => fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
+    let meters = Meters {}
+    let first = guest.resume(data, mut meters) catch {
         jade.wasm.engine.Broken { .. } => {
             guest.close()
             fail jade.wasm.engine.Broken { what: BAD_DATA.clone() }
@@ -82,7 +82,7 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     }
     // 起動し終える前に、同じエージェントをもう1つ作らないように、先に名簿に載せる。
     h.mark(p.identity, name, false)
-    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Waiting { arrival, before: .None }, held: std.VecDeque.new(), meter }
+    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Waiting { arrival, before: .None }, held: std.VecDeque.new(), meters }
     .Spawn { resident, refusal: Handoff.Failed { reason: ALREADY_PRESENT.clone() }.to(a.sender, a.conversation) }
 }
 

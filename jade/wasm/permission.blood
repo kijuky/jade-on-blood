@@ -9,7 +9,9 @@ pub struct Permission {
     /// 相手。`*`はすべて、`@jade`はそのプラットフォームのすべて、`echo@jade`はそのエージェント。
     ///
     /// AMSとDFは、`*`と`@jade`に入らない。AMSは、頼まれればほかのエージェントも止めるので、`ams@jade`と名指しで許したとき
-    /// だけ使える。
+    /// だけ使える。申告と許可の両方に要る。
+    ///
+    /// 相手を絞ったときは、モジュールの書いた住所を使わず、[[Host.locate]]で教えた場所に送る。
     pub target: str = "*"
 }
 
@@ -32,28 +34,26 @@ pub struct Rule {
 }
 
 /// `other`で許すことを、すべて許しているか。
-priv fn Permission.covers(p: Permission, other: Permission) -> bool {
-    let (own, wanted) = (p.target.lower(), other.target.lower())
+fn Permission.covers(p: Permission, other: Permission) -> bool {
+    let (own, wanted) = (key(p.target), key(other.target))
     if p.capability != other.capability { return false }
     own == wanted || !is_steward(wanted) && (own == "*" || (std.text.starts_with(own, "@") && std.text.ends_with(wanted, own)))
 }
 
-/// プラットフォームを取り仕切るエージェントか。
+/// 比べるための形。JADEと同じく、前後の空白を除き、大文字と小文字を区別しない。
+fn key(name: str) -> str { std.text.trim(name).lower() }
+
+/// AMSかDFか。最初の`@`より前で見る。
 priv fn is_steward(target: str) -> bool {
-    let name = jade.acl.Aid.of(target).local_name()
+    let end = 0u64
+    while end < target.len() && target.byte(end) != '@' { end += 1 }
+    // `ſ`（長いs）は、大文字にすると`S`になるので、JADEは`s`と同じとみなす。
+    let name = std.text.replace(key(target[..end]), "ſ", "s")
     name == "ams" || name == "df"
 }
 
-priv fn allows(granted: Vec<Permission>, capability: str, agents: Vec<jade.acl.Aid>) -> bool {
-    for a in agents {
-        let wanted = Permission { capability: capability.clone(), target: a.name.clone() }
-        if !granted.any({ p => p.covers(wanted) }) { return false }
-    }
-    true
-}
-
 /// 相手を選ばない機能を使えるか。
-priv fn allows_all(granted: Vec<Permission>, capability: str) -> bool { granted.any({ p => p.capability == capability && p.target == "*" }) }
+fn allows_all(granted: Vec<Permission>, capability: str) -> bool { granted.any({ p => p.capability == capability && p.target == "*" }) }
 
 /// 申告したものを、すべて渡す。
 priv fn declared(needs: Vec<Need>) -> Vec<Permission> {

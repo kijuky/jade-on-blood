@@ -13,30 +13,20 @@ struct Step {
     sent: Vec<jade.acl.Message> = []
     destination: Option<jade.acl.Aid> = .None
     quits: bool = false
-    sent_bytes: u64 = 0
     logged: Vec<str> = []
-    logged_bytes: u64 = 0
     saved: Option<Vec<u8>> = .None
 }
 
 /// [[Guest.close]]するまで、実行環境の中に残る。
-struct Guest { id: u64, own: str, permissions: Vec<Permission>, limits: Limits }
-
-/// 今の1分に送った数。`since`は、その始まりの、単調な時計のナノ秒。
-@derive(Copy)
-struct Meter { since: u64 = 0, sent: u64 = 0 }
-
-priv const ACCEPTED: i64 = 0
-priv const UNREADABLE: i64 = 1
-priv const FORBIDDEN: i64 = 2
+struct Guest { id: u64, reach: Reach, limits: Limits }
 
 /// 読み込む。まだ動かさない。
-fn Guest.load(code: Vec<u8>, own: jade.acl.Aid, permissions: Vec<Permission>, limits: Limits) -> Guest needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
-    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: jade.acl.text.write_aid(own), memory: limits.memory, table: limits.table })?
+fn Guest.load(code: Vec<u8>, reach: Reach, limits: Limits) -> Guest needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: jade.acl.text.write_aid(reach.own), memory: limits.memory, table: limits.table })?
     errdefer jade.wasm.engine.Engine.close(id)
-    let g = Guest { id, own: own.name.clone(), permissions: permissions.clone(), limits: limits.clone() }
+    let g = Guest { id, reach: reach.clone(), limits: limits.clone() }
     // 読み込みの間に頼まれたことは行わない。
-    let idle = Meter {}
+    let idle = Meters {}
     let _ = g.drive(mut idle)?
     if !jade.wasm.engine.Engine.has_memory(id) { fail jade.wasm.engine.Broken { what: "does not export memory" } }
     for (name, params, results) in [("alloc", 1u32, 1u32), ("start", 2, 0), ("resume", 2, 0), ("receive", 2, 0), ("save", 0, 0)] {
@@ -45,16 +35,16 @@ fn Guest.load(code: Vec<u8>, own: jade.acl.Aid, permissions: Vec<Permission>, li
     g
 }
 
-fn Guest.start(g: Guest, arguments: str, mut meter: Meter) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } { g.call("start", .Some(std.bytes.of_str(arguments).clone()), mut meter)? }
+fn Guest.start(g: Guest, arguments: str, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } { g.call("start", .Some(std.bytes.of_str(arguments).clone()), mut meters)? }
 
-fn Guest.resume(g: Guest, data: Vec<u8>, mut meter: Meter) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } { g.call("resume", .Some(data.clone()), mut meter)? }
+fn Guest.resume(g: Guest, data: Vec<u8>, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } { g.call("resume", .Some(data.clone()), mut meters)? }
 
-fn Guest.receive(g: Guest, m: jade.acl.Message, mut meter: Meter) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
-    g.call("receive", .Some(std.bytes.of_str(jade.acl.text.write(m)).clone()), mut meter)?
+fn Guest.receive(g: Guest, m: jade.acl.Message, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    g.call("receive", .Some(std.bytes.of_str(jade.acl.text.write(m)).clone()), mut meters)?
 }
 
 fn Guest.save(g: Guest) -> Vec<u8> needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
-    let idle = Meter {}
+    let idle = Meters {}
     let step = g.call("save", .None, mut idle)?
     let .Some(data) = step.saved else { fail jade.wasm.engine.Broken { what: "save did not hand over the state" } }
     data
@@ -62,63 +52,22 @@ fn Guest.save(g: Guest) -> Vec<u8> needs { jade.wasm.engine.Engine, std.sys.Cloc
 
 fn Guest.close(g: Guest) needs { jade.wasm.engine.Engine } { jade.wasm.engine.Engine.close(g.id) }
 
-priv fn Guest.call(g: Guest, name: str, data: Option<Vec<u8>>, mut meter: Meter) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+priv fn Guest.call(g: Guest, name: str, data: Option<Vec<u8>>, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
     jade.wasm.engine.Engine.call(g.id, name, data)?
-    g.drive(mut meter)?
+    g.drive(mut meters)?
 }
 
 /// 終わるか、時間が過ぎるまで進める。
-priv fn Guest.drive(g: Guest, mut meter: Meter) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+priv fn Guest.drive(g: Guest, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
     let limit = std.sys.Clock.now() + g.limits.step_ms * 1_000_000
     let step = Step {}
+    meters.begin()
     loop {
         match jade.wasm.engine.Engine.poll(g.id)? {
             .Done => return step,
             .Busy => {},
-            .Asked { what, data } => jade.wasm.engine.Engine.answer(g.id, g.serve(mut step, mut meter, what, data)),
+            .Asked { what, data } => jade.wasm.engine.Engine.answer(g.id, g.serve(mut step, mut meters, what, data)),
         }
         if std.sys.Clock.now() > limit { fail jade.wasm.engine.Broken { what: "ran for more than ${g.limits.step_ms} ms" } }
     }
 }
-
-priv fn Guest.serve(g: Guest, mut step: Step, mut meter: Meter, what: jade.wasm.engine.Import, data: Vec<u8>) -> i64 needs { std.sys.Clock } {
-    match what {
-        .Send => {
-            let .Ok(m) = try jade.acl.text.read(std.text.from_utf8_lossy(data)) else { return UNREADABLE }
-            // 移動の会話を話すのは、ホストだけ。
-            if is_mobility(m) || !g.may_reach(m) || !g.measure(mut step, mut meter, data.len()) { return FORBIDDEN }
-            step.sent.push(m)
-        },
-        .Move => {
-            let .Ok(dock) = try jade.acl.text.read_aid(std.text.from_utf8_lossy(data)) else { return UNREADABLE }
-            if !allows(g.permissions, "move", [dock.clone()]) { return FORBIDDEN }
-            step.destination = .Some(dock)
-        },
-        .Now => return if allows_all(g.permissions, "now") { std.sys.Clock.wall().ns / 1_000_000 } else { -1 },
-        .Quit => step.quits = true,
-        .State => step.saved = .Some(data.clone()),
-        .Log => if allows_all(g.permissions, "log") && step.logged.len() < g.limits.logs && step.logged_bytes + data.len() <= g.limits.logged_bytes {
-            step.logged_bytes += data.len()
-            step.logged.push(std.text.from_utf8_lossy(data))
-        },
-    }
-    ACCEPTED
-}
-
-/// 宛先のすべてに送ってよいか。返事の宛先も同じに見る。許した相手の返事を、許していない相手に向けさせないため。
-fn Guest.may_reach(g: Guest, m: jade.acl.Message) -> bool {
-    let others = m.reply_to.filter({ a => !std.text.eq_ignore_ascii_case(a.name, g.own) })
-    allows(g.permissions, "send", m.receivers) && allows(g.permissions, "send", others)
-}
-
-/// 上限のうちなら、送った数に入れる。
-priv fn Guest.measure(g: Guest, mut step: Step, mut meter: Meter, length: u64) -> bool needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    if meter.sent == 0 || now - meter.since >= 60_000_000_000 { meter = Meter { since: now } }
-    if step.sent.len() >= g.limits.sends || step.sent_bytes + length > g.limits.sent_bytes || meter.sent >= g.limits.sends_per_minute { return false }
-    step.sent_bytes += length
-    meter.sent += 1
-    true
-}
-
-fn is_mobility(m: jade.acl.Message) -> bool { std.text.eq_ignore_ascii_case(m.protocol ?? "", PROTOCOL) }

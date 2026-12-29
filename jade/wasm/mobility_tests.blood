@@ -57,9 +57,9 @@ test "an agent moves only where it is admitted" {
 test "a flood is cut at the limit, and a runaway call ends the agent" {
     provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
         assert asked(anyone(), ["flood"])?.len() == 101
-        let quick = Guest.load(toy_code().bytes, jade.acl.Aid.of("q@a"), anyone(), Limits { step_ms: 0 })?
-        let meter = Meter {}
-        let spun = try quick.receive(jade.acl.Message { performative: .Request, content: .Text("spin") }, mut meter)
+        let quick = Guest.load(toy_code().bytes, Reach { own: jade.acl.Aid.of("q@a"), permissions: anyone() }, Limits { step_ms: 0 })?
+        let meters = Meters {}
+        let spun = try quick.receive(jade.acl.Message { performative: .Request, content: .Text("spin") }, mut meters)
         assert spun is .Err(e) && e.what == "ran for more than 0 ms"
         quick.close()
     }
@@ -67,12 +67,20 @@ test "a flood is cut at the limit, and a runaway call ends the agent" {
 
 test "the sends of a minute are counted together" {
     provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
-        let g = Guest.load(toy_code().bytes, jade.acl.Aid.of("q@a"), anyone(), Limits { sends_per_minute: 150 })?
-        let meter = Meter {}
+        let g = Guest.load(toy_code().bytes, Reach { own: jade.acl.Aid.of("q@a"), permissions: anyone() }, Limits { per_minute: Quota { count: 150, bytes: 1_000_000 } })?
+        let meters = Meters {}
         let flood = jade.acl.Message { performative: .Request, content: .Text("flood") }
-        assert g.receive(flood, mut meter)?.sent.len() == 100
-        assert g.receive(flood, mut meter)?.sent.len() == 50
-        assert g.receive(flood, mut meter)?.sent.len() == 0
+        assert g.receive(flood, mut meters)?.sent.len() == 100
+        assert g.receive(flood, mut meters)?.sent.len() == 50
+        assert g.receive(flood, mut meters)?.sent.len() == 0
+        // 宛先の数だけ、送ったものとして数える。
+        let fresh = Meters {}
+        let step = Step {}
+        let m = jade.acl.Message { performative: .Request, receivers: Vec.filled(101, jade.acl.Aid.of("echo@a")) }
+        assert g.serve(mut step, mut fresh, .Send, std.bytes.of_str(jade.acl.text.write(m)).clone()) == 3
+        let _ = m.receivers.pop()?
+        assert g.serve(mut step, mut fresh, .Send, std.bytes.of_str(jade.acl.text.write(m)).clone()) == 0
+        assert g.serve(mut step, mut fresh, .Send, std.bytes.of_str(jade.acl.text.write(m)).clone()) == 3
         g.close()
     }
 }

@@ -37,7 +37,7 @@ fn step(was: Count, event: jade.wasm.agent.Event, place: jade.wasm.agent.Place) 
         },
         .Arrived => c.tell_asker("arrived ${c.n}"),
         .Stayed { reason } => c.tell_asker("stayed ${c.n} (reason $reason)"),
-        .Declined { want, reason } => if want is .Move(_) { c.tell_asker("${if reason == .Forbidden { "forbidden" } else { "unreadable" }} ${c.n}") } else { [] },
+        .Declined { want, reason } => if want is .Move(_) { c.tell_asker("${refusal(reason)} ${c.n}") } else { [] },
         .Message(m) => c.serve(m, place),
     }
     jade.wasm.agent.Next { state: c, wants }
@@ -57,6 +57,10 @@ priv fn Count.serve(mut c: Count, m: jade.acl.Message, place: jade.wasm.agent.Pl
         return [.Move(dock)]
     }
     []
+}
+
+priv fn refusal(reason: jade.wasm.agent.Declined) -> str {
+    match reason { .Unreadable => "unreadable", .Forbidden => "forbidden", .TooMuch => "too-much" }
 }
 
 priv fn answer(m: jade.acl.Message, content: str) -> jade.wasm.agent.Want {

@@ -9,14 +9,9 @@ pub struct Limits {
     pub memory: u32 = 16_777_216
     /// テーブルの要素の数。
     pub table: u32 = 100_000
-    /// 1回の呼び出しで送れるメッセージの数と、その長さの合計。超えた分は断る。
-    pub sends: u64 = 100
-    pub sent_bytes: u64 = 4_194_304
-    /// 1分の間に送れるメッセージの数。
-    pub sends_per_minute: u64 = 1_000
-    /// 1回の呼び出しで残せる記録の数と、その長さの合計。超えた分は捨てる。
-    pub logs: u64 = 100
-    pub logged_bytes: u64 = 65_536
+    /// 1回の呼び出しと、1分の間に送れる量。超えた分は断り、エージェントは続く。記録も、別に数えて同じだけ残せる。
+    pub per_call: Quota = Quota { count: 100, bytes: 1_048_576 }
+    pub per_minute: Quota = Quota { count: 1_000, bytes: 10_485_760 }
     /// 受け入れるモジュールのバイト数。
     pub code: u64 = 4_194_304
     /// 受け入れる状態のバイト数。
@@ -41,6 +36,7 @@ priv struct Books {
     received: Vec<(str, Vec<u8>)> = []
     /// 戻ってきて、転送係に渡されるのを待つもの。
     returning: Vec<Arrival> = []
+    places: Vec<Place> = []
 }
 
 /// 使い終えたら[[Host.close]]する。
@@ -64,6 +60,19 @@ pub fn Host.classes(h: Host) -> Vec<str> {
     let out: Vec<str> = []
     h.books.with { mut b => for c in b.codes { out.push(c.kind.text()) } }
     out
+}
+
+/// `platform`の場所を教える。`@platform`のように相手を絞った権限で、ほかのプラットフォームへ送るときに使う。これより後に
+/// 動き始めるエージェントから使う。
+pub fn Host.locate(h: Host, platform: str, addresses: Vec<str>) {
+    h.books.with { mut b =>
+        b.places.retain({ p => key(p.platform) != key(platform) })
+        b.places.push(Place { platform: platform.clone(), addresses: addresses.clone() })
+    }
+}
+
+fn Host.reach(h: Host, own: jade.acl.Aid, permissions: Vec<Permission>) -> Reach {
+    Reach { own: own.clone(), permissions: permissions.clone(), places: h.books.with { mut b => b.places.clone() } }
 }
 
 fn Host.add(h: Host, code: Code) {

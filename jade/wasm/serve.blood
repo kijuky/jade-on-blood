@@ -1,0 +1,38 @@
+/// モジュールに渡す関数。頼まれたことは[[Step]]にためる。
+namespace jade.wasm
+
+priv const ACCEPTED: i64 = 0
+priv const UNREADABLE: i64 = 1
+priv const FORBIDDEN: i64 = 2
+priv const TOO_MUCH: i64 = 3
+
+fn Guest.serve(g: Guest, mut step: Step, mut meters: Meters, what: jade.wasm.engine.Import, data: Vec<u8>) -> i64 needs { std.sys.Clock } {
+    match what {
+        .Send => return g.send(mut step, mut meters, data),
+        .Move => {
+            if data.len() > g.limits.per_call.bytes { return TOO_MUCH }
+            let .Ok(written) = try jade.acl.text.read_aid(std.text.from_utf8_lossy(data)) else { return UNREADABLE }
+            if !is_plain(written) { return UNREADABLE }
+            let .Some(dock) = g.reach.agent("move", written) else { return FORBIDDEN }
+            step.destination = .Some(dock)
+        },
+        .Now => return if allows_all(g.reach.permissions, "now") { std.sys.Clock.wall().ns / 1_000_000 } else { -1 },
+        .Quit => step.quits = true,
+        .State => step.saved = .Some(data.clone()),
+        .Log => if allows_all(g.reach.permissions, "log") && meters.logged.take(g.limits, Quota { count: 1, bytes: data.len() }) { step.logged.push(std.text.from_utf8_lossy(data)) },
+    }
+    ACCEPTED
+}
+
+priv fn Guest.send(g: Guest, mut step: Step, mut meters: Meters, data: Vec<u8>) -> i64 needs { std.sys.Clock } {
+    // 大きすぎるものは、読まずに断る。
+    if !meters.sent.allows(g.limits, Quota { count: 1, bytes: data.len() }) { return TOO_MUCH }
+    let .Ok(written) = try jade.acl.text.read(std.text.from_utf8_lossy(data)) else { return UNREADABLE }
+    for a in written.receivers { if !is_plain(a) { return UNREADABLE } }
+    for a in written.reply_to { if !is_plain(a) { return UNREADABLE } }
+    let .Some(m) = g.reach.message(written) else { return FORBIDDEN }
+    let copies = std.num.max(m.receivers.len(), 1)
+    if !meters.sent.take(g.limits, Quota { count: copies, bytes: copies * data.len() }) { return TOO_MUCH }
+    step.sent.push(m)
+    ACCEPTED
+}
