@@ -13,7 +13,13 @@ pub const CONNECT_MEDIATOR: u8 = 23
 pub const DROP_DOWN: u8 = 30
 pub const ERROR: u8 = 100
 
-const COMPRESSED: u8 = 1
+/// 本文が圧縮されている印。
+///
+/// 決まりにはあるが、JADE 4.6.0はどこでも使わない。`JICPPacket`の、圧縮する処理も元に戻す処理もコメントにして
+/// あり、この印を付けて送っても、圧縮されていないものとして読む。だから、こちらも送らず、届いたら断る。
+pub const COMPRESSED: u8 = 1
+/// 断るときの、JICPの誤りの文面。
+const UNREADABLE: str = "compressed packets are not supported"
 const WITH_RECIPIENT: u8 = 2
 const WITH_SESSION: u8 = 4
 const WITH_DATA: u8 = 8
@@ -79,7 +85,6 @@ pub fn Packet.take(mut buf: std.bytes.Bytes) -> Option<Packet> fails { jade.acl.
 priv fn parse(mut r: std.bytes.Reader) -> Option<Packet> fails { jade.acl.Bad } {
     let kind = r.u8()?
     let info = r.u8()?
-    if info & COMPRESSED != 0 { fail jade.acl.Bad { what: "compressed packets are not supported" } }
     let session: Option<u8> = if info & WITH_SESSION != 0 { .Some(r.u8()?) } else { .None }
     let recipient = ""
     if info & WITH_RECIPIENT != 0 {
@@ -93,5 +98,5 @@ priv fn parse(mut r: std.bytes.Reader) -> Option<Packet> fails { jade.acl.Bad } 
         if n > r.remaining() { return .None }
         data = .Some(get_bytes(mut r, n)?)
     }
-    .Some(Packet { kind, flags: info & (RECONNECT | TERMINATED), session, recipient, data })
+    .Some(Packet { kind, flags: info & (COMPRESSED | RECONNECT | TERMINATED), session, recipient, data })
 }

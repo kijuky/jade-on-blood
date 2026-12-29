@@ -137,7 +137,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | TLS（`jade.tls`） | できます。TLS 1.3 だけです |
 | FrontEnd の証明書を求める JADE への接続 | まだです |
 | 接続の一時休止（`drop_down_ms`） | できます。つなぎ先は `BEManagementService` の口です |
-| 圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
+| 圧縮したパケット | 作っていません。JADE 4.6.0 は、送るときも受けるときも圧縮を使わないためです。届いたら、接続を保ったまま断ります |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 

@@ -26,6 +26,7 @@ class Relay(target: Int) extends AutoCloseable {
   private val server = ServerSocket(0, 50, loopback)
   private val open = ConcurrentHashMap[Side, Seq[Socket]]()
   private val losses = ConcurrentHashMap.newKeySet[Side]()
+  private val marks = ConcurrentHashMap.newKeySet[Side]()
   private val log = ConcurrentLinkedQueue[Passed]()
   private val clock = Clock.systemUTC()
   private val resumeAt = AtomicLong()
@@ -52,6 +53,9 @@ class Relay(target: Int) extends AutoCloseable {
 
   /** 次の返事を届けずに、その接続を切ります。送った側からは、届いたのかどうか分かりません。 */
   def loseNextResponse(side: Side): Unit = losses.add(side)
+
+  /** 次のコマンドに、本文が圧縮されている印を付けます。本文は変えません。 */
+  def markNextCommand(side: Side): Unit = marks.add(side)
 
   /** これまでに通ったパケットです。なくした返事は含みません。 */
   def passed: Seq[Passed] = log.asScala.toSeq
@@ -110,6 +114,19 @@ class Relay(target: Int) extends AutoCloseable {
     bytes.writeTo(to.getOutputStream)
   }
 
+  private def compressed(packet: JICPPacket): JICPPacket = {
+    val info = packet.getInfo | JICPProtocol.COMPRESSED_INFO
+    val marked =
+      JICPPacket(
+        packet.getType,
+        info.toByte,
+        packet.getRecipientID,
+        packet.getData
+      )
+    marked.setSessionID(packet.getSessionID)
+    marked
+  }
+
   // answers は、この向きに流れる返事が、コマンドへの返事かどうか
   @tailrec
   private def pump(
@@ -124,7 +141,9 @@ class Relay(target: Int) extends AutoCloseable {
       cut(side)
     } else {
       log.add(Passed(side, packet.getType, packet.getSessionID))
-      send(packet, to)
+      val command = packet.getType == JICPProtocol.COMMAND_TYPE
+      val marked = !answers && command && marks.remove(side)
+      send(if (marked) compressed(packet) else packet, to)
       pump(side, from, to, answers)
     }
   }

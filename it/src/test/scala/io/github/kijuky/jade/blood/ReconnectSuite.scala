@@ -75,4 +75,22 @@ class ReconnectSuite extends FunSuite {
       assertOnce(platform, "still here")
     })
   }
+
+  test("圧縮の印のあるコマンドを断っても、接続は続き、つなぎ直せば届く") {
+    withEcho()((platform, relay, blood) => {
+      relay.markNextCommand(Side.Inp)
+      platform.tell("blood", "marked")
+      blood.await("compressed packets are not supported")
+      relay.cut(Side.Inp)
+      assertOnce(platform, "marked")
+    })
+  }
+
+  test("JADE は、圧縮の印があっても、圧縮されていないものとして読む") {
+    withEcho()((platform, relay, _) => {
+      relay.markNextCommand(Side.Out)
+      platform.tell("blood", "plain")
+      assertOnce(platform, "plain")
+    })
+  }
 }

@@ -27,9 +27,9 @@ test "packets are taken one at a time from a growing buffer" {
     assert buf.is_empty()
 }
 
-test "compressed and oversized packets are refused" {
+test "compressed packets are marked and oversized packets are refused" {
     let zipped = std.bytes.Bytes.from_vec(b"\x00\x09\x00\x00\x00\x00")
-    assert (try Packet.take(mut zipped)) is .Err(_)
+    assert Packet.take(mut zipped)? is .Some(p) && p.has(COMPRESSED)
     let huge = std.bytes.Bytes.from_vec(b"\x00\x08\xff\xff\xff\xff")
     assert (try Packet.take(mut huge)) is .Err(_)
 }

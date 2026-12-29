@@ -41,6 +41,7 @@ fn exchange(l: Link, fd: jade.wire.Conn, p: Packet) -> (Packet, std.bytes.Bytes)
         let others = std.bytes.Bytes.new()
         loop {
             let got = receive(fd, mut buf)?
+            if got.kind != COMMAND && got.has(COMPRESSED) { fail jade.acl.Bad { what: UNREADABLE } }
             if !(got.kind == RESPONSE || got.kind == ERROR) {
                 others.push_bytes(got.encode()?.view_of())
             } else if p.session is .None || got.session == p.session {

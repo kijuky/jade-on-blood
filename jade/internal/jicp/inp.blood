@@ -73,6 +73,11 @@ priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Ou
         // BackEndを作り直した直後に、返事が紛れ込むことがある。JADEも読み飛ばしている。
         if p.kind == RESPONSE { continue }
         let session = p.session ?? 0
+        if p.has(COMPRESSED) {
+            std.Log.warn("refused a command: $UNREADABLE")
+            transmit(fd, Packet { kind: ERROR, session: .Some(session), data: .Some(std.bytes.of_str(UNREADABLE)) })?
+            continue
+        }
         let again = l.session.with { mut s =>
             if s.last is .Some(x) && x.session == session { Option.Some(x.reply.clone()) } else { Option<Packet>.None }
         }
