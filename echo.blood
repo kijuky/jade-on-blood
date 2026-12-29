@@ -1,0 +1,102 @@
+/// メッセージをそのまま返すエージェントを1つ動かす、見本の実行ファイル。
+///
+///     echo HOST PORT NAME
+namespace echo
+
+/// 記録を標準エラーへ1行ずつ書く。
+layer std.Log.Stderr: std.Log needs { std.sys.Stdio } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        std.sys.Stdio.eprintln("${level.as_str()} $msg")
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+/// 引数の誤り。
+struct Usage {}
+
+priv fn argument(i: u64) -> str needs { std.sys.Env } fails { Usage } {
+    match std.sys.Env.arg(i) { .Some(s) => s, .None => fail Usage {} }
+}
+
+/// 起動の設定。待ち時間は、試験で短くできるように環境変数でも変えられる。
+priv fn config() -> jade.Config needs { std.sys.Env, std.sys.Dns } fails { Usage, std.sys.DnsError, std.Malformed, std.Overflow } {
+    let found = std.sys.Dns.resolve(argument(0)?)?
+    let ip = std.sys.IpAddr.parse(found[0])?
+    let port = std.text.parse_u64(argument(1)?)?
+    let base = jade.Config { addr: std.sys.SocketAddr.from_ip(ip, port.to_u16()) }
+    jade.Config {
+        keep_alive_ms: millis("JADE_KEEP_ALIVE_MS", base.keep_alive_ms)?,
+        retry_ms: millis("JADE_RETRY_MS", base.retry_ms)?,
+        max_disconnection_ms: millis("JADE_MAX_DISCONNECTION_MS", base.max_disconnection_ms)?,
+        ..base
+    }
+}
+
+priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
+    match std.sys.Env.var(name) { .Some(s) => std.text.parse_u64(s)?, .None => default }
+}
+
+/// 届いたメッセージの内容を、頭に`echo:`を付けて返す。`stop`が届いたら終わる。
+priv fn echo_agent(c: jade.Container, name: str) needs { std.Log } fails { jade.Disconnected, jade.Refused, jade.wire.Bad } {
+    let me = c.register(name)?
+    defer c.deregister(move me)
+    std.Log.info("registered ${me.aid.name}")
+    loop {
+        let m = me.receive()?
+        if m.text() == "stop" { return }
+        // 失敗の知らせに返事をすると、行き来が終わらなくなる。
+        if m.performative is .Failure | .NotUnderstood { continue }
+        let reply = m.reply(.Inform)
+        reply.content = .Text("echo:${m.text()}")
+        c.send(me, reply)?
+    }
+}
+
+/// 頼まれて終わったら`true`。
+priv fn run(name: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Log } fails { Usage, std.sys.DnsError, std.Malformed, std.Overflow, jade.Ended } {
+    let c = jade.Container.new(config()?)
+    defer jade.Container.close(move c)
+    scope {
+        let link = fork { c.run()? }
+        let outcome = try {
+            echo_agent(c, name)?
+            true
+        } catch {
+            jade.Disconnected {} => false,
+            jade.Refused { class, message } => {
+                std.Log.error("refused: $class $message")
+                false
+            },
+            jade.wire.Bad { what } => {
+                std.Log.error("bad data: $what")
+                false
+            },
+        }
+        c.stop()
+        std.tasks.Task.join(move link)?
+        outcome
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, std.Log.Stderr } {
+        let ok = run(std.sys.Env.arg(2) ?? "echo") catch {
+            Usage {} => complain("usage: echo HOST PORT [NAME]"),
+            jade.Ended.Unreachable => complain("the main container is unreachable"),
+            jade.Ended.Refused { class, message } => complain("the main container refused: $class $message"),
+            jade.Ended.Garbled { what } => complain("bad data: $what"),
+            std.sys.DnsError.NotFound { .. } => complain("no such host"),
+            _ => complain("bad argument"),
+        }
+        if ok { 0 } else { 1 }
+    }
+}
+
+priv fn complain(what: str) -> bool needs { std.Log } {
+    std.Log.error(what)
+    false
+}

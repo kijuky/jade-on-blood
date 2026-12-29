@@ -28,7 +28,7 @@ pub fn jade.local_name(name: str) -> str {
     let at = name.len()
     while at > 0 {
         at -= 1
-        if name.byte(at) == '@' { return name[..at] }
+        if name.byte(at) == '@' { return name[..at].clone() }
     }
     name.clone()
 }
