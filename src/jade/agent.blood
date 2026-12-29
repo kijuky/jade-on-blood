@@ -62,12 +62,16 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
 
 /// 登録を消す。接続が終わっていれば、手元を片づけるだけ。
 pub fn Container.deregister(c: Container, move a: Agent) {
-    let Agent { aid, inbox, aside: _, gate } = move a
-    let name = aid.local_name()
+    let name = a.aid.local_name()
     let _ = expel(c, name)
+    Agent.release(move a)
+    let _ = call(c, jade.jicp.Command { code: jade.jicp.DEAD_AGENT, params: [.Text(name)] }) ?? Vec.new<jade.jicp.Param>()
+}
+
+fn Agent.release(move a: Agent) {
+    let Agent { inbox, gate, .. } = move a
     std.sync.Channel.release(move inbox)
     Gate.release(move gate)
-    let _ = call(c, jade.jicp.Command { code: jade.jicp.DEAD_AGENT, params: [.Text(name)] }) ?? Vec.new<jade.jicp.Param>()
 }
 
 /// `m`を送る。送り主が空なら`from`、`@`のない宛先は同じプラットフォームのエージェントとみなす。

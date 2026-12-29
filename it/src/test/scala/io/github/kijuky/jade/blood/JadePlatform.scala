@@ -8,6 +8,7 @@ import jade.content.onto.Ontology
 import jade.content.onto.basic.Action
 import jade.content.onto.basic.Result
 import jade.core.AID
+import jade.core.ContainerID
 import jade.core.ProfileImpl
 import jade.core.Runtime
 import jade.domain.FIPAAgentManagement.AMSAgentDescription
@@ -17,6 +18,7 @@ import jade.domain.FIPAAgentManagement.Modify
 import jade.domain.FIPAAgentManagement.Search
 import jade.domain.FIPAAgentManagement.SearchConstraints
 import jade.domain.FIPAAgentManagement.ServiceDescription
+import jade.domain.JADEAgentManagement.CreateAgent
 import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.KillAgent
 import jade.domain.JADEAgentManagement.ShutdownPlatform
@@ -79,6 +81,16 @@ class JadePlatform extends AutoCloseable {
     val kill = KillAgent()
     kill.setAgent(AID(name, AID.ISLOCALNAME))
     askAms(kill)
+  }
+
+  /** AMS に頼んで、最初につながった FrontEnd にエージェントを作ります。済むと、話し相手に AMS の返事が届きます。 */
+  def createAgent(name: String, kind: String, arguments: String*): Unit = {
+    val create = CreateAgent()
+    create.setAgentName(name)
+    create.setClassName(kind)
+    create.setContainer(ContainerID(s"BE-127.0.0.1_$port-1", null))
+    arguments.foreach(create.addArguments)
+    askAms(create)
   }
 
   /** AMS に頼んで、プラットフォームごと終わらせます。 */

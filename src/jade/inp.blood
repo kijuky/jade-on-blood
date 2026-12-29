@@ -107,6 +107,7 @@ priv fn Container.perform(c: Container, command: jade.jicp.Command) -> jade.jicp
                 jade.jicp.failed("jade.core.NotFoundException", "no such agent")
             }
         },
+        jade.jicp.CREATE_AGENT => give_birth(c, command.params),
         jade.jicp.KILL_AGENT => {
             if expel(c, text_at(command.params, 0)) { jade.jicp.ok() } else { jade.jicp.failed("jade.core.NotFoundException", "no such agent") }
         },

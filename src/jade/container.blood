@@ -24,6 +24,8 @@ pub struct Config {
     pub response_ms: u64 = 30_000
     /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
     pub topics: bool = false
+    /// メインコンテナーから頼まれて作れるエージェントの種類。頼まれたら[[Container.next_birth]]で受け取る。
+    pub classes: Vec<str> = []
 }
 
 /// 接続が終わっていて、これ以上は送ることも受け取ることもできない。
@@ -103,6 +105,7 @@ pub struct Container {
     priv linked: std.sync.WaitFlag
     priv session: Mutex<Session>
     priv inboxes: Mutex<Vec<Inbox>>
+    priv births: std.sync.Channel<Birth>
 }
 
 pub fn Container.new(config: Config) -> Container {
@@ -114,17 +117,19 @@ pub fn Container.new(config: Config) -> Container {
         linked: std.sync.WaitFlag.new(),
         session: Mutex.new(Session {}),
         inboxes: Mutex.new(Vec.new_linear<Inbox>()),
+        births: std.sync.Channel.new<Birth>(0),
     }
 }
 
 pub fn Container.close(move c: Container) {
-    let Container { config: _, orders, refresh, ready, linked, session, inboxes } = move c
+    let Container { config: _, orders, refresh, ready, linked, session, inboxes, births } = move c
     std.sync.Channel.close_drain(move orders) { move o => drop_order(move o) }
     std.sync.Channel.release(move refresh)
     std.sync.WaitFlag.close(move ready)
     std.sync.WaitFlag.close(move linked)
     let _ = Mutex.into_inner(move session)
     Vec.drain_with(Mutex.into_inner(move inboxes)) { move i => drop_inbox(move i) }
+    std.sync.Channel.close_drain(move births) { move b => stillborn(move b) }
 }
 
 priv fn drop_order(move o: Order) {
@@ -196,6 +201,7 @@ pub fn Container.run(c: Container) needs { std.sys.Net, std.sys.Clock, std.tasks
 
 priv fn Container.hang_up(c: Container) {
     c.orders.close()
+    c.births.close()
     c.linked.notify_all()
     while c.orders.try_recv() is .Ok(o) { drop_order(move o) }
     c.inboxes.with { mut all =>

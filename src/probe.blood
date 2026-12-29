@@ -12,8 +12,35 @@ namespace probe
 
 pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     provide { std.tasks.PoolTasks, std.Log.Stderr } {
-        program.launch({ c, mut me => try obey(c, mut me) })
+        program.launch({ c, mut me =>
+            scope {
+                // `stop`のあとは、届く依頼がなくなって終わる。
+                let nursery = fork { raise_all(c) }
+                let done: Option<()> = try obey(c, mut me)
+                std.tasks.Task.cancel(move nursery)
+                done
+            }
+        })
     }
+}
+
+/// AMSから頼まれたエージェントを、1つずつ動かす。
+priv fn raise_all(c: jade.Container) needs { std.Log } {
+    loop {
+        let (agent, role) = c.next_birth() catch { jade.Disconnected {} => return }
+        defer c.deregister(move agent)
+        let words = std.text.join(role.args, ",")
+        std.Log.info("raising ${agent.aid.name} as ${role.class} with $words")
+        let greeted: Option<()> = try greet(c, mut agent, words)
+        if greeted is .None { std.Log.warn("${agent.aid.name} has ended") }
+    }
+}
+
+/// 1度だけ、引数を付けて挨拶を返す。
+priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Disconnected, jade.Refused, jade.wire.Bad } {
+    let reply = me.receive()?.reply(.Inform)
+    reply.content = .Text("hello $words")
+    c.send(me, reply)?
 }
 
 priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.wire.Bad } {

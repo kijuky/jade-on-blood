@@ -42,6 +42,31 @@ class ManagementSuite extends FunSuite {
     })
   }
 
+  test("AMS から頼まれたエージェントを作り、返事のあとはすぐに話せる") {
+    Using.resource(JadePlatform())(platform => {
+      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+        platform.createAgent("newborn", "greeter", "a", "b")
+        assertEquals(
+          platform.next().map(_.getPerformative),
+          Some(ACLMessage.INFORM)
+        )
+        platform.tell("newborn", "hi")
+        assertEquals(platform.nextContent(), Some("hello a,b"))
+      })
+    })
+  }
+
+  test("知らない種類のエージェントは断る") {
+    Using.resource(JadePlatform())(platform => {
+      Using.resource(Program.probe(platform.port, "blood"))(_ => {
+        platform.createAgent("newborn", "unknown")
+        val answer = platform.next().getOrElse(fail("返事がありません"))
+        assertEquals(answer.getPerformative, ACLMessage.FAILURE)
+        assert(answer.getContent.contains("unknown"), answer.getContent)
+      })
+    })
+  }
+
   test("止まったままのエージェントも消せる") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(Program.echo(platform.port, "blood"))(echo => {

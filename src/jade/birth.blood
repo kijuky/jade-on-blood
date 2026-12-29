@@ -1,0 +1,47 @@
+/// メインコンテナーから頼まれた、エージェントの作成。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// 頼まれて登録した、まだ誰も動かしていないエージェント。
+linear struct Birth { agent: Agent, role: Role }
+
+/// 作るように頼まれた種類と、その引数。
+pub struct Role {
+    /// JADEのクラス名にあたるもの。[[Config]]の`classes`のどれか。
+    pub class: str
+    pub args: Vec<str>
+}
+
+/// 次に頼まれたエージェントを待つ。受け取った側が動かし、終わったら[[Container.deregister]]する。
+pub fn Container.next_birth(c: Container) -> (Agent, Role) fails { Disconnected } {
+    let Birth { agent, role } = c.births.recv() catch { std.sync.ChannelClosed {} => fail Disconnected {} }
+    (move agent, role)
+}
+
+/// 登録まで済ませてから返事をする。頼んだ側は、返事が来たらすぐにメッセージを送ってよい。
+fn give_birth(c: Container, params: Vec<jade.jicp.Param>) -> jade.jicp.Command {
+    let class = text_at(params, 1)
+    if !c.config.classes.any({ known => known == class }) { return jade.jicp.failed(IMTP, "class $class not found") }
+    let args: Vec<str> = if params.len() > 2 && params[2] is .Texts(xs) { xs.clone() } else { [] }
+    let agent = c.register(text_at(params, 0)) catch {
+        Refused { class: why, message } => return jade.jicp.failed(IMTP, "$why $message"),
+        Disconnected {} => return jade.jicp.failed(IMTP, "disconnected"),
+        jade.wire.Bad { what } => return jade.jicp.failed(IMTP, what),
+    }
+    match c.births.send(move Birth { agent: move agent, role: Role { class, args } }) {
+        .Ok(_) => jade.jicp.ok(),
+        .Err(e) => {
+            match move e { .Full { item } | .Closed { item } => stillborn(move item) }
+            jade.jicp.failed(IMTP, "shutting down")
+        },
+    }
+}
+
+/// 動かさずに片づける。
+fn stillborn(move b: Birth) {
+    let Birth { agent, .. } = move b
+    Agent.release(move agent)
+}
