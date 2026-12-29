@@ -30,9 +30,11 @@ import jade.wrapper.AgentContainer
 
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import scala.annotation.tailrec
 import scala.util.Using
 
 /** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。`joining` は、最初に参加する Blood のコンテナーの種類です。
@@ -230,8 +232,15 @@ object JadePlatform {
     description
   }
 
-  def freePort(): Int =
-    Using.resource(ServerSocket(0, 1, InetAddress.getLoopbackAddress))(
-      _.getLocalPort
-    )
+  private val used = ConcurrentHashMap.newKeySet[Int]()
+
+  /** 空いている口です。閉じてから渡すので、同じ番号がまた選ばれることがあります。一度渡したものは、渡しません。 */
+  @tailrec
+  def freePort(): Int = {
+    val port =
+      Using.resource(ServerSocket(0, 1, InetAddress.getLoopbackAddress))(
+        _.getLocalPort
+      )
+    if (used.add(port)) port else freePort()
+  }
 }
