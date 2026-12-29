@@ -59,7 +59,8 @@ enum Outcome { Broken, Finished }
 priv fn Container.dial(c: Container) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let ms = c.config.response_ms.to_i64()
     let limit = std.os.Timespec { sec: ms / 1000, nsec: ms % 1000 * 1_000_000 }
-    std.sys.Net.connect(c.config.addr, .Some(limit))?
+    let at = c.session.with { mut s => s.at }
+    std.sys.Net.connect(if at == 0 { c.config.addr } else { c.config.others[at - 1] }, .Some(limit))?
 }
 
 /// 新しい接続で`p`を送り、断られなければ、その接続と返事と、返事の後ろまで読んだ分を返す。

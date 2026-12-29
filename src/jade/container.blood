@@ -14,6 +14,8 @@ namespace jade
 pub struct Config {
     /// メインコンテナーのJICPの口。JADEの既定のポートは1099。
     pub addr: std.sys.SocketAddr
+    /// `addr`でBackEndを作れないときに、順に試すつなぎ先。作ったあとは、そのBackEndがなくなるまで移らない。
+    pub others: Vec<std.sys.SocketAddr> = []
     /// OUTに送るものがないとき、生きていることを知らせる間隔。
     pub keep_alive_ms: u64 = 60_000
     /// つなぎ直しを試みる間隔。
@@ -78,6 +80,8 @@ linear struct Inbox {
 
 /// BackEndとの間で、つなぎ直しをまたいで覚えておくこと。
 struct Session {
+    /// 今のつなぎ先。0は[[Config]]の`addr`、それより上は`others`。
+    at: u64 = 0
     platform: str = ""
     mediator: str = ""
     /// 最後に受けたコマンドの番号と、それへの返事。同じ番号がまた来たら、処理せずに返事だけを送り直す。

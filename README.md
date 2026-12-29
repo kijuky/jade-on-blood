@@ -55,8 +55,10 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | メインコンテナーからの、エージェントやコンテナーの終了 | できます |
 | DF へのサービスの登録と検索（`jade.df`） | できます |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
-| 複数の住所を持つメインコンテナー、接続の一時休止（drop-down）、圧縮したパケット | まだです |
-| DF の新着の知らせ（購読）、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
+| AMS からの、エージェントの作成（`next_birth`）、一時停止と再開 | できます。止まるのは、次に受信するところです |
+| 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
+| DF の新着の知らせ（購読）、TLS | まだです |
+| 接続の一時休止（drop-down）、圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 
@@ -75,6 +77,7 @@ fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.
 | [`sl.blood`](src/jade/sl.blood) | 内容言語（FIPA-SL0）の読み書き |
 | [`df.blood`](src/jade/df.blood) | DF へのサービスの登録と検索 |
 | [`topic.blood`](src/jade/topic.blood) | トピックの購読 |
+| [`birth.blood`](src/jade/birth.blood)、[`suspend.blood`](src/jade/suspend.blood) | AMS からの、エージェントの作成、一時停止と再開 |
 
 ## 結合テスト
 

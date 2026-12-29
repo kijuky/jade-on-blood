@@ -38,7 +38,7 @@ priv fn Container.connect_out(c: Container, session: u8) -> std.os.Fd needs { st
     let started = std.sys.Clock.now()
     loop {
         try {
-            let fd = if gone { c.create_back_end(session)? } else { c.join_out()? }
+            let fd = if gone { c.create_anywhere(session)? } else { c.join_out()? }
             c.session.with { mut s => s.outs += 1 }
             std.Log.info(if gone { "BackEnd created" } else { "OUT connected" })
             return fd
@@ -63,6 +63,17 @@ priv fn Container.connect_out(c: Container, session: u8) -> std.os.Fd needs { st
 priv fn Container.join_out(c: Container) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
     let (fd, _rest) = c.join_back_end(OUT)?
     fd
+}
+
+/// 今のつなぎ先から順に、BackEndを作れるところを探す。どこでも作れなければ、最後のわけで失敗する。
+priv fn Container.create_anywhere(c: Container, session: u8) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+    for _i in 0..c.config.others.len() {
+        let made: Option<std.os.Fd> = try c.create_back_end(session)
+        if move made is .Some(fd) { return fd }
+        c.session.with { mut s => s.at = (s.at + 1) % (c.config.others.len() + 1) }
+        std.Log.warn("cannot create the BackEnd here, trying the next address")
+    }
+    c.create_back_end(session)?
 }
 
 /// BackEndを作る。前のBackEndがあれば同じ名前を伝え、相手に`SYNCH`での登録し直しを求めさせる。

@@ -27,6 +27,9 @@ priv fn config() -> jade.Config needs { std.sys.Env, std.sys.Dns } fails { Usage
     let ip = std.sys.IpAddr.parse(found[0])?
     let port = std.text.parse_u64(argument(1)?)?
     let base = jade.Config { addr: std.sys.SocketAddr.from_ip(ip, port.to_u16()) }
+    if std.sys.Env.var("JADE_OTHER_PORT") is .Some(other) {
+        base.others.push(std.sys.SocketAddr.from_ip(ip, std.text.parse_u64(other)?.to_u16()))
+    }
     jade.Config {
         keep_alive_ms: millis("JADE_KEEP_ALIVE_MS", base.keep_alive_ms)?,
         retry_ms: millis("JADE_RETRY_MS", base.retry_ms)?,

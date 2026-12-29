@@ -33,6 +33,18 @@ class RestartSuite extends FunSuite {
     })
   }
 
+  test("最初の住所につながらなければ、次の住所の JADE に登録する") {
+    val dead = JadePlatform.freePort()
+    val port = JadePlatform.freePort()
+    Using.resource(startJade(port))(jade => {
+      jade.await("asker is ready")
+      val other = Map("JADE_OTHER_PORT" -> port.toString)
+      Using.resource(Program.echo(dead, "blood", other))(_ => {
+        jade.await("heard echo:hello from blood")
+      })
+    })
+  }
+
   test("つながらないまま時間が過ぎると、あきらめて終わる") {
     val port = JadePlatform.freePort()
     Using.resource(startJade(port))(first => {
