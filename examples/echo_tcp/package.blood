@@ -1,0 +1,10 @@
+/// `echo`を、平文のTCPでつなぐ実行ファイル。
+Package {
+    name: "echo_tcp"
+    entry: "echo_tcp.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio]
+    deps: [
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.wire", caps: [.Net] }
+    ]
+}

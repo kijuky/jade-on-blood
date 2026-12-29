@@ -1,0 +1,156 @@
+/// メインコンテナーとの接続を、TLSで包む。
+///
+/// JADEの側は、`jade.imtp.leap.JICP.JICPSPeer`に鍵を持たせて待ち受ける。
+namespace jade.tls
+
+/// 1本の接続の、暗号化の途中のもの。
+priv struct Session {
+    key: u64
+    conn: tls.Conn
+    /// 届いたが、まだ開けていない分。
+    rx: Vec<u8>
+    /// 封をしたが、まだ送っていない分。
+    tx: Vec<u8>
+    established: bool
+}
+
+/// `name`は相手の証明書に載っているはずの名前、`trusted`は信用する証明書。
+///
+/// 証明書を確かめるのは、最初に送るとき。合わなければ、何も送らずに失敗する。
+pub layer Secure(move name: tls.ServerName, move trusted: tls.TrustStore): jade.wire.Wire needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let roots: std.sync.Shared<tls.TrustStore> = share_roots(move trusted)
+    defer release_roots(move roots)
+    let sessions: Mutex<Vec<Session>> = no_sessions()
+    defer drop_sessions(move sessions)
+
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } {
+        let fd = jade.wire.dial(addr, limit_ms)?
+        errdefer std.sys.Net.close_quiet(move fd)
+        let session = start(name, roots)?
+        let key = session.key
+        put(sessions, move session)
+        jade.wire.Conn.new(move fd, key)
+    }
+
+    fn send(c: jade.wire.Conn, data: [u8]) fails { jade.wire.Broken } {
+        let s = take(sessions, c.key())?
+        let sent = try seal(c.fd(), mut s, data)
+        put(sessions, move s)
+        sent?
+    }
+
+    fn recv(c: jade.wire.Conn, mut buf: std.bytes.Bytes) -> u64 fails { jade.wire.Broken } {
+        let s = take(sessions, c.key())?
+        let got = try open(c.fd(), mut s, mut buf)
+        put(sessions, move s)
+        got?
+    }
+
+    fn close(move c: jade.wire.Conn) {
+        let key = c.key()
+        let fd = jade.wire.Conn.into_fd(move c)
+        defer std.sys.Net.close_quiet(move fd)
+        let found: Option<Session> = try take(sessions, key)
+        if move found is .Some(s) {
+            let Session { conn, tx, .. } = move s
+            // 相手がもういなければ、別れの挨拶は届かなくてよい。
+            if tls.Tls.close_notify(move conn, mut tx) { std.sys.Net.send(fd, tx) ?? () }
+        }
+    }
+}
+
+priv fn share_roots(move trusted: tls.TrustStore) -> std.sync.Shared<tls.TrustStore> { std.sync.Shared.new(move trusted) }
+
+priv fn release_roots(move roots: std.sync.Shared<tls.TrustStore>) { std.sync.Shared.release(move roots) }
+
+priv fn no_sessions() -> Mutex<Vec<Session>> { Mutex.new(Vec.new_linear<Session>()) }
+
+priv fn drop_sessions(move sessions: Mutex<Vec<Session>>) needs { tls.Tls } {
+    Vec.drain_with(Mutex.into_inner(move sessions)) { move s =>
+        let Session { conn, .. } = move s
+        tls.Tls.close(move conn)
+    }
+}
+
+/// 同じ接続を2つの仕事が使うことはないので、読み書きの間は取り出しておく。
+priv fn take(sessions: view Mutex<Vec<Session>>, key: u64) -> Session fails { jade.wire.Broken } {
+    let found = sessions.with { mut all =>
+        match all.find_index({ s => s.key == key }) {
+            .Some(at) => Vec.try_remove(mut all, at),
+            .None => Option<Session>.None,
+        }
+    }
+    let .Some(s) = move found else { fail jade.wire.Broken { what: "the TLS session is gone" } }
+    s
+}
+
+priv fn put(sessions: view Mutex<Vec<Session>>, move s: Session) { sessions.with { mut all => all.push_linear(move s) } }
+
+priv fn start(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>) -> Session needs { std.sys.Clock, std.sys.Random, tls.Tls } fails { jade.wire.Broken } {
+    let random = std.sys.Random.bytes(32) catch { e => fail jade.wire.Broken { what: "no randomness: $e" } }
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32 { seed[i] = random[i] }
+    let conn = tls.Tls.open_client(name, roots, [], [], seed, std.sys.Clock.wall()) catch { e => fail refused(e) }
+    Session { key: std.sync.next_unique_id(), conn: move conn, rx: [], tx: [], established: false }
+}
+
+priv fn refused(e: tls.Error) -> jade.wire.Broken { jade.wire.Broken { what: "TLS: $e" } }
+
+priv fn flush(fd: std.os.Fd, mut s: Session) needs { std.sys.Net } fails { jade.wire.Broken } {
+    if s.tx.len() == 0 { return }
+    std.sys.Net.send(fd, s.tx) catch { e => fail jade.wire.broken(e) }
+    s.tx.clear()
+}
+
+/// 相手から届くのを待って`rx`に足す。閉じていたら`false`。
+priv fn fill(fd: std.os.Fd, mut s: Session) -> bool needs { std.sys.Net } fails { jade.wire.Broken } {
+    let read = std.bytes.Bytes.new()
+    let n = std.sys.Net.recv_upto(fd, mut read, jade.wire.READ_MAX) catch { e => fail jade.wire.broken(e) }
+    s.rx.push_bytes(read.view_of())
+    n > 0
+}
+
+priv fn handshake(fd: std.os.Fd, mut s: Session) needs { std.sys.Net, tls.Tls } fails { jade.wire.Broken } {
+    while !s.established {
+        let step = tls.Tls.step(s.conn, mut s.rx, mut s.tx) catch {
+            e => {
+                // 断るわけを相手にも伝える。
+                flush(fd, mut s) ?? ()
+                fail refused(e)
+            },
+        }
+        flush(fd, mut s)?
+        if step is .Established { .. } {
+            s.established = true
+        } else if !fill(fd, mut s)? {
+            fail jade.wire.Broken { what: "TLS: closed during the handshake" }
+        }
+    }
+}
+
+priv fn seal(fd: std.os.Fd, mut s: Session, data: [u8]) needs { std.sys.Net, tls.Tls } fails { jade.wire.Broken } {
+    handshake(fd, mut s)?
+    tls.Tls.seal(s.conn, data, mut s.tx) catch { e => fail refused(e) }
+    flush(fd, mut s)?
+}
+
+/// 開けた分を`buf`に足し、その長さを返す。相手が行儀よく閉じていたら0。
+priv fn open(fd: std.os.Fd, mut s: Session, mut buf: std.bytes.Bytes) -> u64 needs { std.sys.Net, tls.Tls } fails { jade.wire.Broken } {
+    handshake(fd, mut s)?
+    let plain: Vec<u8> = []
+    loop {
+        let opened = tls.Tls.open_record(s.conn, mut s.rx, mut plain, mut s.tx) catch { e => fail refused(e) }
+        flush(fd, mut s)?
+        if plain.len() > 0 {
+            buf.push_bytes(plain)
+            return plain.len()
+        }
+        match opened {
+            .PeerClosed => return 0,
+            .NeedMore => {
+                if !fill(fd, mut s)? { fail jade.wire.Broken { what: "TLS: closed without close_notify" } }
+            },
+            .Data | .Handled => (),
+        }
+    }
+}

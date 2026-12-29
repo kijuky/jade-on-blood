@@ -1,0 +1,15 @@
+/// `echo`を、OpenSSLのTLSでつなぐ見本。
+///
+/// OpenSSLを呼ぶFFIと、証明書のファイルを読む権限が要るので、`echo`とは分けている。
+Package {
+    name: "echo_tls"
+    entry: "echo_tls.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Fs, .Random]
+    deps: [
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "jade.tls", caps: [.Net, .Clock, .Random, .Fs] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.openssl", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}

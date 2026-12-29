@@ -1,0 +1,140 @@
+/// ACLメッセージのLEAPでの符号化。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.LEAPACLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// LEAPが送る番号の順の一覧。符号化と復号の両方がこの表だけを見る。
+const PERFORMATIVES: [jade.acl.Performative; 22] = [
+    .AcceptProposal, .Agree, .Cancel, .Cfp, .Confirm, .Disconfirm, .Failure, .Inform, .InformIf, .InformRef,
+    .NotUnderstood, .Propose, .QueryIf, .QueryRef, .Refuse, .RejectProposal, .Request, .RequestWhen,
+    .RequestWhenever, .Subscribe, .Proxy, .Propagate,
+]
+
+priv fn performative_code(p: jade.acl.Performative) -> u8 {
+    for i in 0..PERFORMATIVES.len() {
+        if PERFORMATIVES[i] == p { return i.to_u8() }
+    }
+    0
+}
+
+priv fn performative_from(code: u8) -> jade.acl.Performative fails { jade.acl.Bad } {
+    if code.to_u64() >= PERFORMATIVES.len() { fail jade.acl.Bad { what: "unknown performative" } }
+    PERFORMATIVES[code.to_u64()]
+}
+
+
+const HAS_SENDER: u8 = 0x80
+const HAS_LANGUAGE: u8 = 0x40
+const HAS_ONTOLOGY: u8 = 0x20
+const HAS_ENCODING: u8 = 0x10
+const HAS_PROTOCOL: u8 = 0x08
+const HAS_CONVERSATION_ID: u8 = 0x04
+const HAS_IN_REPLY_TO: u8 = 0x02
+const HAS_REPLY_WITH: u8 = 0x01
+/// 2つ目のバイト。下の6ビットは独自の項目の数。
+const HAS_REPLY_BY: u8 = 0x80
+const PROPERTIES: u8 = 0x3f
+
+priv fn flag(x: Option<str>, bit: u8) -> u8 { if x is .Some(_) { bit } else { 0 } }
+
+priv fn put_opt(mut out: std.bytes.Bytes, x: Option<str>) fails { jade.acl.Bad } {
+    if x is .Some(s) { put_utf(mut out, s)? }
+}
+
+priv fn get_opt(mut r: std.bytes.Reader, head: u8, bit: u8) -> Option<str> fails { jade.acl.Bad } {
+    if head & bit == 0 { return .None }
+    .Some(get_utf(mut r)?)
+}
+
+priv fn put_aids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+    for a in xs {
+        put_bool(mut out, true)
+        put_aid(a, mut out)?
+    }
+    put_bool(mut out, false)
+}
+
+priv fn get_aids(mut r: std.bytes.Reader) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
+    let out: Vec<jade.acl.Aid> = []
+    while get_bool(mut r)? { out.push(get_aid(mut r)?) }
+    out
+}
+
+pub fn put_message(m: jade.acl.Message, mut out: std.bytes.Bytes) fails { jade.acl.Bad } {
+    if m.properties.len() > PROPERTIES.to_u64() { fail jade.acl.Bad { what: "more than 63 message properties" } }
+    out.push_byte(performative_code(m.performative))
+    let head: u8 = if m.sender is .Some(_) { HAS_SENDER } else { 0 }
+    head |= flag(m.language, HAS_LANGUAGE)
+    head |= flag(m.ontology, HAS_ONTOLOGY)
+    head |= flag(m.encoding, HAS_ENCODING)
+    head |= flag(m.protocol, HAS_PROTOCOL)
+    head |= flag(m.conversation_id, HAS_CONVERSATION_ID)
+    head |= flag(m.in_reply_to, HAS_IN_REPLY_TO)
+    head |= flag(m.reply_with, HAS_REPLY_WITH)
+    out.push_byte(head)
+    let tail = m.properties.len().to_u8()
+    if m.reply_by is .Some(_) { tail |= HAS_REPLY_BY }
+    out.push_byte(tail)
+    if m.sender is .Some(s) { put_aid(s, mut out)? }
+    put_opt(mut out, m.language)?
+    put_opt(mut out, m.ontology)?
+    put_opt(mut out, m.encoding)?
+    put_opt(mut out, m.protocol)?
+    put_opt(mut out, m.conversation_id)?
+    put_opt(mut out, m.in_reply_to)?
+    put_opt(mut out, m.reply_with)?
+    if m.reply_by is .Some(t) { out.push_u64_be(t) }
+    put_properties(mut out, m.properties)?
+    put_aids(mut out, m.receivers)?
+    put_aids(mut out, m.reply_to)?
+    match m.content {
+        .Empty => out.push_byte(0),
+        .Text(s) => {
+            out.push_byte(1)
+            out.push_u32_be(s.len().to_u32())
+            out.push_str(s)
+        },
+        .Binary(b) => {
+            out.push_byte(2)
+            out.push_u32_be(b.len().to_u32())
+            out.push_bytes(b)
+        },
+    }
+}
+
+pub fn get_message(mut r: std.bytes.Reader) -> jade.acl.Message fails { jade.acl.Bad } {
+    let performative = performative_from(get_u8(mut r)?)?
+    let head = get_u8(mut r)?
+    let tail = get_u8(mut r)?
+    let sender: Option<jade.acl.Aid> = if head & HAS_SENDER != 0 { .Some(get_aid(mut r)?) } else { .None }
+    let language = get_opt(mut r, head, HAS_LANGUAGE)?
+    let ontology = get_opt(mut r, head, HAS_ONTOLOGY)?
+    let encoding = get_opt(mut r, head, HAS_ENCODING)?
+    let protocol = get_opt(mut r, head, HAS_PROTOCOL)?
+    let conversation_id = get_opt(mut r, head, HAS_CONVERSATION_ID)?
+    let in_reply_to = get_opt(mut r, head, HAS_IN_REPLY_TO)?
+    let reply_with = get_opt(mut r, head, HAS_REPLY_WITH)?
+    let reply_by: Option<u64> = if tail & HAS_REPLY_BY != 0 { .Some(get_u64(mut r)?) } else { .None }
+    let properties = get_properties(mut r, (tail & PROPERTIES).to_u64())?
+    let receivers = get_aids(mut r)?
+    let reply_to = get_aids(mut r)?
+    let content = decode_content(mut r)?
+    jade.acl.Message {
+        performative, sender, receivers, reply_to, content, language, ontology, encoding, protocol,
+        conversation_id, in_reply_to, reply_with, reply_by, properties,
+    }
+}
+
+/// 文字列の内容は、JADE側のJVMの既定の文字コードで届く。UTF-8のほかは読み替えられない。
+priv fn decode_content(mut r: std.bytes.Reader) -> jade.acl.Content fails { jade.acl.Bad } {
+    let kind = get_u8(mut r)?
+    if kind == 0 { return .Empty }
+    let bytes = get_bytes(mut r, get_u32(mut r)?.to_u64())?
+    match kind {
+        1 => .Text(std.text.from_utf8_lossy(bytes)),
+        2 => .Binary(bytes),
+        _ => fail jade.acl.Bad { what: "unknown content kind" },
+    }
+}

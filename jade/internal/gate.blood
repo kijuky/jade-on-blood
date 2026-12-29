@@ -1,0 +1,21 @@
+/// 一時停止の関門。
+namespace jade.internal
+
+/// 受信の関門。開いている間は1つの許可が残っていて、止めている間はない。
+pub linear struct Gate { priv permit: std.sync.Shared<std.sync.Semaphore> }
+
+pub fn Gate.new() -> Gate { Gate { permit: std.sync.Shared.new(std.sync.Semaphore.new(1)) } }
+
+pub fn Gate.share(g: Gate) -> Gate { Gate { permit: g.permit.share() } }
+
+pub fn Gate.release(move g: Gate) {
+    let Gate { permit } = move g
+    std.sync.Shared.release(move permit)
+}
+
+/// 開くまで待つ。
+pub fn Gate.pass(g: Gate) { g.permit.with({ s => s.with_permit(1) { () } }) }
+
+pub fn Gate.shut(g: Gate) { g.permit.with({ s => s.acquire(1) }) }
+
+pub fn Gate.open(g: Gate) { g.permit.with({ s => s.release(1) }) }

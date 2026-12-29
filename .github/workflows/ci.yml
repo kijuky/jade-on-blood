@@ -19,9 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Blood を入れる
-        # 版は package.blood の toolchain に合わせる
+        # 版は workspace.blood の toolchain に合わせる
         run: |
-          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
           curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
           sh install.sh --version "$version"
           rm install.sh
@@ -29,8 +29,10 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test
-      - run: blood build echo.main -o build/echo
-      - run: blood build probe.main -o build/probe
+      - run: |
+          blood build echo_tcp.main -o build/echo_tcp
+          blood build echo_tls.main -o build/echo_tls
+          blood build probe.main -o build/probe
       # Java と sbt の版は .tool-versions にある
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: 本物の JADE につないで確かめる

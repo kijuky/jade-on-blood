@@ -1,0 +1,36 @@
+/// BackEndが作り直されたときの、エージェントの登録し直し。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// JADEで、相手やその先に届かなかったことを表す例外。
+priv const IMTP: str = "jade.core.IMTPException"
+
+/// 登録済みのエージェントと、そのトピックの購読と、止まっていることを、もう1度知らせる。
+priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.Log } {
+    let commands: Vec<jade.internal.jicp.Command> = []
+    c.inboxes.with { mut all =>
+        for i in all {
+            if !i.born { continue }
+            commands.push(jade.internal.jicp.Command { code: jade.internal.jicp.BORN_AGENT, params: [.Text(i.name.clone())] })
+            for t in i.topics { commands.push(topic_command(i.name, "register", t)) }
+            if i.suspended { commands.push(state_command(i.name, true)) }
+        }
+    }
+    for command in commands {
+        let name = text_at(command.params, 0)
+        std.Log.info("registering $name again")
+        try { let _ = call(c, command)? } catch {
+            Refused { class, message } => {
+                std.Log.warn("cannot register $name again: $class $message")
+                // 相手の側の一時の失敗。そう返すと、相手は少し待って、もう1度SYNCHを送ってくる。
+                if class == IMTP { return jade.internal.jicp.failed(IMTP, message) }
+            },
+            Disconnected {} => return jade.internal.jicp.failed(IMTP, "disconnected"),
+            jade.acl.Bad { what } => return jade.internal.jicp.failed(IMTP, what),
+        }
+    }
+    jade.internal.jicp.ok()
+}

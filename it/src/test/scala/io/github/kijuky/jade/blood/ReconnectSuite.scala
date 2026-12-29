@@ -13,11 +13,11 @@ class ReconnectSuite extends FunSuite {
   ): Unit =
     Using.resource(JadePlatform())(platform => {
       Using.resource(Relay(platform.port))(relay => {
-        Using.resource(Program.echo(relay.port, "blood", environment.toMap))(
+        Using.resource(Program.probe(relay.port, "blood", environment.toMap))(
           echo => {
             // INP がつながってから始める
             platform.tell("blood", "ready")
-            assertEquals(platform.nextContent(), Some("echo:ready"))
+            assertEquals(platform.nextContent(), Some("heard:ready"))
             body(platform, relay, echo)
           }
         )
@@ -25,7 +25,7 @@ class ReconnectSuite extends FunSuite {
     })
 
   private def assertOnce(platform: JadePlatform, content: String): Unit = {
-    assertEquals(platform.nextContent(), Some(s"echo:$content"))
+    assertEquals(platform.nextContent(), Some(s"heard:$content"))
     assertEquals(platform.nextContent(seconds = 2), None)
   }
 

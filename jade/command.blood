@@ -1,0 +1,50 @@
+/// BackEndとの、コマンドのやり取り。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.FrontEndSkel, BackEndStub).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// コマンドをBackEndへ送り、返事の値を受け取る。
+priv fn call(c: Container, command: jade.internal.jicp.Command) -> Vec<jade.internal.jicp.Param> fails { Disconnected, Refused, jade.acl.Bad } {
+    let reply = c.link.call(command) catch {
+        jade.internal.jicp.Closed {} => fail Disconnected {},
+        jade.acl.Bad { what } => fail jade.acl.Bad { what },
+    }
+    if reply.code == jade.internal.jicp.OK { return reply.params }
+    fail Refused { class: text_at(reply.params, 1), message: text_at(reply.params, 2) }
+}
+
+priv fn text_at(params: Vec<jade.internal.jicp.Param>, i: u64) -> str {
+    if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" }
+}
+
+/// メインコンテナーからのコマンドに、接続が終わるまで応え続ける。
+priv fn obey(c: Container) needs { std.Log } {
+    loop {
+        let r = c.link.next_request() catch { jade.internal.jicp.Closed {} => return }
+        let reply = perform(c, r.command)
+        jade.internal.jicp.Request.reply(move r, reply)
+    }
+}
+
+priv fn perform(c: Container, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { std.Log } {
+    match command.code {
+        jade.internal.jicp.MESSAGE_IN => {
+            if command.params.len() == 2 && command.params[0] is .Acl(m) && command.params[1] is .Text(name) && deliver(c, name, m) {
+                jade.internal.jicp.ok()
+            } else {
+                jade.internal.jicp.failed("jade.core.NotFoundException", "no such agent")
+            }
+        },
+        jade.internal.jicp.CREATE_AGENT => give_birth(c, command.params),
+        jade.internal.jicp.KILL_AGENT => {
+            if expel(c, text_at(command.params, 0)) { jade.internal.jicp.ok() } else { jade.internal.jicp.failed("jade.core.NotFoundException", "no such agent") }
+        },
+        jade.internal.jicp.SUSPEND_AGENT => change_state(c, text_at(command.params, 0), true),
+        jade.internal.jicp.RESUME_AGENT => change_state(c, text_at(command.params, 0), false),
+        jade.internal.jicp.SYNCH => register_again(c),
+        jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
+        _ => jade.internal.jicp.failed(IMTP, "not supported by jade-on-blood"),
+    }
+}

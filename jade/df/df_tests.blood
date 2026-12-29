@@ -1,0 +1,15 @@
+namespace jade.df
+
+test "a DF description round trips" {
+    let d = Description {
+        agent: .Some(jade.acl.Aid { name: "seller@shop", addresses: ["http://127.0.0.1:7778/acc"] }),
+        services: [
+            Service { name: "本 屋", kind: "book-selling", ownership: "me", ontologies: ["books"], properties: [jade.acl.Property { key: "city", value: ":川崎" }] },
+            Service { name: "b", kind: "c" },
+        ],
+        protocols: ["fipa-request"],
+        languages: ["fipa-sl0", "7"],
+    }
+    let text = d.write().write()
+    assert Description.read(jade.internal.sl.read(text)?) == d
+}

@@ -1,0 +1,9 @@
+/// メッセージをそのまま返すエージェントを、平文の接続で動かす。
+///
+///     echo_tcp HOST PORT NAME
+namespace echo_tcp
+
+/// [[jade.wire.Wire]]の層を選ばなければ、[[jade.wire.Tcp]]になる。
+pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, std.Log.Null } { echo.run() }
+}

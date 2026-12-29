@@ -1,0 +1,58 @@
+/// メインコンテナーとの1本の接続と、既定のTCP。
+namespace jade.wire
+
+/// 接続が使えなくなったわけ。人が読むための文面。
+@derive(std.Eq, std.Show)
+pub struct Broken { pub what: str }
+
+/// 1本の接続。作った[[Wire]]の層が、[[Wire.close]]で閉じる。
+pub struct Conn {
+    priv fd: std.os.Fd
+    priv key: u64
+}
+
+/// `key`は、層が接続ごとの状態を引くための番号。要らなければ0でよい。
+pub fn Conn.new(move fd: std.os.Fd, key: u64) -> Conn { Conn { fd: move fd, key } }
+
+pub fn Conn.fd(c: Conn) -> view std.os.Fd from { c } { c.fd }
+
+pub fn Conn.key(c: Conn) -> u64 { c.key }
+
+pub fn Conn.into_fd(move c: Conn) -> std.os.Fd {
+    let Conn { fd, key: _ } = move c
+    move fd
+}
+
+/// 接続の張り方。同じ接続を2つの仕事が同時に使うことはない。
+pub shareable service Wire default Tcp {
+    /// `limit_ms`のうちにつなぐ。時間のかかるやり取りは、最初の[[Wire.send]]まで遅らせてよい。
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> Conn fails { Broken }
+    /// `data`を全部送る。
+    fn send(c: Conn, data: [u8]) fails { Broken }
+    /// 届くまで待ち、読めた分を`buf`の後ろに足す。相手が閉じていたら0。
+    fn recv(c: Conn, mut buf: std.bytes.Bytes) -> u64 fails { Broken }
+    fn close(move c: Conn)
+}
+
+/// 1度に読む長さ。
+pub const READ_MAX: u64 = 64 * 1024
+
+pub fn broken(e: std.sys.IoError) -> Broken { Broken { what: "${e.kind}" } }
+
+/// `limit_ms`のうちにTCPでつなぐ。
+pub fn dial(addr: std.sys.SocketAddr, limit_ms: u64) -> std.os.Fd needs { std.sys.Net } fails { Broken } {
+    let ms = limit_ms.to_i64()
+    let limit = std.os.Timespec { sec: ms / 1000, nsec: ms % 1000 * 1_000_000 }
+    std.sys.Net.connect(addr, .Some(limit)) catch { e => fail broken(e) }
+}
+
+pub layer Tcp: Wire needs { std.sys.Net } {
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> Conn fails { Broken } { Conn.new(dial(addr, limit_ms)?, 0) }
+    fn send(c: Conn, data: [u8]) fails { Broken } {
+        std.sys.Net.send(c.fd, data) catch { e => fail broken(e) }
+    }
+    fn recv(c: Conn, mut buf: std.bytes.Bytes) -> u64 fails { Broken } {
+        std.sys.Net.recv_upto(c.fd, mut buf, READ_MAX) catch { e => fail broken(e) }
+    }
+    fn close(move c: Conn) { std.sys.Net.close_quiet(Conn.into_fd(move c)) }
+}

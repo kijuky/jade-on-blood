@@ -11,7 +11,7 @@ class EchoSuite extends FunSuite {
 
   test("メッセージの内容と項目が、行きも帰りもそのまま届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(_ => {
+      Using.resource(Program.probe(platform.port, "blood"))(_ => {
         val request = ACLMessage(ACLMessage.REQUEST)
         request.addReceiver(AID("blood", AID.ISLOCALNAME))
         request.setContent("日本語と絵文字😀")
@@ -24,7 +24,7 @@ class EchoSuite extends FunSuite {
 
         val reply = platform.next().getOrElse(fail("返事がありません"))
         assertEquals(reply.getPerformative, ACLMessage.INFORM)
-        assertEquals(reply.getContent, "echo:日本語と絵文字😀")
+        assertEquals(reply.getContent, "heard:日本語と絵文字😀")
         assertEquals(reply.getSender.getLocalName, "blood")
         assertEquals(reply.getLanguage, "fipa-sl")
         assertEquals(reply.getOntology, "greeting")
@@ -37,12 +37,12 @@ class EchoSuite extends FunSuite {
 
   test("番号が一巡しても、順番どおりに届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(_ => {
+      Using.resource(Program.probe(platform.port, "blood"))(_ => {
         val contents = (1 to 50).map(n => s"m$n")
         contents.foreach(platform.tell("blood", _))
         assertEquals(
           contents.flatMap(_ => platform.nextContent()),
-          contents.map(content => s"echo:$content")
+          contents.map(content => s"heard:$content")
         )
       })
     })
@@ -50,7 +50,7 @@ class EchoSuite extends FunSuite {
 
   test("終わったエージェントは、プラットフォームからいなくなる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(echo => {
+      Using.resource(Program.probe(platform.port, "blood"))(echo => {
         platform.tell("blood", "stop")
         assertEquals(echo.exitCode(), Some(0))
         platform.tell("blood", "anyone?")
@@ -63,7 +63,7 @@ class EchoSuite extends FunSuite {
 
   test("使われている名前では、登録を断られて終わる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.startEcho(platform.port, "tester"))(echo => {
+      Using.resource(Program.startProbe(platform.port, "tester"))(echo => {
         echo.await("refused: jade.security.JADESecurityException")
         assertEquals(echo.exitCode(), Some(1))
       })
@@ -72,7 +72,7 @@ class EchoSuite extends FunSuite {
 
   test("メインコンテナーからエージェントを消せる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(echo => {
+      Using.resource(Program.probe(platform.port, "blood"))(echo => {
         platform.killAgent("blood")
         assertEquals(echo.exitCode(), Some(1))
       })
@@ -81,7 +81,7 @@ class EchoSuite extends FunSuite {
 
   test("メインコンテナーが終わると、FrontEnd も終わる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(echo => {
+      Using.resource(Program.probe(platform.port, "blood"))(echo => {
         platform.shutdown()
         assertEquals(echo.exitCode(), Some(1))
       })

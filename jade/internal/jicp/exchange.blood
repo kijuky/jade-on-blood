@@ -1,0 +1,73 @@
+/// BackEndとの接続を開いて、パケットを1往復させる。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIFEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// CONNECT_MEDIATORの本文。どちら向きの接続かを伝える。
+const OUT: u8 = 0
+const INP: u8 = 1
+/// BackEndがもういないときの、JICPの誤りの文面。
+const NOT_FOUND: str = "Not-found"
+/// JICPの誤りが返ってきた。
+@derive(std.Eq, std.Show)
+struct Refused { what: str }
+
+fn nanos(ms: u64) -> u64 { ms * 1_000_000 }
+
+fn duration(ms: u64) -> std.time.Duration { std.time.millis(ms.to_i64()) }
+
+fn transmit(fd: jade.wire.Conn, p: Packet) needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+    jade.wire.Wire.send(fd, p.encode()?.view_of())?
+}
+
+/// 次のパケットを待つ。余分に読んだ分は`buf`に残る。
+fn receive(fd: jade.wire.Conn, mut buf: std.bytes.Bytes) -> Packet needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+    loop {
+        if Packet.take(mut buf)? is .Some(p) { return p.clone() }
+        if jade.wire.Wire.recv(fd, mut buf)? == 0 { fail jade.wire.Broken { what: "closed by the peer" } }
+    }
+}
+
+/// 送って、時間内に返事を受ける。番号を付けて送ったときは、番号の違う返事を読み飛ばす。
+///
+/// INPをつなぐと、BackEndは返事と並行してコマンドを送り始める。コマンドが返事の前や、すぐ後ろに
+/// 届くことがあるので、返事のほかに読んだ分も返す。
+fn exchange(l: Link, fd: jade.wire.Conn, p: Packet) -> (Packet, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, jade.acl.Bad } {
+    with_timeout(duration(l.settings.response_ms)) {
+        transmit(fd, p)?
+        let buf = std.bytes.Bytes.new()
+        let others = std.bytes.Bytes.new()
+        loop {
+            let got = receive(fd, mut buf)?
+            if !(got.kind == RESPONSE || got.kind == ERROR) {
+                others.push_bytes(got.encode()?.view_of())
+            } else if p.session is .None || got.session == p.session {
+                others.push_bytes(buf)
+                break (got, others)
+            }
+        }
+    }
+}
+
+/// 接続1本を続けられるかどうか。
+@derive(Copy, std.Eq)
+enum Outcome { Broken, Finished }
+
+/// 新しい接続で`p`を送り、断られなければ、その接続と返事と、返事の後ろまで読んだ分を返す。
+fn Link.open(l: Link, p: Packet) -> (jade.wire.Conn, str, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
+    let at = l.session.with { mut s => s.at }
+    let fd = jade.wire.Wire.connect(l.settings.addrs[at], l.settings.response_ms)?
+    errdefer jade.wire.Wire.close(move fd)
+    let (reply, rest) = exchange(l, fd, p)?
+    if reply.kind == ERROR { fail Refused { what: reply.text() } }
+    (move fd, reply.text(), rest)
+}
+
+/// 今あるBackEndに、`direction`の向きの接続を渡す。
+fn Link.join_back_end(l: Link, direction: u8) -> (jade.wire.Conn, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
+    let recipient = l.session.with { mut s => s.mediator.clone() }
+    let (fd, _host, rest) = l.open(Packet { kind: CONNECT_MEDIATOR, recipient, data: .Some([direction]) })?
+    (move fd, rest)
+}

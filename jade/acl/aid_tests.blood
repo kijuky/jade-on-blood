@@ -1,0 +1,6 @@
+namespace jade.acl
+
+test "local name is what stands before the last @" {
+    assert Aid.of("a@b@P").local_name() == "a@b"
+    assert Aid.of("a").local_name() == "a"
+}

@@ -52,64 +52,83 @@ class Program(command: Seq[String], environment: Map[String, String])
 
 object Program {
 
-  /** Blood で書いた、`echo:` を付けて返すエージェント。登録が済むまで待ちます。 */
-  def echo(
-      port: Int,
-      name: String,
-      environment: Map[String, String] = Map.empty
-  ): Program = {
-    val program = startEcho(port, name, environment)
-    program.await(s"registered $name@")
-    program
-  }
-
-  def startEcho(
-      port: Int,
-      name: String,
-      environment: Map[String, String] = Map.empty
-  ): Program =
-    blood("echo", port, name, environment)
-
   /** Blood で書いた、依頼のとおりに動くエージェント。登録が済むまで待ちます。 */
   def probe(
       port: Int,
       name: String,
       environment: Map[String, String] = Map.empty
   ): Program = {
-    val program = blood("probe", port, name, environment)
+    val program = startProbe(port, name, environment)
     program.await(s"registered $name@")
     program
   }
 
-  private def blood(
+  def startProbe(
+      port: Int,
+      name: String,
+      environment: Map[String, String] = Map.empty
+  ): Program =
+    Program(
+      blood("probe", port, name),
+      Map("JADE_RETRY_MS" -> "300") ++ environment
+    )
+
+  /** 見本の実行ファイルです。 */
+  def example(
       program: String,
       port: Int,
       name: String,
-      environment: Map[String, String]
+      more: String*
   ): Program =
-    Program(
-      Seq(
-        s"${System.getProperty("blood.build")}/$program",
-        "127.0.0.1",
-        port.toString,
-        name
-      ),
-      Map("JADE_RETRY_MS" -> "300") ++ environment
+    Program(blood(program, port, name) ++ more, Map.empty)
+
+  private def blood(program: String, port: Int, name: String): Seq[String] =
+    Seq(
+      s"${System.getProperty("blood.build")}/$program",
+      "127.0.0.1",
+      port.toString,
+      name
     )
 
   /** `to` に `content` を送り続ける [[Asker]] のいる JADE を、別の JVM で動かします。 */
   def asker(port: Int, to: String, content: String): Program =
-    jade(port, s"asker:${classOf[Asker].getName}($to,$content)")
+    asker(port, to, content, Nil, Nil)
 
-  /** `jade.Boot` を、別の JVM で動かします。 */
-  private def jade(port: Int, agents: String): Program =
-    Program(
+  /** [[asker]] と同じ JADE に、`keys` の鍵を持たせ、TLS で待ち受けさせます。 */
+  def secureAsker(
+      port: Int,
+      to: String,
+      content: String,
+      keys: KeyStore
+  ): Program =
+    asker(
+      port,
+      to,
+      content,
       Seq(
-        s"${System.getProperty("java.home")}/bin/java",
-        "-cp",
-        System.getProperty("jade.classpath"),
-        "jade.Boot"
-      ) ++ JadePlatform.options(port) ++ Seq("-agents", agents),
+        s"-Djavax.net.ssl.keyStore=${keys.file}",
+        s"-Djavax.net.ssl.keyStorePassword=${keys.password}"
+      ),
+      Seq("-icps", s"jade.imtp.leap.JICP.JICPSPeer($port)")
+    )
+
+  private def asker(
+      port: Int,
+      to: String,
+      content: String,
+      javaOptions: Seq[String],
+      jadeOptions: Seq[String]
+  ): Program = {
+    val java = s"${System.getProperty("java.home")}/bin/java"
+    val classpath = System.getProperty("jade.classpath")
+    val agent = s"asker:${classOf[Asker].getName}($to,$content)"
+    Program(
+      java +: javaOptions
+        :++ Seq("-cp", classpath, "jade.Boot")
+        :++ JadePlatform.options(port)
+        :++ jadeOptions
+        :++ Seq("-agents", agent),
       Map.empty
     )
+  }
 }

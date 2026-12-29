@@ -1,0 +1,33 @@
+/// `echo`と同じエージェントを、TLSで包んだ接続で動かす。違うのは`provide`する層だけ。
+///
+///     echo_tls HOST PORT NAME SERVER-NAME CERTIFICATES.pem
+///
+/// `SERVER-NAME`は、JADEの証明書のSAN（別名）に載っている名前。`CERTIFICATES.pem`は信用する証明書。
+namespace echo_tls
+
+priv const PEM_MAX: u64 = 1024 * 1024
+
+priv fn argument(i: u64) -> str needs { std.sys.Env } { std.sys.Env.arg(i) ?? "" }
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random } {
+    try {
+        let name = tls.ServerName.parse(argument(3))?
+        let trusted = tls.TrustStore.from_pem(std.sys.Fs.read_regular_bounded(argument(4), PEM_MAX)?.view_of())?
+        provide {
+            std.tasks.PoolTasks,
+            std.Log.Null,
+            tls.openssl.Sys,
+            tls.openssl.Live,
+            jade.tls.Secure(move name, move trusted),
+        } { echo.run() }
+    } catch {
+        tls.BadServerName {} => complain("SERVER-NAME is not a host name"),
+        std.sys.IoError { kind, path } => complain("cannot read $path: $kind"),
+        tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } => complain("CERTIFICATES.pem has no certificate"),
+    }
+}
+
+priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(what)
+    2
+}

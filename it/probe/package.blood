@@ -1,0 +1,12 @@
+/// 結合テストのための、依頼のとおりに動くエージェント。
+Package {
+    name: "probe"
+    entry: "probe.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio]
+    deps: [
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.wire", caps: [.Net] }
+    ]
+}

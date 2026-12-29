@@ -1,0 +1,96 @@
+/// JICPのパケット。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPPacket, JICPProtocol).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+pub const COMMAND: u8 = 0
+pub const RESPONSE: u8 = 1
+pub const KEEP_ALIVE: u8 = 2
+pub const CREATE_MEDIATOR: u8 = 22
+pub const CONNECT_MEDIATOR: u8 = 23
+pub const ERROR: u8 = 100
+
+const COMPRESSED: u8 = 1
+const WITH_RECIPIENT: u8 = 2
+const WITH_SESSION: u8 = 4
+const WITH_DATA: u8 = 8
+/// BackEndが「INPの接続がない」と知らせる印。
+pub const RECONNECT: u8 = 16
+/// 送った側が終わる印。
+pub const TERMINATED: u8 = 64
+
+/// 1つのパケットに許す本文の長さ。壊れた長さで記憶域を使い切らないため。
+const DATA_MAX: u64 = 64 * 1024 * 1024
+
+@derive(std.Eq)
+pub struct Packet {
+    pub kind: u8
+    /// 相手に伝える印だけを持つ。どの項目があるかの印は符号化が付ける。
+    pub flags: u8 = 0
+    pub session: Option<u8> = .None
+    pub recipient: str = ""
+    pub data: Option<Vec<u8>> = .None
+}
+
+pub fn Packet.has(p: Packet, flag: u8) -> bool { p.flags & flag != 0 }
+
+/// 本文を文字列として読む。
+pub fn Packet.text(p: Packet) -> str {
+    match p.data { .Some(d) => std.text.from_utf8_lossy(d), .None => "" }
+}
+
+pub fn Packet.encode(p: Packet) -> std.bytes.Bytes fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    let info = p.flags
+    if p.session is .Some(_) { info |= WITH_SESSION }
+    if p.recipient.len() > 0 { info |= WITH_RECIPIENT }
+    if p.data is .Some(_) { info |= WITH_DATA }
+    out.push_byte(p.kind)
+    out.push_byte(info)
+    if p.session is .Some(sid) { out.push_byte(sid) }
+    if p.recipient.len() > 255 { fail jade.acl.Bad { what: "recipient longer than 255 bytes" } }
+    if p.recipient.len() > 0 {
+        out.push_byte(p.recipient.len().to_u8())
+        out.push_str(p.recipient)
+    }
+    if p.data is .Some(d) {
+        out.push_u32_le(d.len().to_u32())
+        out.push_bytes(d)
+    }
+    out
+}
+
+/// `buf`の先頭から1つ取り出し、読んだ分を`buf`から消す。まだ足りなければ`.None`で、`buf`は変えない。
+pub fn Packet.take(mut buf: std.bytes.Bytes) -> Option<Packet> fails { jade.acl.Bad } {
+    let used: u64 = 0
+    let got: Option<Packet> = .None
+    {
+        let r = std.bytes.Reader.new(buf)
+        got = parse(mut r)?
+        used = r.pos()
+    }
+    if got is .Some(_) { buf.consume(used) }
+    got
+}
+
+priv fn parse(mut r: std.bytes.Reader) -> Option<Packet> fails { jade.acl.Bad } {
+    let kind = r.u8()?
+    let info = r.u8()?
+    if info & COMPRESSED != 0 { fail jade.acl.Bad { what: "compressed packets are not supported" } }
+    let session: Option<u8> = if info & WITH_SESSION != 0 { .Some(r.u8()?) } else { .None }
+    let recipient = ""
+    if info & WITH_RECIPIENT != 0 {
+        let n = r.u8()?.to_u64()
+        recipient = std.text.from_utf8_lossy(r.take(n)?)
+    }
+    let data: Option<Vec<u8>> = .None
+    if info & WITH_DATA != 0 {
+        let n = r.u32_le()?.to_u64()
+        if n > DATA_MAX { fail jade.acl.Bad { what: "packet is too long" } }
+        if n > r.remaining() { return .None }
+        data = .Some(get_bytes(mut r, n)?)
+    }
+    .Some(Packet { kind, flags: info & (RECONNECT | TERMINATED), session, recipient, data })
+}

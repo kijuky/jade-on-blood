@@ -1,0 +1,178 @@
+/// DFやAMSとの話に使う内容言語（FIPA-SL0）の、読み書きに要る分。
+///
+/// 式の意味は見ない。語、文字列、括弧で囲んだ並びだけを扱う。
+///
+/// Written with reference to JADE 4.6.0 (jade.content.lang.sl.SimpleSLTokenizer, jade.domain.DFService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.sl
+
+pub const LANGUAGE: str = "fipa-sl0"
+
+/// 括弧の入れ子の上限。壊れた入力でスタックを使い切らないため。
+priv const DEPTH: u64 = 64
+
+@derive(std.Eq)
+pub enum Term {
+    /// 語か文字列。書くときは、語として書けなければ引用符で囲む。読んだものは、項目の名前や数もこれになる。
+    Word(str),
+    /// 項目の名前や数のように、そのまま書くもの。
+    Symbol(str),
+    List(Vec<Term>),
+}
+
+pub fn Term.write(t: Term) -> str {
+    match t {
+        .Word(s) => quoted(s),
+        .Symbol(s) => s.clone(),
+        .List(xs) => {
+            let out = "("
+            for i in 0..xs.len() {
+                if i > 0 { out.push(" ") }
+                out.push(xs[i].write())
+            }
+            out.push(")")
+            out
+        },
+    }
+}
+
+/// 語としてそのまま書けなければ、引用符で囲む。
+priv fn quoted(s: str) -> str {
+    if is_word(s) { return s.clone() }
+    let escaped = std.text.replace(s, "\"", "\\\"")
+    "\"$escaped\""
+}
+
+/// 数や項目の名前と紛れる文字では始まらない、ASCIIの並び。
+priv fn is_word(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let head = s.byte(0)
+    if head == '#' || head == ':' || head == '-' || head == '?' || head >= '0' && head <= '9' { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= ' ' || b >= 0x80 || b == '"' || b == '(' || b == ')' { return false }
+    }
+    true
+}
+
+pub fn read(s: str) -> Term fails { jade.acl.Bad } {
+    let at: u64 = 0
+    let t = read_term(s, mut at, 0)?
+    skip_space(s, mut at)
+    if at != s.len() { fail jade.acl.Bad { what: "text after an SL expression" } }
+    t
+}
+
+priv fn skip_space(s: str, mut at: u64) { while at < s.len() && s.byte(at) <= ' ' { at += 1 } }
+
+priv fn read_term(s: str, mut at: u64, depth: u64) -> Term fails { jade.acl.Bad } {
+    if depth > DEPTH { fail jade.acl.Bad { what: "SL expression nested too deeply" } }
+    skip_space(s, mut at)
+    if at >= s.len() { fail jade.acl.Bad { what: "SL expression is cut short" } }
+    let head = s.byte(at)
+    if head == ')' { fail jade.acl.Bad { what: "unexpected ) in an SL expression" } }
+    if head == '"' { return .Word(read_string(s, mut at)?) }
+    if head != '(' {
+        let from = at
+        while at < s.len() && s.byte(at) > ' ' && s.byte(at) != '(' && s.byte(at) != ')' && s.byte(at) != '"' { at += 1 }
+        return .Word(s[from..at].clone())
+    }
+    at += 1
+    let xs: Vec<Term> = []
+    loop {
+        skip_space(s, mut at)
+        if at < s.len() && s.byte(at) == ')' {
+            at += 1
+            return .List(xs)
+        }
+        xs.push(read_term(s, mut at, depth + 1)?)
+    }
+}
+
+/// 引用符の中では、`\"`だけが`"`を表す。JADEと同じく、ほかの`\`はそのままの文字。
+priv fn read_string(s: str, mut at: u64) -> str fails { jade.acl.Bad } {
+    at += 1
+    let out = ""
+    let from = at
+    while at < s.len() {
+        if s.byte(at) == '\\' && at + 1 < s.len() && s.byte(at + 1) == '"' {
+            out.push(s[from..at])
+            from = at + 1
+            at += 2
+        } else if s.byte(at) == '"' {
+            out.push(s[from..at])
+            at += 1
+            return out
+        } else {
+            at += 1
+        }
+    }
+    fail jade.acl.Bad { what: "SL string is not closed" }
+}
+
+// 組み立てと取り出し ---------------------------------------------------------------------------------
+
+/// `(name :key value ...)`。値のない項目は省く。
+pub struct Frame { priv terms: Vec<Term> }
+
+pub fn frame(name: str) -> Frame { Frame { terms: [.Word(name.clone())] } }
+
+pub fn Frame.put(mut f: Frame, key: str, value: Term) {
+    f.terms.push(.Symbol(":$key"))
+    f.terms.push(value.clone())
+}
+
+pub fn Frame.put_text(mut f: Frame, key: str, value: str) { if value.len() > 0 { f.put(key, .Word(value.clone())) } }
+
+/// `(set ...)`。空なら省く。
+pub fn Frame.put_set(mut f: Frame, key: str, values: Vec<Term>) {
+    if values.len() == 0 { return }
+    let xs: Vec<Term> = [.Word("set")]
+    for v in values { xs.push(v.clone()) }
+    f.put(key, .List(xs))
+}
+
+pub fn Frame.term(f: Frame) -> Term { .List(f.terms.clone()) }
+
+pub fn words(xs: Vec<str>) -> Vec<Term> {
+    let out: Vec<Term> = []
+    for x in xs { out.push(.Word(x.clone())) }
+    out
+}
+
+/// 並びの`i`番目。なければ空の並び。
+pub fn Term.at(t: Term, i: u64) -> Term {
+    if t is .List(xs) && i < xs.len() { return xs[i].clone() }
+    .List([])
+}
+
+pub fn Term.text(t: Term) -> str { match t { .Word(s) | .Symbol(s) => s.clone(), .List(_) => "" } }
+
+/// `(name :key value ...)`の`key`の値。なければ空の並び。
+pub fn Term.field(t: Term, key: str) -> Term {
+    let wanted = ":$key"
+    if t is .List(xs) {
+        let i: u64 = 1
+        while i + 1 < xs.len() {
+            if xs[i].text() == wanted { return xs[i + 1].clone() }
+            i += 2
+        }
+    }
+    .List([])
+}
+
+/// `(set ...)`か`(sequence ...)`の中身。
+pub fn Term.items(t: Term) -> Vec<Term> {
+    let out: Vec<Term> = []
+    if t is .List(xs) {
+        for i in 1..xs.len() { out.push(xs[i].clone()) }
+    }
+    out
+}
+
+pub fn Term.texts(t: Term) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in t.items() { out.push(x.text()) }
+    out
+}

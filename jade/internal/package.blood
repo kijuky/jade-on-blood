@@ -1,0 +1,9 @@
+/// `jade.internal`: 内部のもの。約束なしに変える。
+///
+/// `jade.internal.jicp`はJICPの枠、LEAPの符号化、BackEndとの2本の接続、`jade.internal.sl`は内容言語。
+/// `internal/`にあるので、`jade/`の外のパッケージは依存できない。
+Package {
+    name: "jade.internal"
+    caps: [.Net, .Clock, .Scheduler]
+    deps: [Dep { name: "jade.acl", caps: [] }, Dep { name: "jade.wire", caps: [.Net] }]
+}

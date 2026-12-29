@@ -18,7 +18,7 @@ class ManagementSuite extends FunSuite {
 
   test("止めている間はメッセージが溜まり、再開すると順番に届く") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(_ => {
+      Using.resource(Program.probe(platform.port, "blood"))(_ => {
         suspend(platform)
         assertEquals(
           platform.stateOf("blood"),
@@ -31,8 +31,8 @@ class ManagementSuite extends FunSuite {
         // AMS の返事も、どこかに混ざる
         val answers = Seq.fill(3)(platform.nextContent()).flatten
         assertEquals(
-          answers.filter(_.startsWith("echo:")),
-          Seq("echo:a", "echo:b")
+          answers.filter(_.startsWith("heard:")),
+          Seq("heard:a", "heard:b")
         )
         assertEquals(
           platform.stateOf("blood"),
@@ -69,7 +69,7 @@ class ManagementSuite extends FunSuite {
 
   test("止まったままのエージェントも消せる") {
     Using.resource(JadePlatform())(platform => {
-      Using.resource(Program.echo(platform.port, "blood"))(echo => {
+      Using.resource(Program.probe(platform.port, "blood"))(echo => {
         suspend(platform)
         platform.killAgent("blood")
         assertEquals(echo.exitCode(), Some(1))

@@ -1,0 +1,127 @@
+/// 分割コンテナーの両側がやり取りするコマンド。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.Command, MicroSkeleton, FrontEndSkel,
+/// BackEndStub).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// BackEndから届くコマンドの番号。
+pub const CREATE_AGENT: u8 = 10
+pub const KILL_AGENT: u8 = 11
+pub const SUSPEND_AGENT: u8 = 12
+pub const RESUME_AGENT: u8 = 13
+pub const MESSAGE_IN: u8 = 14
+pub const EXIT: u8 = 15
+pub const SYNCH: u8 = 16
+/// BackEndへ送るコマンドの番号。
+pub const BORN_AGENT: u8 = 20
+pub const DEAD_AGENT: u8 = 21
+pub const SUSPENDED_AGENT: u8 = 22
+pub const RESUMED_AGENT: u8 = 23
+pub const MESSAGE_OUT: u8 = 24
+/// BackEndで動くサービスの、エージェントごとの手続きを呼ぶ。
+pub const SERVICE_INVOCATION: u8 = 25
+/// 返事の番号。
+pub const OK: u8 = 1
+pub const FAILED: u8 = 2
+
+@derive(std.Eq)
+pub enum Param {
+    Null,
+    Text(str),
+    Acl(jade.acl.Message),
+    Texts(Vec<str>),
+    Flag(bool),
+    Int(i32),
+    Id(jade.acl.Aid),
+}
+
+@derive(std.Eq)
+pub struct Command {
+    pub code: u8
+    pub params: Vec<Param> = []
+}
+
+pub fn Command.encode(c: Command) -> Vec<u8> fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(c.code)
+    out.push_byte(c.params.len().to_u8())
+    for p in c.params { put_param(mut out, p)? }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn put_param(mut out: std.bytes.Bytes, p: Param) fails { jade.acl.Bad } {
+    match p {
+        .Null => out.push_byte(0),
+        .Text(s) => {
+            out.push_byte(1)
+            put_utf(mut out, s)?
+        },
+        .Acl(m) => {
+            out.push_byte(2)
+            put_message(m, mut out)?
+        },
+        .Texts(xs) => {
+            out.push_byte(3)
+            out.push_byte(xs.len().to_u8())
+            for x in xs { put_utf(mut out, x)? }
+        },
+        .Flag(x) => {
+            out.push_byte(4)
+            put_bool(mut out, x)
+        },
+        .Int(x) => {
+            out.push_byte(5)
+            out.push_u32_be(x.to_u32())
+        },
+        .Id(a) => {
+            out.push_byte(6)
+            put_aid(a, mut out)?
+        },
+    }
+}
+
+pub fn Command.decode(bytes: [u8]) -> Command fails { jade.acl.Bad } {
+    let r = std.bytes.Reader.new(bytes)
+    let code = get_u8(mut r)?
+    let n = get_u8(mut r)?
+    let params: Vec<Param> = []
+    for _i in 0..n { params.push(get_param(mut r)?) }
+    Command { code, params }
+}
+
+priv fn get_param(mut r: std.bytes.Reader) -> Param fails { jade.acl.Bad } {
+    match get_u8(mut r)? {
+        0 => .Null,
+        1 => .Text(get_utf(mut r)?),
+        2 => .Acl(get_message(mut r)?),
+        3 => {
+            let xs: Vec<str> = []
+            let n = get_u8(mut r)?
+            for _i in 0..n { xs.push(get_utf(mut r)?) }
+            .Texts(xs)
+        },
+        4 => .Flag(get_bool(mut r)?),
+        5 => .Int(get_u32(mut r)?.to_i32()),
+        6 => .Id(get_aid(mut r)?),
+        _ => fail jade.acl.Bad { what: "unknown parameter kind" },
+    }
+}
+
+/// 成功の返事。
+pub fn ok() -> Command { Command { code: OK } }
+
+/// 失敗の返事。JADEは2つ目と3つ目を、例外のクラス名と文面として読む。
+pub fn failed(class: str, message: str) -> Command {
+    Command { code: FAILED, params: [.Flag(true), .Text(class.clone()), .Text(message.clone())] }
+}
+
+/// `#`で区切った`名前=値`の並び。CREATE_MEDIATORの依頼と返事が使う。
+pub fn parse_props(s: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in std.text.split(s, "#") {
+        if (try std.text.split_once(part, "=")) is .Ok(kv) { let _ = out.put(kv.before.clone(), kv.after.clone()) }
+    }
+    out
+}

@@ -1,0 +1,10 @@
+/// メッセージをそのまま返すエージェントの見本。接続の張り方は決めず、`echo_tcp`と`echo_tls`が選ぶ。
+Package {
+    name: "echo"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio]
+    deps: [
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.wire", caps: [.Net] }
+    ]
+}

@@ -1,0 +1,72 @@
+/// AIDのLEAPでの符号化。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.LEAPACLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+const AID_NAME: u8 = 0x80
+const AID_ADDRESSES: u8 = 0x40
+const AID_RESOLVERS: u8 = 0x20
+/// 下の5ビットはスロットの数。
+const AID_SLOTS: u8 = 0x1f
+/// 入れ子のresolverをたどる深さの上限。壊れた入力でスタックを使い切らないため。
+const AID_DEPTH: u64 = 16
+
+pub fn put_aid(a: jade.acl.Aid, mut out: std.bytes.Bytes) fails { jade.acl.Bad } {
+    if a.slots.len() > AID_SLOTS.to_u64() { fail jade.acl.Bad { what: "more than 31 AID slots" } }
+    let head = a.slots.len().to_u8()
+    if a.name.len() > 0 { head |= AID_NAME }
+    if a.addresses.len() > 0 { head |= AID_ADDRESSES }
+    if a.resolvers.len() > 0 { head |= AID_RESOLVERS }
+    out.push_byte(head)
+    if a.name.len() > 0 { put_utf(mut out, a.name)? }
+    for i in 0..a.addresses.len() {
+        put_utf(mut out, a.addresses[i])?
+        put_bool(mut out, i + 1 < a.addresses.len())
+    }
+    for i in 0..a.resolvers.len() {
+        put_aid(a.resolvers[i], mut out)?
+        put_bool(mut out, i + 1 < a.resolvers.len())
+    }
+    put_properties(mut out, a.slots)?
+}
+
+pub fn get_aid(mut r: std.bytes.Reader) -> jade.acl.Aid fails { jade.acl.Bad } { decode_aid(mut r, 0)? }
+
+priv fn decode_aid(mut r: std.bytes.Reader, depth: u64) -> jade.acl.Aid fails { jade.acl.Bad } {
+    if depth > AID_DEPTH { fail jade.acl.Bad { what: "AID resolvers nested too deeply" } }
+    let head = get_u8(mut r)?
+    let name = if head & AID_NAME != 0 { get_utf(mut r)? } else { "" }
+    let addresses: Vec<str> = []
+    let more = head & AID_ADDRESSES != 0
+    while more {
+        addresses.push(get_utf(mut r)?)
+        more = get_bool(mut r)?
+    }
+    let resolvers: Vec<jade.acl.Aid> = []
+    more = head & AID_RESOLVERS != 0
+    while more {
+        resolvers.push(decode_aid(mut r, depth + 1)?)
+        more = get_bool(mut r)?
+    }
+    let slots = get_properties(mut r, (head & AID_SLOTS).to_u64())?
+    jade.acl.Aid { name, addresses, resolvers, slots }
+}
+
+priv fn put_properties(mut out: std.bytes.Bytes, ps: Vec<jade.acl.Property>) fails { jade.acl.Bad } {
+    for p in ps {
+        put_utf(mut out, p.key)?
+        put_utf(mut out, p.value)?
+    }
+}
+
+priv fn get_properties(mut r: std.bytes.Reader, n: u64) -> Vec<jade.acl.Property> fails { jade.acl.Bad } {
+    let out: Vec<jade.acl.Property> = []
+    for _i in 0..n {
+        let key = get_utf(mut r)?
+        let value = get_utf(mut r)?
+        out.push(jade.acl.Property { key, value })
+    }
+    out
+}

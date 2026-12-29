@@ -1,0 +1,97 @@
+/// 結合テストのエージェントの、設定、接続、記録。
+namespace probe
+
+/// 記録を標準エラーへ1行ずつ書く。
+layer std.Log.Stderr: std.Log needs { std.sys.Stdio } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        std.sys.Stdio.eprintln("${level.as_str()} $msg")
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+/// 起動の設定。待ち時間は、試験で短くできるように環境変数でも変えられる。
+priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails { echo.Usage, std.sys.DnsError, std.Malformed, std.Overflow } {
+    let (addr, name) = echo.target()?
+    let base = jade.Config { addr }
+    if std.sys.Env.var("JADE_OTHER_PORT") is .Some(other) {
+        base.others.push(std.sys.SocketAddr.localhost(std.text.parse_u64(other)?.to_u16()))
+    }
+    let config = jade.Config {
+        keep_alive_ms: millis("JADE_KEEP_ALIVE_MS", base.keep_alive_ms)?,
+        retry_ms: millis("JADE_RETRY_MS", base.retry_ms)?,
+        max_disconnection_ms: millis("JADE_MAX_DISCONNECTION_MS", base.max_disconnection_ms)?,
+        classes: ["greeter"],
+        topics: std.sys.Env.var("JADE_TOPICS") is .Some(_),
+        ..base
+    }
+    (config, name)
+}
+
+priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
+    match std.sys.Env.var(name) { .Some(s) => std.text.parse_u64(s)?, .None => default }
+}
+
+/// 引数のつなぎ先に登録したエージェントで、`agent`を動かす。`agent`が戻ったら接続を終える。戻り値は終了コードで、
+/// `agent`が失敗せずに戻り、接続も頼んだとおりに終わったら0。
+priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agent }) -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Log } {
+    let known: Option<(jade.Config, str)> = try config()
+    let .Some((settings, who)) = known else {
+        std.Log.error("usage: HOST PORT NAME")
+        return 2
+    }
+    let c = jade.Container.new(settings)
+    defer jade.Container.close(move c)
+    try {
+        let done = scope {
+            let link = fork { c.run()? }
+            let done = attend(c, who, { c, mut me => agent(c, mut me) }) is .Some(_)
+            c.stop()
+            std.tasks.Task.join(move link)?
+            done
+        }
+        if !done { std.Log.warn("the agent has ended") }
+        if done { 0 } else { 1 }
+    } catch {
+        jade.Ended.Unreachable { what } => {
+            complain("the main container is unreachable: $what")
+            1
+        },
+        jade.Ended.Refused { what } => {
+            complain("the main container refused: $what")
+            1
+        },
+        jade.Ended.Garbled { what } => {
+            complain("bad data: $what")
+            1
+        },
+    }
+}
+
+priv fn complain(what: str) -> bool needs { std.Log } {
+    std.Log.error(what)
+    false
+}
+
+/// 登録している間`agent`を動かす。
+priv fn attend(c: jade.Container, name: str, agent: (jade.Container, mut jade.Agent) -> Option<()> from { agent }) -> Option<()> needs { std.Log } {
+    let joined: Option<jade.Agent> = try join(c, name)
+    let .Some(me) = move joined else { return .None }
+    defer c.deregister(move me)
+    std.Log.info("registered ${me.aid.name}")
+    agent(c, mut me)
+}
+
+priv fn join(c: jade.Container, name: str) -> jade.Agent needs { std.Log } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    c.register(name) catch {
+        jade.Disconnected {} => fail jade.Disconnected {},
+        jade.Refused { class, message } => {
+            complain("refused: $class $message")
+            fail jade.Refused { class, message }
+        },
+        jade.acl.Bad { what } => fail jade.acl.Bad { what },
+    }
+}

@@ -1,0 +1,62 @@
+/// 届いたメッセージの内容を、頭に`echo:`を付けて返す。`stop`が届いたら終わる。
+namespace echo
+
+/// 引数の誤り。
+@derive(Copy)
+pub struct Usage {}
+
+priv fn argument(i: u64) -> str needs { std.sys.Env } fails { Usage } {
+    match std.sys.Env.arg(i) { .Some(s) => s, .None => fail Usage {} }
+}
+
+/// 引数`HOST PORT NAME`の、つなぎ先とエージェントの名前。
+pub fn target() -> (std.sys.SocketAddr, str) needs { std.sys.Env, std.sys.Dns } fails { Usage, std.sys.DnsError, std.Malformed, std.Overflow } {
+    let found = std.sys.Dns.resolve(argument(0)?)?
+    let ip = std.sys.IpAddr.parse(found[0])?
+    let port = std.text.parse_u64(argument(1)?)?
+    (std.sys.SocketAddr.from_ip(ip, port.to_u16()), argument(2)?)
+}
+
+priv fn answer_all(c: jade.Container, name: str) needs { std.sys.Stdio } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let me = c.register(name)?
+    defer c.deregister(move me)
+    std.sys.Stdio.eprintln("registered ${me.aid.name}")
+    loop {
+        let m = me.receive()?
+        if m.text() == "stop" { return }
+        // 失敗の知らせに返事をすると、行き来が終わらなくなる。
+        if m.performative is .Failure | .NotUnderstood { continue }
+        let reply = m.reply(.Inform)
+        reply.content = .Text("echo:${m.text()}")
+        c.send(me, reply)?
+    }
+}
+
+/// 頼まれて終わったら`true`。接続の張り方は、呼ぶ側が`provide`した[[jade.wire.Wire]]に任せる。
+priv fn join(addr: std.sys.SocketAddr, name: str) -> bool needs { jade.wire.Wire, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    let c = jade.Container.new(jade.Config { addr })
+    defer jade.Container.close(move c)
+    scope {
+        let link = fork { c.run()? }
+        let answered: Option<()> = try answer_all(c, name)
+        c.stop()
+        std.tasks.Task.join(move link)?
+        answered is .Some(_)
+    }
+}
+
+/// `HOST PORT NAME`の引数を読んで動かし、終了コードを返す。
+pub fn run() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, std.Log } {
+    let read: Option<(std.sys.SocketAddr, str)> = try target()
+    let .Some((addr, name)) = read else {
+        std.sys.Stdio.eprintln("usage: HOST PORT NAME")
+        return 2
+    }
+    let ok = join(addr, name) catch {
+        e => {
+            std.sys.Stdio.eprintln("$e")
+            false
+        },
+    }
+    if ok { 0 } else { 1 }
+}

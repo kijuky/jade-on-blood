@@ -1,0 +1,36 @@
+/// エージェントの識別子（AID）。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.AID).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.acl
+
+/// AIDやメッセージに付く、名前と値の組。
+@derive(std.Eq, std.Show)
+pub struct Property { pub key: str, pub value: str }
+
+/// エージェントの識別子。
+@derive(std.Eq)
+pub struct Aid {
+    pub name: str
+    pub addresses: Vec<str> = []
+    pub resolvers: Vec<Aid> = []
+    pub slots: Vec<Property> = []
+}
+
+pub fn Aid.of(name: str) -> Aid { Aid { name: name.clone() } }
+
+/// トピックの宛先。送ると、`jade.Container.subscribe`したエージェントのすべてに届く。
+pub fn Aid.topic(name: str) -> Aid { Aid { name: "$name@TOPIC_" } }
+
+/// `@`より前の、プラットフォームの中での名前。
+pub fn Aid.local_name(a: Aid) -> str { acl_local_name(a.name) }
+
+priv fn acl_local_name(name: str) -> str {
+    let at = name.len()
+    while at > 0 {
+        at -= 1
+        if name.byte(at) == '@' { return name[..at].clone() }
+    }
+    name.clone()
+}

@@ -1,0 +1,113 @@
+/// 結合テストのためのエージェント。届いた依頼のとおりに動き、結果を返事にする。
+///
+///     probe HOST PORT NAME
+///
+/// `JADE_TOPICS`を設定すると、トピックを使えるようにする。
+///
+/// 依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
+///
+///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
+///     topic subscribe NAME / topic unsubscribe NAME / topic publish NAME TEXT
+namespace probe
+
+pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, std.Log.Stderr } {
+        launch({ c, mut me =>
+            scope {
+                // `stop`のあとは、届く依頼がなくなって終わる。
+                let nursery = fork { raise_all(c) }
+                let done: Option<()> = try obey(c, mut me)
+                std.tasks.Task.cancel(move nursery)
+                done
+            }
+        })
+    }
+}
+
+/// AMSから頼まれたエージェントを、1つずつ動かす。
+priv fn raise_all(c: jade.Container) needs { std.Log } {
+    loop {
+        let (agent, role) = c.next_birth() catch { jade.Disconnected {} => return }
+        defer c.deregister(move agent)
+        let words = std.text.join(role.args, ",")
+        std.Log.info("raising ${agent.aid.name} as ${role.class} with $words")
+        let greeted: Option<()> = try greet(c, mut agent, words)
+        if greeted is .None { std.Log.warn("${agent.aid.name} has ended") }
+    }
+}
+
+/// 1度だけ、引数を付けて挨拶を返す。
+priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let reply = me.receive()?.reply(.Inform)
+    reply.content = .Text("hello $words")
+    c.send(me, reply)?
+}
+
+priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    loop {
+        let m = me.receive()?
+        if m.text() == "stop" { return }
+        answer(c, mut me, m)?
+    }
+}
+
+/// 依頼を片づけて、結果か、失敗のわけを返す。
+priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    if m.performative is .Failure | .NotUnderstood { return }
+    let words: Vec<str> = []
+    for w in std.text.split(m.text(), " ") { words.push(w.clone()) }
+    let reply = m.reply(.Inform)
+    try { reply.content = .Text(perform(c, mut me, m, words)?) } catch {
+        jade.Disconnected {} => fail jade.Disconnected {},
+        jade.NoMessage {} => reply.performative = .Failure,
+        jade.Refused { class, message } => {
+            reply.performative = .Failure
+            reply.content = .Text("$class $message")
+        },
+        jade.acl.Bad { what } => fail jade.acl.Bad { what },
+    }
+    c.send(me, reply)?
+}
+
+/// `i`番目の語。なければ空。
+priv fn word(words: Vec<str>, i: u64) -> str { if i < words.len() { words[i].clone() } else { "" } }
+
+/// 依頼を1つ片づけて、返事の内容を返す。
+priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, words: Vec<str>) -> str needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    match word(words, 0) {
+        "df" => {
+            let offered = jade.df.Description { services: [jade.df.Service { kind: word(words, 2), name: word(words, 3) }] }
+            match word(words, 1) {
+                "register" => jade.df.register(c, mut me, offered)?,
+                "modify" => jade.df.modify(c, mut me, offered)?,
+                "deregister" => jade.df.deregister(c, mut me)?,
+                _ => {
+                    let found: Vec<str> = []
+                    for d in jade.df.search(c, mut me, offered, 10)? {
+                        let who = if d.agent is .Some(a) { a.local_name() } else { "?" }
+                        for s in d.services { found.push("$who:${s.kind}:${s.name}") }
+                    }
+                    return std.text.join(found, " ")
+                },
+            }
+            "done"
+        },
+        "topic" => {
+            let topic = jade.acl.Aid.topic(word(words, 2))
+            match word(words, 1) {
+                "subscribe" => c.subscribe(me, topic)?,
+                "unsubscribe" => c.unsubscribe(me, topic)?,
+                _ => {
+                    // 届いた先からの返事が、ここではなく頼んだ側へ行くようにする。
+                    let from = m.reply(.Inform).receivers
+                    c.send(me, jade.acl.Message { performative: .Inform, receivers: [topic], reply_to: from, content: .Text(word(words, 3)) })?
+                },
+            }
+            "done"
+        },
+        _ => {
+            let text = std.text.join(words, " ")
+            "heard:$text"
+        },
+    }
+}

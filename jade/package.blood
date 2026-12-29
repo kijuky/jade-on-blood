@@ -1,0 +1,11 @@
+/// `jade`: 本物のJADEにつながる分割コンテナーのFrontEndと、その中のエージェント。
+Package {
+    name: "jade"
+    version: "0.1.0"
+    caps: [.Net, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "jade.internal", caps: [.Net, .Clock, .Scheduler] }
+    ]
+}

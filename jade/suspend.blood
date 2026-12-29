@@ -1,0 +1,38 @@
+/// メインコンテナーからの、エージェントの一時停止と再開。
+///
+/// 止まっている間も、届いたメッセージは溜まる。エージェントの仕事そのものは止められないので、
+/// 止まるのは次に受信するところ。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// `name`を止める、または再開する。いなければ`false`。
+priv fn set_suspended(c: Container, name: str, suspended: bool) -> bool {
+    c.inboxes.with { mut all =>
+        for i in mut all {
+            if i.name != name { continue }
+            if i.suspended != suspended {
+                if suspended { i.gate.shut() } else { i.gate.open() }
+                i.suspended = suspended
+            }
+            return true
+        }
+        false
+    }
+}
+
+/// 頼まれたとおりにして、AMSに状態が変わったことを知らせる。
+priv fn change_state(c: Container, name: str, suspended: bool) -> jade.internal.jicp.Command {
+    if !set_suspended(c, name, suspended) { return jade.internal.jicp.failed("jade.core.NotFoundException", "no such agent") }
+    let told: Option<Vec<jade.internal.jicp.Param>> = try call(c, state_command(name, suspended))
+    if told is .Some(_) { jade.internal.jicp.ok() } else { jade.internal.jicp.failed(IMTP, "cannot tell the new state") }
+}
+
+priv fn state_command(name: str, suspended: bool) -> jade.internal.jicp.Command {
+    jade.internal.jicp.Command {
+        code: if suspended { jade.internal.jicp.SUSPENDED_AGENT } else { jade.internal.jicp.RESUMED_AGENT },
+        params: [.Text(name.clone())],
+    }
+}

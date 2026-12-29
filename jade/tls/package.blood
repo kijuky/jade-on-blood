@@ -1,0 +1,12 @@
+/// `jade.tls`: 接続をTLSで包む[[jade.wire.Wire]]の層。
+///
+/// TLSの実装は選ばず、使う人が`tls.Tls`の層として渡す。`tls`の警告（未監査）がそのまま当てはまるので、
+/// 平文で使う人には何も持ち込まないように分けている。
+Package {
+    name: "jade.tls"
+    caps: [.Net, .Clock, .Random, .Fs]
+    deps: [
+        Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}

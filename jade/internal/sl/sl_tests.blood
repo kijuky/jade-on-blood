@@ -1,0 +1,22 @@
+namespace jade.internal.sl
+
+test "SL words are written as they are, and everything else is quoted" {
+    let xs: Vec<str> = ["a@b", "", "two words", "say \"hi\"", ":key", "42", "日本"]
+    assert Term.List(words(xs)).write() == "(a@b \"\" \"two words\" \"say \\\"hi\\\"\" \":key\" \"42\" \"日本\")"
+}
+
+test "SL strings and nested lists are read back" {
+    let t = read(" ( a (b \"x \\\"y\\\" \\n\") 3 )")?
+    assert t.at(0).text() == "a"
+    assert t.at(1).at(1).text() == "x \"y\" \\n"
+    assert t.at(2).text() == "3"
+    assert t.at(9).items().len() == 0
+}
+
+test "broken SL is refused" {
+    let texts: Vec<str> = ["", "(a", "a)", ")", "\"a", "(a) b", std.text.repeat("(", 100)]
+    for s in texts {
+        let r: Option<Term> = try read(s)
+        assert r is .None
+    }
+}
