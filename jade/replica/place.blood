@@ -2,71 +2,101 @@
 ///
 /// 番号の小さい代表の言うことは、いつも断る。代表は、控えが受け取ったと答えるまで、状態を変えたことにしない。
 /// だから、控えが代表になったあとは、前の代表が何をしても、状態は2つに分かれない。どちらも時計に頼らない。
+///
+/// 控えが1つなら、受け取った控えは、ひとりで代わりを務めてよい。2つ以上なら、代表も控えの代わりも、自分を入れて
+/// 半分より多くの同意で決める。どちらの場合も、確かに受け取った者が、必ず次を決める側にいる。
 namespace jade.replica
 
 /// 1つのプロセスの、今の役。
 struct Place {
     role: Role = .Blank
     epoch: u64 = 0
-    /// 控えのとき、預かっている写し。
+    /// 控えなら、預かっている写し。代表なら、控えに預けるもの。
     held: Option<Held> = .None
+    /// `held`を受け取った、または書いた時刻。
+    held_at: u64 = 0
     /// 控えのとき、代表から最後に聞いた時刻。
     heard_at: u64 = 0
-    /// 代表のとき、控えの受け取りを要るとするか。控えから代表になった直後だけは、相手がいないので要らない。
-    paired: bool = false
-    /// 代表のとき、相手が写しを待っているか。
-    wanted: bool = false
     over: bool = false
+    /// 便りがないのを待つ長さ。
+    patience: u64 = 0
+    /// 代表のとき、控えの受け取りを要るとするか。控えから代表になった直後だけは、相手がいないので要らない。
+    /// 控えが2つ以上なら、いつも要る。
+    paired: bool = false
+    /// 代表のとき、写しを丸ごと作り直して預けるか。
+    wanted: bool = false
+    /// `held`の1つ前から`held`までの出来事。
+    entry: Option<Entry> = .None
+    /// 自分のほかのプロセス。
+    mates: Vec<Mate>
 }
+
+/// 半分より多くで決めるか。
+fn Place.votes(p: Place) -> bool { p.mates.len() > 1 }
 
 /// 相手から尋ねられたことに答える。
 fn Place.answer(mut p: Place, ask: Ask, now: u64) -> Answer {
-    match ask {
+    let epoch = match ask {
         .Status => return .Told { epoch: p.epoch, role: p.role },
-        .Beat { epoch } | .Sent { epoch, .. } | .Over { epoch } => {
-            if p.is_stale(epoch) { return .Stale { epoch: p.epoch } }
-            p.follow(epoch)
-        },
-        .Keep(h) => {
-            if p.is_stale(h.epoch) { return .Stale { epoch: p.epoch } }
-            p.follow(h.epoch)
-        },
+        .Vote { epoch, have, trial } => return p.vote(epoch, have, trial, now),
+        .Keep(h) => h.epoch,
+        .Beat { epoch } | .Add { epoch, .. } | .Sent { epoch, .. } | .Admit { epoch } | .Over { epoch } => epoch,
     }
+    if epoch < p.epoch || (epoch == p.epoch && p.role == .Leading) { return .Stale { epoch: p.epoch } }
+    // 自分より新しい代表がいれば、代表を降りる。
+    if epoch > p.epoch { p.fall(epoch, now) }
     p.heard_at = now
     match ask {
-        .Keep(h) => p.store(h),
+        .Keep(h) => p.store(h, now),
+        .Add { seq, sent, entry, sum, seat, .. } => {
+            let .Some(old) = p.held else { return .Unknown }
+            if old.epoch != epoch || old.seq + 1 != seq { return .Unknown }
+            let h = old.clone()
+            h.log.push(entry.clone())
+            h.seq = seq
+            h.sent = sent
+            h.sum = sum.clone()
+            h.seat = seat.clone()
+            p.store(h, now)
+        },
         .Sent { seq, sent, .. } => {
             let .Some(old) = p.held else { return .Unknown }
-            if old.seq != seq { return .Unknown }
+            if old.epoch != epoch || old.seq != seq { return .Unknown }
             let h = old.clone()
             h.sent = sent
-            p.store(h)
+            p.store(h, p.held_at)
         },
         .Over { .. } => p.over = true,
-        .Beat { .. } | .Status => {
+        .Admit { .. } => {
+            if p.held is .None { return .Unknown }
+            p.role = .Standby
+        },
+        .Beat { .. } | .Status | .Vote { .. } => {
             if p.held is .None { return .Unknown }
         },
     }
-    .Kept
+    if p.role == .Learning { .Learning } else { .Kept }
 }
 
-priv fn Place.is_stale(p: Place, epoch: u64) -> bool { epoch < p.epoch || (epoch == p.epoch && p.role == .Leading) }
-
-/// 自分より新しい代表がいれば、代表を降りる。持っていた写しは、もう古い。
-priv fn Place.follow(mut p: Place, epoch: u64) {
-    if epoch > p.epoch { p.fall(epoch) }
-}
-
-priv fn Place.store(mut p: Place, h: Held) {
+priv fn Place.store(mut p: Place, h: Held, now: u64) {
     // 遅れて届いた古い写しで、新しいものを消さない。
-    if p.held is .Some(old) && old.epoch == h.epoch && (old.seq > h.seq || (old.seq == h.seq && old.sent > h.sent)) { return }
+    if p.held is .Some(old) && old.epoch == h.epoch && !h.have().reaches(old.have()) { return }
     p.held = .Some(h.clone())
-    p.role = .Standby
+    p.held_at = now
+    if p.role == .Blank { p.role = if p.votes() { .Learning } else { .Standby } }
 }
 
-/// 空きに戻る。
-fn Place.fall(mut p: Place, epoch: u64) {
+/// 代表を降りる。または、新しい番号に従う。
+///
+/// 控えが1つのときは、代わった控えがひとりで進んでいるかもしれないので、写しは捨てる。2つ以上のときは、写しがまだ
+/// いちばん新しいかもしれないので、控えとして持ち続ける。
+fn Place.fall(mut p: Place, epoch: u64, now: u64) {
     if epoch > p.epoch { p.epoch = epoch }
+    if p.votes() && p.held is .Some(_) {
+        if p.role == .Leading { p.role = .Standby }
+        p.heard_at = now
+        return
+    }
     p.role = .Blank
     p.held = .None
 }
@@ -75,9 +105,23 @@ fn Place.fall(mut p: Place, epoch: u64) {
 fn Place.lead(mut p: Place, epoch: u64, paired: bool) {
     p.role = .Leading
     p.epoch = epoch
-    p.held = .None
-    p.paired = paired
+    p.paired = paired || p.votes()
     p.wanted = false
+    p.entry = .None
+    for m in mut p.mates { m.reset() }
 }
 
 fn Place.leads(p: Place, epoch: u64) -> bool { p.role == .Leading && p.epoch == epoch }
+
+/// 代表に選ぶか。1つの番号では、1人しか選ばない。自分より古いことしか知らない者は選ばない。
+priv fn Place.vote(mut p: Place, epoch: u64, have: Have, trial: bool, now: u64) -> Answer {
+    let against = Answer.Against { epoch: p.epoch }
+    let .Some(mine) = p.held else { return against }
+    if p.role is .Blank | .Learning || epoch <= p.epoch || !have.reaches(mine.have()) { return against }
+    // 代表の便りが届いているうちは、替えない。
+    if trial { return if p.role == .Standby && p.is_silent(now) { .For } else { against } }
+    p.fall(epoch, now)
+    .For
+}
+
+fn Place.is_silent(p: Place, now: u64) -> bool { now > p.heard_at && now - p.heard_at > p.patience }

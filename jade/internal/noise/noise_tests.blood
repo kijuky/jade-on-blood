@@ -1,0 +1,89 @@
+/// 期待するバイト列は、cacophonyの公開の検査の値（vectors/cacophony.txt）。
+namespace jade.internal.noise
+
+priv fn hex(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let .Ok(bytes) = try std.text.from_hex(s) else { return out }
+    out.push_bytes(bytes)
+    out
+}
+
+priv fn party(own: str) -> Handshake {
+    let psk = hex("54686973206973206d7920417573747269616e20706572737065637469766521")
+    Handshake.new(std.bytes.of_str("John Galt"), key_at(psk.view_of(), 0), key_at(hex(own).view_of(), 0))
+}
+
+priv fn client() -> Handshake { party("893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a") }
+
+priv fn server() -> Handshake { party("bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b") }
+
+test "the published test vector" {
+    let (a, b) = (client(), server())
+    let first = a.write_first(std.bytes.of_str("Ludwig von Mises"))?
+    assert first.view_of() == hex("ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c794479b962b8aff8485742ac32f905ba45369e2465fb59e138a93d67a0d1266b6a54").view_of()
+    let (theirs, heard) = b.read_first(first.view_of())?
+    assert heard.view_of() == std.bytes.of_str("Ludwig von Mises")
+    let (second, server_line) = b.write_second(theirs, std.bytes.of_str("Murray Rothbard"))?
+    assert second.view_of() == hex("95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843d6062704d5a9c422a8e834423f8c1feada7e8d0d910a1a2cd030fb584221e3").view_of()
+    let (answer, client_line) = a.read_second(second.view_of())?
+    assert answer.view_of() == std.bytes.of_str("Murray Rothbard")
+    let sealed = std.bytes.Bytes.new()
+    client_line.sending.seal(std.bytes.of_str("F. A. Hayek"), mut sealed)?
+    assert sealed.view_of() == hex("e632c3763d7669067383433197a3baddf146e9e70ad4b4e9e59e0f").view_of()
+    let plain = std.bytes.Bytes.new()
+    server_line.receiving.open(sealed.view_of(), mut plain)?
+    assert plain.view_of() == std.bytes.of_str("F. A. Hayek")
+    let back = std.bytes.Bytes.new()
+    server_line.sending.seal(std.bytes.of_str("Carl Menger"), mut back)?
+    assert back.view_of() == hex("64c6bee32ea91c8474bb4c21d7a700109ad45af77b29764ba5eb1e").view_of()
+}
+
+priv fn hello() -> Vec<u8> fails { Unsealed } {
+    let a = client()
+    std.bytes.Bytes.into_vec(a.write_first("")?)
+}
+
+priv fn is_heard(message: [u8]) -> bool {
+    let b = server()
+    let got = try { b.read_first(message)? }
+    got is .Ok(_)
+}
+
+priv fn is_open(mut c: Cipher, sealed: [u8]) -> bool {
+    let out = std.bytes.Bytes.new()
+    let got = try { c.open(sealed, mut out)? }
+    got is .Ok(_)
+}
+
+test "a wrong key, a changed byte and a short message do not open" {
+    let good = hello()?
+    assert is_heard(good)
+    let other = Handshake.new(std.bytes.of_str("John Galt"), [7; 32], [9; 32])
+    let got = try { other.read_first(good)? }
+    assert got is .Err(_)
+    for at in [0u64, 31, 32, 47] {
+        let bad = good.clone()
+        bad[at] = bad[at] ^ 1
+        assert !is_heard(bad)
+    }
+    assert !is_heard(good[0..20]) && !is_heard(good[0..40])
+}
+
+test "a recorded conversation is useless" {
+    let a = client()
+    let first = a.write_first("")?
+    let b = server()
+    let (theirs, _) = b.read_first(first.view_of())?
+    let (second, line) = b.write_second(theirs, "")?
+    let (_, mine) = a.read_second(second.view_of())?
+    let said = std.bytes.Bytes.new()
+    mine.sending.seal(std.bytes.of_str("hi"), mut said)?
+    // 同じものを2度は開けない。
+    assert is_open(mut line.receiving, said.view_of())
+    assert !is_open(mut line.receiving, said.view_of())
+    // 別の接続でも開かない。
+    let again = party("a1b2c3d4d309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b")
+    let (e, _) = again.read_first(first.view_of())?
+    let (_, fresh) = again.write_second(e, "")?
+    assert !is_open(mut fresh.receiving, said.view_of())
+}

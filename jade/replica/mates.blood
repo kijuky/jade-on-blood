@@ -1,0 +1,85 @@
+/// 代表から見た、相手の1人ずつ。
+namespace jade.replica
+
+struct Mate {
+    at: std.sys.SocketAddr
+    /// この代表の写しを、どこまで受け取ったか。
+    seq: Option<u64> = .None
+    sent: u64 = 0
+    /// まだ選ぶ側ではない。受け取っても、数に入れない。
+    learning: bool = false
+    /// `learning`だと分かった時刻。
+    since: u64 = 0
+    /// この代表を認めた、いちばん新しい返事の、尋ね始めた時刻。
+    known_at: u64 = 0
+}
+
+fn Mate.reset(mut m: Mate) { m = Mate { at: m.at } }
+
+/// 状態を変えたことにするのに要る、受け取りの数。
+fn Place.needed(p: Place) -> u64 { if p.votes() { (p.mates.len() + 1) / 2 } else if p.paired { 1 } else { 0 } }
+
+/// `held`を、要るだけの相手が受け取ったか。
+fn Place.is_kept(p: Place) -> bool {
+    let .Some(h) = p.held else { return false }
+    p.mates.count({ m => !m.learning && m.seq == Option.Some(h.seq) && m.sent >= h.sent }) >= p.needed()
+}
+
+/// `i`番目の相手に、次に言うこと。
+fn Place.next_ask(p: Place, i: u64) -> Ask {
+    let m = p.mates[i]
+    if !p.paired { return .Status }
+    let .Some(h) = p.held else { return .Beat { epoch: p.epoch } }
+    if m.learning && p.may_admit(i) { return .Admit { epoch: p.epoch } }
+    let .Some(seq) = m.seq else { return .Keep(h.clone()) }
+    if seq == h.seq { return if m.sent < h.sent { .Sent { epoch: p.epoch, seq, sent: h.sent } } else { .Beat { epoch: p.epoch } } }
+    if seq + 1 == h.seq && p.entry is .Some(e) {
+        return .Add { epoch: p.epoch, seq: h.seq, sent: h.sent, entry: e.clone(), sum: h.sum.clone(), seat: h.seat.clone() }
+    }
+    .Keep(h.clone())
+}
+
+/// 起動し直した相手は、前に誰を選んだかを忘れている。忘れられた者が、もう代表になっていないかを確かめてから、
+/// 選ぶ側に入れる。代表になっていれば、確かめた相手の誰かが、その番号を知っている。
+priv fn Place.may_admit(p: Place, i: u64) -> bool {
+    let since = p.mates[i].since
+    let (sure, all) = (0u64, true)
+    for j in 0..p.mates.len() {
+        if j == i { continue }
+        let m = p.mates[j]
+        if m.known_at <= since { all = false } else if !m.learning && m.seq is .Some(_) { sure += 1 }
+    }
+    all || sure >= p.needed()
+}
+
+/// `i`番目の相手の返事を覚える。
+fn Place.hear(mut p: Place, i: u64, ask: Ask, answer: Answer, started: u64, now: u64) {
+    match answer {
+        .Told { .. } => {
+            p.wanted = true
+            return
+        },
+        .Unknown => {
+            p.mates[i].seq = .None
+            p.mates[i].learning = false
+        },
+        .Kept => p.mates[i].learning = false,
+        .Learning => {
+            if !p.mates[i].learning { p.mates[i].since = now }
+            p.mates[i].learning = true
+        },
+        .Stale { .. } | .Stranger | .For | .Against { .. } => return,
+    }
+    p.mates[i].known_at = started
+    if answer == .Unknown { return }
+    match ask {
+        .Keep(h) => p.mates[i].reach(h.seq, h.sent),
+        .Add { seq, sent, .. } | .Sent { seq, sent, .. } => p.mates[i].reach(seq, sent),
+        _ => (),
+    }
+}
+
+priv fn Mate.reach(mut m: Mate, seq: u64, sent: u64) {
+    m.seq = .Some(seq)
+    m.sent = sent
+}

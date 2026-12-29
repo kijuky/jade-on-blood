@@ -12,11 +12,7 @@ priv fn call(c: Container, command: jade.internal.jicp.Command) -> Vec<jade.inte
         jade.acl.Bad { what } => fail jade.acl.Bad { what },
     }
     if reply.code == jade.internal.jicp.OK { return reply.params }
-    fail Refused { class: text_at(reply.params, 1), message: text_at(reply.params, 2) }
-}
-
-fn text_at(params: Vec<jade.internal.jicp.Param>, i: u64) -> str {
-    if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" }
+    fail Refused { class: jade.internal.jicp.text_at(reply.params, 1), message: jade.internal.jicp.text_at(reply.params, 2) }
 }
 
 /// メインコンテナーからのコマンドに、接続が終わるまで応え続ける。
@@ -40,10 +36,10 @@ priv fn perform(c: Container, command: jade.internal.jicp.Command) -> jade.inter
         },
         jade.internal.jicp.CREATE_AGENT => give_birth(c, command.params),
         jade.internal.jicp.KILL_AGENT => {
-            if expel(c, text_at(command.params, 0)) { jade.internal.jicp.ok() } else { jade.internal.jicp.failed("jade.core.NotFoundException", "no such agent") }
+            if expel(c, jade.internal.jicp.text_at(command.params, 0)) { jade.internal.jicp.ok() } else { jade.internal.jicp.failed("jade.core.NotFoundException", "no such agent") }
         },
-        jade.internal.jicp.SUSPEND_AGENT => change_state(c, text_at(command.params, 0), true),
-        jade.internal.jicp.RESUME_AGENT => change_state(c, text_at(command.params, 0), false),
+        jade.internal.jicp.SUSPEND_AGENT => change_state(c, jade.internal.jicp.text_at(command.params, 0), true),
+        jade.internal.jicp.RESUME_AGENT => change_state(c, jade.internal.jicp.text_at(command.params, 0), false),
         jade.internal.jicp.SYNCH => register_again(c),
         jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
         _ => jade.internal.jicp.failed(IMTP, "not supported by jade-on-blood"),

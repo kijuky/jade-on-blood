@@ -1,14 +1,9 @@
 package io.github.kijuky.jade.blood
 
-import munit.FunSuite
-
-import scala.concurrent.duration.*
 import scala.util.Using
 
 /** 代表がいなくなっても、控えが続きをします。 */
-class TwinSuite extends FunSuite {
-  override val munitTimeout: Duration = 150.seconds
-
+class TwinSuite extends DiarySuite {
   private def withTwins(body: (JadePlatform, Relay, Twins) => Unit): Unit =
     Using.resource(JadePlatform())(platform => {
       Using.resource(Relay(platform.port))(relay => {
@@ -17,15 +12,6 @@ class TwinSuite extends FunSuite {
         })
       })
     })
-
-  private def assertAnswer(
-      platform: JadePlatform,
-      content: String,
-      answer: String
-  ): Unit = {
-    platform.tell("blood", content)
-    assertEquals(platform.nextContent(seconds = 80), Some(answer))
-  }
 
   private def assertQuiet(platform: JadePlatform): Unit =
     assertEquals(platform.nextContent(seconds = 2), None)

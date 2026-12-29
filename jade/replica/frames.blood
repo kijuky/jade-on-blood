@@ -1,6 +1,6 @@
-/// 2つのプロセスの間の言葉。
+/// プロセスの間の言葉。
 ///
-/// 1つの接続で、1つ尋ねて1つ答える。どちらも、長さ4バイトのあとに、頭書きと`bind.Pack`の並びが続く。
+/// 1つの接続で、1つ尋ねて1つ答える。どちらも、頭書きと`bind.Pack`の並び。
 /// 並びには項目の名前が入らないので、形を変えたら`VERSION`を上げる。
 namespace jade.replica
 
@@ -11,21 +11,39 @@ struct Held {
     epoch: u64
     /// 状態が変わるたびに増える番号。
     seq: u64
-    state: Vec<u8>
-    /// この状態になったときに送ると決めたもの。JADEへのコマンドを符号化してある。
-    wants: Vec<Vec<u8>>
+    core: Core
+    /// `core`のあとに片づけた出来事。あれば、`wants`と`finish`は[[Held.replay]]するまで分からない。
+    log: Vec<Entry> = []
+    /// `log`を片づけたときの[[Held.digest]]。
+    sum: Vec<u8> = []
+    /// この状態になったときに送ると決めた、JADEへのコマンド。
+    wants: Vec<Vec<u8>> = []
     /// `wants`のうち、JADEが受け取ったと分かっている数。
-    sent: u64
+    sent: u64 = 0
     /// `wants`を送り終えたら終わる。
-    finish: bool
+    finish: bool = false
     /// `wants`の1つ目を送る前の接続。
     seat: jade.internal.jicp.Seat
+}
+
+/// どこまで知っているか。
+@derive(std.Eq, std.Show, Copy, bind.Pack)
+struct Have { epoch: u64, seq: u64, sent: u64 }
+
+fn Held.have(h: Held) -> Have { Have { epoch: h.epoch, seq: h.seq, sent: h.sent } }
+
+fn Have.reaches(a: Have, b: Have) -> bool {
+    if a.epoch != b.epoch { return a.epoch > b.epoch }
+    if a.seq != b.seq { return a.seq > b.seq }
+    a.sent >= b.sent
 }
 
 @derive(std.Eq, std.Show, Copy, bind.Pack)
 enum Role {
     /// 状態を持たない。起動したばかりか、代表を降りた。
     Blank,
+    /// 写しは持ったが、起動し直す前に誰を選んだかを忘れているので、まだ選べない。
+    Learning,
     Standby,
     Leading,
 }
@@ -38,8 +56,14 @@ enum Ask {
     Beat { epoch: u64 },
     /// 写しを預ける。
     Keep(Held),
+    /// `seq`の出来事だけを預ける。
+    Add { epoch: u64, seq: u64, sent: u64, entry: Entry, sum: Vec<u8>, seat: jade.internal.jicp.Seat },
     /// `seq`の`wants`のうち、`sent`個はJADEが受け取った。
     Sent { epoch: u64, seq: u64, sent: u64 },
+    /// 選ぶ側に入ってよい。
+    Admit { epoch: u64 },
+    /// `epoch`の代表に選んでほしい。`trial`なら、選ぶかどうかを尋ねるだけ。
+    Vote { epoch: u64, have: Have, trial: bool },
     /// エージェントは役目を終えた。
     Over { epoch: u64 },
 }
@@ -48,20 +72,24 @@ enum Ask {
 enum Answer {
     Told { epoch: u64, role: Role },
     Kept,
+    /// 預かったが、まだ選ぶ側ではない。
+    Learning,
     /// 尋ねた側の番号は、もう古い。`epoch`が今の番号。
     Stale { epoch: u64 },
     /// 写しを持っていないので、丸ごと預けてほしい。
     Unknown,
-    /// 名前か種類が違う。
+    For,
+    Against { epoch: u64 },
+    /// 名前か種類か、数が違う。
     Stranger,
 }
 
-/// どのエージェントのことか。
+/// どのエージェントのことか。`size`は、代表と控えの数。
 @derive(std.Eq, bind.Pack)
-struct Letter { name: str, kind: str, ask: Ask }
+struct Letter { name: str, kind: str, size: u64, ask: Ask }
 
 priv const MAGIC: str = "jade.replica"
-priv const VERSION: u8 = 1
+priv const VERSION: u8 = 2
 
 priv fn frame<T: bind.Pack>(x: T) -> std.bytes.Bytes {
     let body = std.buf.new<u8>()

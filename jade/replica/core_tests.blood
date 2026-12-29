@@ -1,0 +1,91 @@
+/// 1つ片づける決まりと、やり直し。
+namespace jade.replica
+
+priv fn start() -> Held {
+    let seat = jade.internal.jicp.Seat { at: 0, platform: "P", mediator: "BE-1", out: 0, last: .None }
+    Held { epoch: 1, seq: 0, core: Core { state: [] }, seat }
+}
+
+priv fn text(to: str, s: str) -> jade.acl.Message { jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of(to)], content: .Text(s.clone()) } }
+
+/// 届いた語を状態につなげ、語のとおりにする。
+priv fn step(state: Vec<u8>, e: Event) -> Result<Turn, jade.acl.Bad> {
+    let word = match e { .Born { me } => me.name.clone(), .Alarm { name } => name.clone(), .Message(m) => m.text() }
+    let out = state.clone()
+    out.push_bytes(std.bytes.of_str(word))
+    let wants: Vec<Want> = match word {
+        "self" => [.Send(text("me", "echo")), .Send(text("you", "hi"))],
+        "wake" => [.SetAlarm { name: "late", after_ms: 30 }, .SetAlarm { name: "soon", after_ms: 10 }],
+        "calm" => [.ClearAlarm { name: "soon" }],
+        "bye" => [.Finish],
+        "join" => [.Subscribe(jade.acl.Aid.topic("news")), .Subscribe(jade.acl.Aid.topic("news"))],
+        "leave" => [.Unsubscribe(jade.acl.Aid.topic("news"))],
+        "stand" => [.SendStanding(text("you", "no name"))],
+        _ => [],
+    }
+    .Ok(Turn { state: out, wants })
+}
+
+priv fn told(word: str, at_ms: u64) -> Entry fails { jade.acl.Bad } { Entry { cause: .Command(jade.internal.jicp.message_out("me", text("me", word)).encode()?), at_ms } }
+
+priv fn after(h: Held, entries: Vec<Entry>) -> Held fails { jade.acl.Bad } {
+    let out = h.clone()
+    for e in entries { out = out.apply("me", e, { s, x => step(s, x) })? }
+    out
+}
+
+test "a message to itself comes back as an event" {
+    let h = after(start(), [Entry { cause: .Born, at_ms: 0 }, told("self", 1)?])?
+    // 自分あての分は、JADEには送らない。
+    assert h.wants.len() == 1 && h.core.inbox.len() == 1
+    let next = after(h, [Entry { cause: .Inbox, at_ms: 1 }])?
+    assert next.core.inbox.len() == 0 && next.wants.len() == 0
+    assert next.core.state == std.bytes.of_str("me@Pselfecho")
+}
+
+test "alarms go off in time order, once" {
+    let h = after(start(), [told("wake", 100)?])?
+    assert h.core.first_alarm() == Option.Some(Alarm { name: "soon", at_ms: 110 })
+    let next = after(h, [Entry { cause: .Alarm { name: "soon" }, at_ms: 112 }])?
+    assert next.core.first_alarm() == Option.Some(Alarm { name: "late", at_ms: 130 })
+    assert after(h, [told("calm", 105)?])?.core.alarms.len() == 1
+}
+
+test "a topic is asked for again only while it is subscribed" {
+    let h = after(start(), [told("join", 1)?])?
+    assert h.wants.len() == 2 && h.core.standing.len() == 1
+    assert after(h, [told("leave", 2)?])?.core.standing.len() == 0
+}
+
+test "a standing message needs a conversation" {
+    let bad = told("stand", 1)?
+    assert (try after(start(), [bad])) is .Err(_)
+}
+
+test "replaying the events gives the same copy" {
+    let entries: Vec<Entry> = [told("wake", 5)?, told("self", 9)?, Entry { cause: .Inbox, at_ms: 9 }, told("bye", 12)?]
+    let done = after(start(), entries)?
+    let kept = start()
+    kept.log = entries
+    kept.seq = 4
+    kept.sum = done.digest()
+    let back = kept.replay("me", { s, e => step(s, e) })?
+    assert back.core == done.core && back.wants == done.wants && back.finish && back.seq == 4 && back.log.len() == 0
+    // 同じ出来事に違う結果を返す`step`は、続けない。
+    let other = try kept.replay("me", { s, _ => .Ok(Turn { state: s.clone(), wants: [] }) })
+    assert other is .Err(_)
+}
+
+test "letters survive the wire, and other versions are refused" {
+    let h = after(start(), [told("wake", 5)?, told("self", 9)?])?
+    let l = Letter { name: "blood", kind: "k[version=1]", size: 2, ask: .Keep(h) }
+    let bytes = l.encode()
+    let back: Letter = read(bytes.view_of())?
+    assert back == l
+    let sent = std.bytes.Bytes.into_vec(move bytes)
+    sent[12] += 1
+    assert (try read<Letter>(sent)) is .Err(_)
+    sent[12] -= 1
+    sent.push(0)
+    assert (try read<Letter>(sent)) is .Err(_)
+}

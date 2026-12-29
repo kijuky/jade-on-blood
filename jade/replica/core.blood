@@ -1,0 +1,161 @@
+/// エージェントの中身と、届いたことを1つ片づける決まり。
+///
+/// 時計も乱数も使わないので、どのプロセスで片づけても同じ結果になる。時刻は、エージェントが生まれてからの長さで、
+/// 代表が[[Entry]]に書いたものだけを見る。
+namespace jade.replica
+
+/// エージェントの中身。
+@derive(std.Eq, bind.Pack)
+struct Core {
+    /// `step`の状態を並べたもの。
+    state: Vec<u8>
+    /// 最後に片づけた時刻。
+    now_ms: u64 = 0
+    alarms: Vec<Alarm> = []
+    /// 自分から自分へ送ったもの。[[jade.internal.jicp.message_out]]の形。
+    inbox: Vec<Vec<u8>> = []
+    /// BackEndが作り直されたら、もう1度送るコマンド。
+    standing: Vec<Standing> = []
+}
+
+@derive(std.Eq, bind.Pack)
+struct Alarm { name: str, at_ms: u64 }
+
+@derive(std.Eq, bind.Pack)
+struct Standing { id: str, command: Vec<u8> }
+
+/// 片づけること。
+@derive(std.Eq, bind.Pack)
+enum Cause {
+    Born,
+    /// JADEから届いたコマンド。
+    Command(Vec<u8>),
+    /// 自分に送ったものの、1つ目。
+    Inbox,
+    Alarm { name: str },
+}
+
+@derive(std.Eq, bind.Pack)
+struct Entry { cause: Cause, at_ms: u64 }
+
+/// 符号化した[[Next]]。
+struct Turn { state: Vec<u8>, wants: Vec<Want> }
+
+/// `entry`を片づけたあとの写し。まだ何も外に見せない。
+fn Held.apply(h: Held, name: str, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
+    let platform = h.seat.platform.clone()
+    let me = jade.acl.Aid.of("$name@$platform")
+    let core = h.core.clone()
+    core.now_ms = entry.at_ms
+    let event = core.take(entry.cause, me)?
+    let turn = step(core.state, event)?
+    core.state = turn.state.clone()
+    let wants: Vec<Vec<u8>> = []
+    let finish = false
+    for w in turn.wants {
+        match w {
+            .Finish => finish = true,
+            .SetAlarm { name: alarm, after_ms } => core.set_alarm(alarm, after_ms),
+            .ClearAlarm { name: alarm } => core.alarms.retain({ a => a.name != alarm }),
+            .EndStanding { conversation } => core.standing.retain({ s => s.id != standing_id(conversation) }),
+            _ => wants.append_move(core.commands(platform, me, w)?),
+        }
+    }
+    Held { epoch: h.epoch, seq: h.seq + 1, core, wants, finish, seat: h.seat.clone() }
+}
+
+/// `w`のために、JADEへ送るコマンド。
+priv fn Core.commands(mut c: Core, platform: str, me: jade.acl.Aid, w: Want) -> Vec<Vec<u8>> fails { jade.acl.Bad } {
+    let name = me.local_name()
+    match w {
+        .Send(m) => c.send(platform, me, m)?,
+        .SendStanding(m) => {
+            let .Some(id) = m.conversation_id else { fail jade.acl.Bad { what: "a standing message needs a conversation" } }
+            let sent = c.send(platform, me, m)?
+            for command in sent { c.stand(standing_id(id), command) }
+            sent
+        },
+        .Subscribe(topic) => {
+            let command = jade.internal.jicp.topic_command(name, "register", topic).encode()?
+            c.stand("topic ${topic.name}", command)
+            [command]
+        },
+        .Unsubscribe(topic) => {
+            c.standing.retain({ s => s.id != "topic ${topic.name}" })
+            [jade.internal.jicp.topic_command(name, "deregister", topic).encode()?]
+        },
+        _ => [],
+    }
+}
+
+priv fn standing_id(conversation: str) -> str { "conversation $conversation" }
+
+priv fn Core.stand(mut c: Core, id: str, command: Vec<u8>) {
+    c.standing.retain({ s => s.id != id })
+    c.standing.push(Standing { id: id.clone(), command: command.clone() })
+}
+
+/// BackEndは、同じコンテナーの中の宛先には届け返さない。自分あての分は、取っておいて次に片づける。
+priv fn Core.send(mut c: Core, platform: str, me: jade.acl.Aid, m: jade.acl.Message) -> Vec<Vec<u8>> fails { jade.acl.Bad } {
+    let out = jade.internal.jicp.addressed(platform, me, m)
+    let command = jade.internal.jicp.message_out(me.local_name(), out).encode()?
+    if out.receivers.any({ to => to.name == me.name }) { c.inbox.push(command.clone()) }
+    if out.receivers.any({ to => to.name != me.name }) { [command] } else { [] }
+}
+
+/// `cause`を取り出して、`step`に渡す形にする。
+priv fn Core.take(mut c: Core, cause: Cause, me: jade.acl.Aid) -> Event fails { jade.acl.Bad } {
+    match cause {
+        .Born => .Born { me: me.clone() },
+        .Command(bytes) => .Message(message(bytes)?),
+        .Inbox => {
+            if c.inbox.len() == 0 { fail jade.acl.Bad { what: "nothing to itself" } }
+            let first = c.inbox[0].clone()
+            c.inbox = c.inbox[1..c.inbox.len()].to_vec()
+            .Message(message(first)?)
+        },
+        .Alarm { name } => {
+            c.alarms.retain({ a => a.name != name })
+            .Alarm { name: name.clone() }
+        },
+    }
+}
+
+priv fn message(bytes: Vec<u8>) -> jade.acl.Message fails { jade.acl.Bad } {
+    let command = jade.internal.jicp.Command.decode(bytes)?
+    if command.params.len() > 0 && command.params[0] is .Acl(m) { m.clone() } else { fail jade.acl.Bad { what: "no message" } }
+}
+
+priv fn Core.set_alarm(mut c: Core, name: str, after_ms: u64) {
+    c.alarms.retain({ a => a.name != name })
+    c.alarms.push(Alarm { name: name.clone(), at_ms: c.now_ms + after_ms })
+}
+
+/// いちばん早い時計。
+fn Core.first_alarm(c: Core) -> Option<Alarm> {
+    let first: Option<Alarm> = .None
+    for a in c.alarms {
+        if first is .Some(x) && x.at_ms <= a.at_ms { continue }
+        first = .Some(a.clone())
+    }
+    first
+}
+
+/// 片づけた結果を見分ける値。
+fn Held.digest(h: Held) -> Vec<u8> {
+    let body = std.buf.new<u8>()
+    h.core.pack(mut body)
+    h.wants.pack(mut body)
+    std.crypto.sha256(body.view_of()).to_vec()
+}
+
+/// 預かった出来事を片づけて、続きを始められる形にする。
+fn Held.replay(h: Held, name: str, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
+    if h.log.len() == 0 { return h.clone() }
+    let out = h.clone()
+    out.seq = h.seq - h.log.len()
+    for e in h.log { out = out.apply(name, e, { s, x => step(s, x) })? }
+    if out.digest() != h.sum { fail jade.acl.Bad { what: "the step gives another result for the same event" } }
+    out.sent = h.sent
+    out
+}

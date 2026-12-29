@@ -1,73 +1,97 @@
 /// 控えのあるエージェント。
 ///
-/// 同じエージェントを2つのプロセスで動かす。代表だけがJADEとやり取りし、1通を片づけるたびに、新しい状態と、これから
-/// 送るものを控えに預ける。控えが受け取ってから、JADEに「届いた」と返し、送るものを送る。代表がいなくなると、控えが
-/// 代表のBackEndを引き取って続きをする。登録も、届いたまま片づいていないメッセージも、BackEndに残っている。
+/// 同じエージェントを、2つ以上のプロセスで動かす。代表だけがJADEとやり取りし、1つ片づけるたびに、新しい状態と、
+/// これから送るものを控えに預ける。控えが受け取ってから、JADEに「届いた」と返し、送るものを送る。代表がいなくなると、
+/// 控えが代表のBackEndを引き取って続きをする。登録も、届いたまま片づいていないメッセージも、BackEndに残っている。
 ///
-/// 控えがいなくなると、代表は次の1通を片づけずに待つ。控えが戻れば続ける。1つのプロセスの故障には耐えるが、2つとも
-/// いなくなると、状態はなくなる。
+/// 控えが1つなら、控えがいなくなると、代表は次の1通を片づけずに待つ。控えが2つ以上なら、自分を入れて半分より多く
+/// 残っている間は、待たずに続ける。状態はメモリーにだけあるので、残りがそれより少なくなると、なくなることがある。
 namespace jade.replica
 
-/// 2つのプロセスの組。`listen`と`peer`と`first`のほかは、両方で同じにする。
+/// 同じエージェントを動かすプロセスの組。`listen`、`peer`、`others`、`first`のほかは、どのプロセスでも同じにする。
 pub struct Pair {
     /// エージェントの名前。`@`より前。
     pub name: str
-    /// エージェントの種類と版。状態の形を変えたら、これも変える。違うものどうしは組まない。
+    /// エージェントの種類と版。状態の形や`step`を変えたら、これも変える。違うものどうしは組まない。
     pub kind: str
-    /// 相手からの接続を待つところ。暗号も、相手の確認もないので、信用できるネットワークだけに置く。
+    /// ほかのプロセスからの接続を待つところ。
     pub listen: std.sys.SocketAddr
-    /// 相手の`listen`。
+    /// ほかのプロセスの`listen`。
     pub peer: std.sys.SocketAddr
-    /// 2つとも状態を持たないときに、始めの代表になるか。片方だけを`true`にする。
+    /// 控えを2つ以上にするときの、残りのプロセスの`listen`。全部で3つか5つにする。
+    pub others: Vec<std.sys.SocketAddr> = []
+    /// どのプロセスも状態を持たないときに、始めの代表になるか。1つだけを`true`にする。始まるのは、全部がそろったとき。
     pub first: bool
     /// 代表からこれだけ便りがなければ、控えが代わる。短すぎても、状態が分かれることはない。
     pub patience_ms: u64 = 5_000
     /// 便りの間隔。
     pub beat_ms: u64 = 1_000
+    /// プロセスの間の接続に封をする、32バイトの乱数の鍵。持たない相手とは話さない。省くと、`listen`に届くだれもが
+    /// 状態を読み書きできるので、信用できるネットワークだけで使う。
+    pub key: Option<[u8; 32]> = .None
+    /// 状態を丸ごと預ける間隔。2以上なら、その間は出来事だけを預け、控えは代わるときに`step`をやり直して追いつく。
+    /// 状態が大きいときに使う。`step`は、同じ状態と出来事には、いつも同じ結果を返すこと。
+    pub snapshot_every: u64 = 1
+}
+
+/// 起きたこと。
+pub enum Event {
+    /// JADEに登録された。始めに1度だけ起きる。
+    Born { me: jade.acl.Aid },
+    Message(jade.acl.Message),
+    /// [[Want.SetAlarm]]で頼んだ時刻になった。代表が替わる間は遅れる。
+    Alarm { name: str },
 }
 
 /// してほしいこと。
 pub enum Want {
-    /// 送り主が空なら、このエージェントから送る。自分には送れない。
+    /// 送り主が空なら、このエージェントから送る。自分あてなら、次に[[Event.Message]]として起きる。
     Send(jade.acl.Message),
+    /// 送って、メインコンテナーの側が作り直されたら、もう1度送る。DFの購読のように、相手が覚えている頼みに使う。
+    /// `conversation_id`が要る。
+    SendStanding(jade.acl.Message),
+    /// もう送り直さない。相手には何も知らせない。
+    EndStanding { conversation: str },
+    /// `topic`あてのメッセージを受け取る。[[jade.Config]]の`topics`が要る。
+    Subscribe(jade.acl.Aid),
+    Unsubscribe(jade.acl.Aid),
+    /// `after_ms`たったら知らせてほしい。同じ名前のものがあれば、置き換える。
+    SetAlarm { name: str, after_ms: u64 },
+    ClearAlarm { name: str },
     /// ほかの`Want`を済ませてから、エージェントを終える。
     Finish,
 }
 
-/// 1通を片づけた結果。
+/// 1つ片づけた結果。
 pub struct Next<S> { pub state: S, pub wants: Vec<Want> }
 
 /// 相手からの接続を待てない。
 @derive(std.Eq, std.Show)
 pub struct Unheard { pub what: str }
 
-/// 符号化した[[Next]]。
-struct Turn { state: Vec<u8>, sends: Vec<jade.acl.Message>, finish: bool }
-
-/// エージェントが終わるまで動かし、最後の状態を返す。控えも、代表が終わると一緒に終わる。
-///
-/// `step`は、代表が替わると同じメッセージでもう1度呼ばれることがある。外に見えることは、すべて[[Want]]で頼む。
-/// `config`の`topics`、`classes`、`drop_down_ms`は使えない。
-pub fn run<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, jade.acl.Message) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
-    let end = run_encoded(config, pair, pack(start), { state, m =>
-        match try unpack<S>(state) {
-            .Ok(s) => .Ok(encode(step(s, m))),
-            .Err(e) => .Err(e.clone()),
-        }
+/// メッセージだけを片づけるエージェントを、終わるまで動かし、最後の状態を返す。ほかは[[run_events]]と同じ。
+pub fn run<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, jade.acl.Message) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
+    let end = run_encoded(config, pair, pack(start), { state, e =>
+        let .Message(m) = e else { return .Ok(Turn { state: state.clone(), wants: [] }) }
+        turn(state, { s => step(s, m) })
     })?
     unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
 }
 
-priv fn encode<S: bind.Pack>(next: Next<S>) -> Turn {
-    let sends: Vec<jade.acl.Message> = []
-    let finish = false
-    for w in next.wants {
-        match w {
-            .Send(x) => sends.push(x.clone()),
-            .Finish => finish = true,
-        }
+/// エージェントが終わるまで動かし、最後の状態を返す。控えも、代表が終わると一緒に終わる。
+///
+/// `step`は、代表が替わると同じ[[Event]]でもう1度呼ばれることがある。外に見えることは、すべて[[Want]]で頼む。
+/// `config`の`classes`と`drop_down_ms`は使えない。
+pub fn run_events<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, Event) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
+    let end = run_encoded(config, pair, pack(start), { state, e => turn(state, { s => step(s, e) }) })?
+    unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
+}
+
+priv fn turn<S: bind.Pack>(state: Vec<u8>, step: (S) -> Next<S> from { step }) -> Result<Turn, jade.acl.Bad> {
+    try {
+        let next = step(unpack<S>(state)?)
+        Turn { state: pack(next.state), wants: next.wants }
     }
-    Turn { state: pack(next.state), sends, finish }
 }
 
 priv fn pack<S: bind.Pack>(s: S) -> Vec<u8> {
@@ -90,15 +114,16 @@ priv fn unpack<S: bind.Pack>(bytes: [u8]) -> S fails { jade.acl.Bad } {
     }
 }
 
-priv fn run_encoded(config: jade.Config, pair: Pair, start: Vec<u8>, step: (Vec<u8>, jade.acl.Message) -> Result<Turn, jade.acl.Bad> from { step }) -> Vec<u8> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
+priv fn run_encoded(config: jade.Config, pair: Pair, start: Vec<u8>, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Vec<u8> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
+    if pair.key is .None { std.Log.warn("no key: anyone who reaches ${pair.listen} can change the state") }
     let listener = std.sys.Net.listen(pair.listen, std.sys.ListenOptions {}) catch { e => fail Unheard { what: "${e.kind}" } }
     defer std.sys.Net.close_quiet(move listener)
     let n = Node.new(pair)
     defer Node.close(move n)
     let settings = config.settings()
     let end = scope {
-        let desk = fork { n.receive_all(listener) }
-        let end = try n.serve(settings, start, { s, m => step(s, m) })
+        let desk = fork { n.receive_all(listener, 2 * n.mates() + 1) }
+        let end = try n.serve(settings, start, { s, e => step(s, e) })
         std.tasks.Task.cancel(move desk)
         end
     }

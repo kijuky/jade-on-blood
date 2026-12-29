@@ -1,0 +1,97 @@
+/// 代表が、控えを追いつかせる仕事。
+namespace jade.replica
+
+/// 代表を降りた、または接続が終わった。
+@derive(Copy)
+struct Fallen {}
+
+/// 代表でいる間、相手の1人ずつを受け持つ。
+fn Node.tend_all(n: Node, i: u64, epoch: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+    if i == n.mates() { return }
+    let _ = all {
+        n.tend(i, epoch),
+        n.tend_all(i + 1, epoch),
+    }
+}
+
+/// 1人の相手に、便りと、まだ受け取っていないものを送り続ける。
+priv fn Node.tend(n: Node, i: u64, epoch: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+    while n.leads(epoch) && !std.tasks.scope_cancelled() {
+        let ask = n.see { mut p => p.next_ask(i) }
+        let started = std.sys.Clock.now()
+        let heavy = ask is .Keep(_) | .Add { .. }
+        let answer = n.ask(i, ask, if heavy { n.pair.patience_ms } else { n.pair.beat_ms })
+        let resting = ask is .Beat { .. } | .Status
+        if answer is .Some(a) {
+            if a is .Stale { epoch: newer } { n.step_down(epoch, newer) }
+            let now = std.sys.Clock.now()
+            n.see { mut p => if p.leads(epoch) { p.hear(i, ask, a, started, now) } }
+            n.ring_back()
+            if a is .Unknown { resting = false }
+            if !resting && a != .Stranger { continue }
+        }
+        n.wait_ring(i, if resting { n.pair.beat_ms } else { TICK_MS })
+    }
+    n.ring_back()
+}
+
+/// `epoch`の代表を降りる。もう降りて、控えになっていれば、何もしない。
+fn Node.step_down(n: Node, epoch: u64, newer: u64) needs { std.sys.Clock, std.Log } {
+    let now = std.sys.Clock.now()
+    let fell = n.see { mut p =>
+        let led = p.leads(epoch)
+        if led { p.fall(newer, now) }
+        if led { Option.Some(p.role) } else { Option<Role>.None }
+    }
+    let .Some(role) = fell else { return }
+    std.Log.warn("stepping down, the epoch is now $newer")
+    if role == .Standby { std.Log.info("now a standby") }
+}
+
+/// `h`を、要るだけの控えが受け取るまで待つ。控えが足りなければ、戻るまで待つ。`entry`は、1つ前からの出来事。
+fn Node.commit(n: Node, l: jade.internal.jicp.Link, h: Held, entry: Option<Entry>) needs { std.sys.Clock, std.Log } fails { Fallen } {
+    let now = std.sys.Clock.now()
+    let led = n.see { mut p =>
+        let led = p.leads(h.epoch)
+        if led {
+            p.held = .Some(h.clone())
+            p.held_at = now
+            p.entry = entry.clone()
+        }
+        led
+    }
+    if !led { fail Fallen {} }
+    n.ring()
+    let aside = false
+    while n.leads(h.epoch) && !l.is_closed() && !std.tasks.scope_cancelled() {
+        if n.see({ mut p => p.is_kept() }) {
+            if aside { l.renew_inp() }
+            return
+        }
+        n.wait_answer(TICK_MS)
+        if !aside && std.sys.Clock.now() - now > n.pair.beat_ms * 1_000_000 {
+            // 控えが代わりに務めることになっても困らないように、INPを手放す。
+            std.Log.warn("waiting for the standby")
+            l.renew_inp()
+            aside = true
+        }
+    }
+    fail Fallen {}
+}
+
+/// 今も代表だと、要るだけの相手が認めるか。
+fn Node.is_backed(n: Node, epoch: u64) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+    let (needed, votes) = n.see { mut p => (p.needed(), p.votes()) }
+    if needed == 0 { return true }
+    let backing: u64 = 0
+    for a in n.canvass(.Beat { epoch }, n.pair.beat_ms) {
+        match a {
+            .Kept => backing += 1,
+            // 控えが1つなら、起動し直したばかりでも、ほかに代表がいないことは分かる。
+            .Unknown => if !votes { backing += 1 },
+            .Stale { epoch: newer } => n.step_down(epoch, newer),
+            _ => (),
+        }
+    }
+    backing >= needed && n.leads(epoch)
+}

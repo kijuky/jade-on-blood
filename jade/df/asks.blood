@@ -1,0 +1,100 @@
+/// DFへの頼みのメッセージと、返事の読み方。
+///
+/// 自分で送り、返事を自分で待つエージェント（`jade.replica`など）のためのもの。`me`はプラットフォームまで付いた名前、
+/// `id`は、返事を見分ける会話の名前で、ほかと重ならないものにする。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.DFService, jade.domain.FIPAAgentManagement).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+priv const ONTOLOGY: str = "FIPA-Agent-Management"
+
+pub fn registering(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(me, "register", own(d, me), .None, id) }
+
+pub fn modifying(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(me, "modify", own(d, me), .None, id) }
+
+pub fn deregistering(me: jade.acl.Aid, id: str) -> jade.acl.Message { request(me, "deregister", own(Description {}, me), .None, id) }
+
+/// 返事は[[found]]で読む。
+pub fn searching(me: jade.acl.Aid, template: Description, max: u64, id: str) -> jade.acl.Message { request(me, "search", template, .Some(limit("$max")), id) }
+
+/// 知らせは[[found]]で読む。JADEが起動し直しても続けるには、[[jade.Container.send_standing]]などで送る。
+pub fn subscribing(me: jade.acl.Aid, template: Description, id: str) -> jade.acl.Message {
+    let x = jade.internal.sl.Term.Symbol("?x")
+    let result = jade.internal.sl.Term.List([.Word("result"), action(address(me), "search", template, .Some(limit("-1"))), x.clone()])
+    let content = jade.internal.sl.Term.List([.List([.Word("iota"), x, result])])
+    // `iota`はSL0にはない。
+    let m = subscription(me, .Subscribe, id)
+    m.content = .Text(content.write())
+    m
+}
+
+/// 購読をやめる。DFは、内容のない取り消しを、会話の名前で見分ける。返事はない。
+pub fn unsubscribing(me: jade.acl.Aid, id: str) -> jade.acl.Message { subscription(me, .Cancel, id) }
+
+/// 検索の結果か、購読の知らせに載っている項目。
+pub fn found(reply: jade.acl.Message) -> Vec<Description> fails { jade.Refused, jade.acl.Bad } {
+    if reply.performative != .Inform { fail refusal(reply) }
+    // ((result (action ...) (sequence (df-agent-description ...) ...))) か ((= (iota ...) (sequence ...)))
+    let out: Vec<Description> = []
+    for t in jade.internal.sl.read(reply.text())?.at(0).at(2).items() { out.push(Description.read(t)) }
+    out
+}
+
+priv fn request(me: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>, id: str) -> jade.acl.Message {
+    let content = jade.internal.sl.Term.List([action(address(me), name, d, limits)])
+    let m = said(me, .Request, id)
+    m.content = .Text(content.write())
+    m.language = .Some(jade.internal.sl.LANGUAGE)
+    m.protocol = .Some("fipa-request")
+    m
+}
+
+priv fn subscription(me: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
+    let m = said(me, performative, id)
+    m.language = .Some("fipa-sl")
+    m.protocol = .Some("fipa-subscribe")
+    m
+}
+
+priv fn said(me: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
+    jade.acl.Message {
+        performative,
+        receivers: [address(me)],
+        ontology: .Some(ONTOLOGY),
+        conversation_id: .Some(id.clone()),
+        reply_with: .Some(id.clone()),
+    }
+}
+
+/// `me`と同じプラットフォームのDF。
+priv fn address(me: jade.acl.Aid) -> jade.acl.Aid {
+    let platform = me.name[me.local_name().len()..me.name.len()].clone()
+    jade.acl.Aid.of("df$platform")
+}
+
+priv fn own(d: Description, me: jade.acl.Aid) -> Description {
+    let out = d.clone()
+    if out.agent is .None { out.agent = .Some(me.clone()) }
+    out
+}
+
+priv fn limit(max: str) -> jade.internal.sl.Term {
+    let limits = jade.internal.sl.frame("search-constraints")
+    limits.put("max-results", .Symbol(max.clone()))
+    limits.term()
+}
+
+/// `(action df (name description constraints))`
+priv fn action(df: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
+    let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.write()]
+    if limits is .Some(x) { request.push(x.clone()) }
+    .List([.Word("action"), write_aid(df), .List(request)])
+}
+
+/// 頼みどおりにならなかった返事。
+priv fn refusal(reply: jade.acl.Message) -> jade.Refused {
+    let class = match reply.performative { .Failure => "FAILURE", .Refuse => "REFUSE", _ => "NOT-UNDERSTOOD" }
+    jade.Refused { class, message: reply.text() }
+}

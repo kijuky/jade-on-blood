@@ -35,14 +35,14 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
         }
     }
     if taken { fail Refused { class: "jade.core.NameClashException", message: name.clone() } }
-    let params = call(c, jade.internal.jicp.Command { code: jade.internal.jicp.BORN_AGENT, params: [.Text(name.clone())] }) catch {
+    let params = call(c, jade.internal.jicp.born(name)) catch {
         e => {
             expel(c, name)
             fail e
         },
     }
     // `%C`などを含む名前は、相手が決めた名前になって返る。
-    let given = text_at(params, 0)
+    let given = jade.internal.jicp.text_at(params, 0)
     let actual = if given.len() > 0 { given } else { name.clone() }
     c.inboxes.with { mut all =>
         for i in mut all {
@@ -76,28 +76,14 @@ priv fn release_agent(move a: Agent) {
 /// 同じコンテナーの中の宛先には、ここで届ける。BackEndは、そういう宛先へは届け返さない。
 pub fn Container.send(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
     let platform = c.platform()
-    let out = address(platform, from.aid, m)
+    let out = jade.internal.jicp.addressed(platform, from.aid, m)
     let remote = false
     for to in out.receivers {
         let name = to.local_name()
         if to.name != "$name@$platform" || !deliver(c, name, out) { remote = true }
     }
     if !remote { return }
-    let _ = call(c, message_command(from.aid.local_name(), out))?
-}
-
-fn message_command(name: str, m: jade.acl.Message) -> jade.internal.jicp.Command {
-    jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_OUT, params: [.Acl(m.clone()), .Text(name.clone())] }
-}
-
-/// 送り主と、宛先のプラットフォームを補う。
-fn address(platform: str, from: jade.acl.Aid, m: jade.acl.Message) -> jade.acl.Message {
-    let out = m.clone()
-    if out.sender is .None { out.sender = .Some(from.clone()) }
-    for to in mut out.receivers {
-        if to.local_name().len() == to.name.len() { to.name = "${to.name}@$platform" }
-    }
-    out
+    let _ = call(c, jade.internal.jicp.message_out(from.aid.local_name(), out))?
 }
 
 /// `name`の届け先に置く。いなければ`false`。

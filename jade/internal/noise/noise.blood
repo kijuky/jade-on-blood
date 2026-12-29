@@ -1,0 +1,168 @@
+/// 同じ鍵を持つ者どうしだけが読み書きできる、1本の接続の取り決め。
+///
+/// Noise Protocol Framework（第34版）の`Noise_NNpsk0_25519_ChaChaPoly_SHA256`。両方が、はじめに一時の鍵を
+/// 1つずつ送り合う。前もって渡した鍵を持たない相手の言葉は、1つ目から開かない。録音したものを流し直しても、
+/// 一時の鍵が違うので、2つ目からは開かない。前もって渡した鍵があとで漏れても、前の接続は読めない。
+namespace jade.internal.noise
+
+priv const NAME: str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
+
+pub const KEY_LEN: u64 = 32
+/// 認証のしるしの長さ。封をすると、これだけ長くなる。
+pub const TAG_LEN: u64 = 16
+
+/// 鍵が違う、途中で書き換えられた、または取り決めの形でない。
+@derive(std.Eq, std.Show, Copy)
+pub struct Unsealed {}
+
+/// 片方の向きの鍵。1つ封をするたびに、番号が進む。
+pub struct Cipher { priv key: [u8; 32], priv n: u64 = 0 }
+
+/// 取り決めが済んだあとの、2つの向きの鍵。
+pub struct Line { pub sending: Cipher, pub receiving: Cipher }
+
+/// 取り決めの途中。
+pub struct Handshake {
+    chain: [u8; 32]
+    hash: [u8; 32]
+    cipher: Cipher
+    psk: [u8; 32]
+    /// 一時の秘密の鍵。
+    own: [u8; 32]
+}
+
+/// `psk`は前もって渡した鍵、`own`は、この接続のためだけに作った32バイトの乱数。
+pub fn Handshake.new(prologue: [u8], psk: [u8; 32], own: [u8; 32]) -> Handshake {
+    let hash = std.crypto.sha256(std.bytes.of_str(NAME))
+    let h = Handshake { chain: hash, hash, cipher: Cipher { key: [0; 32] }, psk, own }
+    h.mix_hash(prologue)
+    h
+}
+
+/// つなぐ側の、1つ目の言葉。
+pub fn Handshake.write_first(mut h: Handshake, payload: [u8]) -> std.bytes.Bytes fails { Unsealed } {
+    h.mix_psk()?
+    let out = h.write_own()?
+    h.seal(payload, mut out)?
+    out
+}
+
+/// 待つ側が、1つ目の言葉を読む。戻り値は、相手の一時の鍵と、載っていた中身。
+pub fn Handshake.read_first(mut h: Handshake, message: [u8]) -> ([u8; 32], std.bytes.Bytes) fails { Unsealed } {
+    h.mix_psk()?
+    let theirs = h.read_theirs(message)?
+    (theirs, h.open(message[KEY_LEN..message.len])?)
+}
+
+/// 待つ側の、2つ目の言葉。これで取り決めが済む。
+pub fn Handshake.write_second(mut h: Handshake, theirs: [u8; 32], payload: [u8]) -> (std.bytes.Bytes, Line) fails { Unsealed } {
+    let out = h.write_own()?
+    h.mix_shared(theirs)?
+    h.seal(payload, mut out)?
+    let (first, second) = h.split()?
+    (out, Line { sending: second, receiving: first })
+}
+
+/// つなぐ側が、2つ目の言葉を読む。
+pub fn Handshake.read_second(mut h: Handshake, message: [u8]) -> (std.bytes.Bytes, Line) fails { Unsealed } {
+    let theirs = h.read_theirs(message)?
+    h.mix_shared(theirs)?
+    let payload = h.open(message[KEY_LEN..message.len])?
+    let (first, second) = h.split()?
+    (payload, Line { sending: first, receiving: second })
+}
+
+pub fn Cipher.seal(mut c: Cipher, plain: [u8], mut out: std.bytes.Bytes) fails { Unsealed } { c.seal_with("", plain, mut out)? }
+
+pub fn Cipher.open(mut c: Cipher, sealed: [u8], mut out: std.bytes.Bytes) fails { Unsealed } { c.open_with("", sealed, mut out)? }
+
+// 取り決めの部品 --------------------------------------------------------------------------------------
+
+priv fn Handshake.mix_hash(mut h: Handshake, data: [u8]) {
+    let all = std.bytes.Bytes.with_capacity(KEY_LEN + data.len)
+    all.push_bytes(h.hash)
+    all.push_bytes(data)
+    h.hash = std.crypto.sha256(all.view_of())
+}
+
+/// 鎖の鍵に`secret`を混ぜ、`n`個の新しい鍵を取り出す。
+priv fn Handshake.stretch(h: Handshake, secret: [u8], n: u64) -> Vec<u8> fails { Unsealed } {
+    std.crypto.hkdf_sha256_expand(std.crypto.hkdf_sha256_extract(h.chain, secret), "", n * KEY_LEN) catch { _ => fail Unsealed {} }
+}
+
+priv fn Handshake.mix_key(mut h: Handshake, secret: [u8]) fails { Unsealed } {
+    let keys = h.stretch(secret, 2)?
+    h.chain = key_at(keys, 0)
+    h.cipher = Cipher { key: key_at(keys, 1) }
+}
+
+priv fn Handshake.mix_psk(mut h: Handshake) fails { Unsealed } {
+    let keys = h.stretch(h.psk, 3)?
+    h.chain = key_at(keys, 0)
+    h.mix_hash(key_at(keys, 1))
+    h.cipher = Cipher { key: key_at(keys, 2) }
+}
+
+priv fn Handshake.mix_shared(mut h: Handshake, theirs: [u8; 32]) fails { Unsealed } {
+    let shared = std.crypto.x25519_shared(h.own, theirs) catch { _ => fail Unsealed {} }
+    h.mix_key(shared)?
+}
+
+priv fn Handshake.write_own(mut h: Handshake) -> std.bytes.Bytes fails { Unsealed } {
+    let public = std.crypto.x25519_public(h.own)
+    h.mix_hash(public)
+    h.mix_key(public)?
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(public)
+    out
+}
+
+priv fn Handshake.read_theirs(mut h: Handshake, message: [u8]) -> [u8; 32] fails { Unsealed } {
+    if message.len < KEY_LEN { fail Unsealed {} }
+    let theirs = key_at(message, 0)
+    h.mix_hash(theirs)
+    h.mix_key(theirs)?
+    theirs
+}
+
+priv fn Handshake.seal(mut h: Handshake, plain: [u8], mut out: std.bytes.Bytes) fails { Unsealed } {
+    let sealed = std.bytes.Bytes.new()
+    h.cipher.seal_with(h.hash, plain, mut sealed)?
+    h.mix_hash(sealed.view_of())
+    out.push_bytes(sealed.view_of())
+}
+
+priv fn Handshake.open(mut h: Handshake, sealed: [u8]) -> std.bytes.Bytes fails { Unsealed } {
+    let out = std.bytes.Bytes.new()
+    h.cipher.open_with(h.hash, sealed, mut out)?
+    h.mix_hash(sealed)
+    out
+}
+
+priv fn Handshake.split(h: Handshake) -> (Cipher, Cipher) fails { Unsealed } {
+    let keys = h.stretch("", 2)?
+    (Cipher { key: key_at(keys, 0) }, Cipher { key: key_at(keys, 1) })
+}
+
+/// 32ビットの0のあとに、番号を下の桁から並べる。
+priv fn Cipher.next_nonce(mut c: Cipher) -> [u8; 12] {
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..8 { nonce[4 + i] = ((c.n >> (8 * i)) & 255).to_u8() }
+    c.n += 1
+    nonce
+}
+
+priv fn Cipher.seal_with(mut c: Cipher, ad: [u8], plain: [u8], mut out: std.bytes.Bytes) fails { Unsealed } {
+    std.crypto.chacha20_poly1305_seal(c.key, c.next_nonce(), ad, plain, mut out) catch { _ => fail Unsealed {} }
+}
+
+priv fn Cipher.open_with(mut c: Cipher, ad: [u8], sealed: [u8], mut out: std.bytes.Bytes) fails { Unsealed } {
+    std.crypto.chacha20_poly1305_open(c.key, c.next_nonce(), ad, sealed, mut out) catch { _ => fail Unsealed {} }
+}
+
+/// `bytes`の`i`番目の32バイト。
+priv fn key_at(bytes: [u8], i: u64) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    for at in 0..KEY_LEN { out[at] = bytes[i * KEY_LEN + at] }
+    out
+}

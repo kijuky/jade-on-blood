@@ -2,12 +2,13 @@
 Package {
     name: "probe"
     entry: "probe.main"
-    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio]
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random]
     deps: [
         Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
         Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
         Dep { name: "jade.acl", caps: [] }
         Dep { name: "jade.java", caps: [] }
+        Dep { name: "jade.replica", caps: [.Net, .Clock, .Scheduler, .Random] }
         Dep { name: "jade.wire", caps: [.Net] }
     ]
 }

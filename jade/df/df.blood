@@ -5,8 +5,6 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.df
 
-priv const ONTOLOGY: str = "FIPA-Agent-Management"
-priv const PROTOCOL: str = "fipa-request"
 /// DFの返事を待つ長さ。JADEと同じ30秒。
 priv const REPLY_MS: u64 = 30_000
 
@@ -37,62 +35,31 @@ pub struct Description {
 
 /// `me`のサービスを登録する。もう登録していれば[[jade.Refused]]になる。
 pub fn register(c: jade.Container, mut me: jade.Agent, d: Description) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let _ = ask(c, mut me, "register", own(d, me.aid), .None)?
+    let _ = ask(c, mut me, registering(me.aid, d, tag(me)))?
 }
 
 /// 登録した内容を、`d`に置き換える。
 pub fn modify(c: jade.Container, mut me: jade.Agent, d: Description) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let _ = ask(c, mut me, "modify", own(d, me.aid), .None)?
+    let _ = ask(c, mut me, modifying(me.aid, d, tag(me)))?
 }
 
 /// 登録を消す。エージェントが終わっても、DFの登録はひとりでには消えない。
 pub fn deregister(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let _ = ask(c, mut me, "deregister", own(Description {}, me.aid), .None)?
+    let _ = ask(c, mut me, deregistering(me.aid, tag(me)))?
 }
 
 /// `template`に書いた項目に合うものを、多くても`max`個探す。
 pub fn search(c: jade.Container, mut me: jade.Agent, template: Description, max: u64) -> Vec<Description> needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let limits = jade.internal.sl.frame("search-constraints")
-    limits.put("max-results", .Symbol("$max"))
-    // ((result (action ...) (sequence (df-agent-description ...) ...)))
-    let reply = ask(c, mut me, "search", template, .Some(limits.term()))?
-    let out: Vec<Description> = []
-    for t in jade.internal.sl.read(reply.text())?.at(0).at(2).items() { out.push(Description.read(t)) }
-    out
-}
-
-priv fn own(d: Description, me: jade.acl.Aid) -> Description {
-    let out = d.clone()
-    if out.agent is .None { out.agent = .Some(me.clone()) }
-    out
+    found(ask(c, mut me, searching(me.aid, template, max, tag(me)))?)?
 }
 
 /// DFに1つ頼み、その返事を待つ。待つ間に届いたほかのメッセージは取り置かれる。
-priv fn ask(c: jade.Container, mut me: jade.Agent, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let df = address(c)
-    let content = jade.internal.sl.Term.List([action(df, name, d, limits)])
-    let id = tag(me)
-    c.send(me, jade.acl.Message {
-        performative: .Request,
-        receivers: [df],
-        content: .Text(content.write()),
-        language: .Some(jade.internal.sl.LANGUAGE),
-        ontology: .Some(ONTOLOGY),
-        protocol: .Some(PROTOCOL),
-        conversation_id: .Some(id.clone()),
-        reply_with: .Some(id.clone()),
-    })?
+priv fn ask(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    c.send(me, m)?
     // AGREEは「これからやる」の知らせで、結果はその後に届く。
-    let reply = me.receive_where(REPLY_MS, { m => m.conversation_id == Option.Some(id.clone()) && m.performative != .Agree })?
-    match reply.performative {
-        .Inform => reply,
-        _ => fail refusal(reply),
-    }
-}
-
-priv fn address(c: jade.Container) -> jade.acl.Aid {
-    let platform = c.platform()
-    jade.acl.Aid.of("df@$platform")
+    let reply = me.receive_where(REPLY_MS, { x => x.conversation_id == m.conversation_id && x.performative != .Agree })?
+    if reply.performative != .Inform { fail refusal(reply) }
+    reply
 }
 
 /// ほかと重ならない、会話の名前。DFは、終わったエージェントの購読を覚えていることがあるので、このプログラムを
@@ -101,93 +68,4 @@ priv fn tag(me: jade.Agent) -> str needs { std.sys.Clock } {
     let at = std.sys.Clock.wall().ns
     let id = std.sync.next_unique_id()
     "${me.aid.local_name()}-df-$at-$id"
-}
-
-/// `(action df (name description constraints))`
-priv fn action(df: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
-    let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.write()]
-    if limits is .Some(x) { request.push(x.clone()) }
-    .List([.Word("action"), write_aid(df), .List(request)])
-}
-
-/// 頼みどおりにならなかった返事。
-priv fn refusal(reply: jade.acl.Message) -> jade.Refused {
-    let class = match reply.performative { .Failure => "FAILURE", .Refuse => "REFUSE", _ => "NOT-UNDERSTOOD" }
-    jade.Refused { class, message: reply.text() }
-}
-
-// 書き方と読み方 ------------------------------------------------------------------------------------
-
-priv fn write_aid(a: jade.acl.Aid) -> jade.internal.sl.Term {
-    let f = jade.internal.sl.frame("agent-identifier")
-    f.put_text("name", a.name)
-    if a.addresses.len() > 0 {
-        let xs: Vec<jade.internal.sl.Term> = [.Word("sequence")]
-        for x in a.addresses { xs.push(.Word(x.clone())) }
-        f.put("addresses", .List(xs))
-    }
-    f.term()
-}
-
-priv fn read_aid(t: jade.internal.sl.Term) -> jade.acl.Aid {
-    jade.acl.Aid { name: t.field("name").text(), addresses: t.field("addresses").texts() }
-}
-
-priv fn Service.write(s: Service) -> jade.internal.sl.Term {
-    let f = jade.internal.sl.frame("service-description")
-    f.put_text("name", s.name)
-    f.put_text("type", s.kind)
-    f.put_text("ownership", s.ownership)
-    f.put_set("protocols", jade.internal.sl.words(s.protocols))
-    f.put_set("languages", jade.internal.sl.words(s.languages))
-    f.put_set("ontologies", jade.internal.sl.words(s.ontologies))
-    let properties: Vec<jade.internal.sl.Term> = []
-    for p in s.properties {
-        let x = jade.internal.sl.frame("property")
-        x.put_text("name", p.key)
-        x.put("value", .Word(p.value.clone()))
-        properties.push(x.term())
-    }
-    f.put_set("properties", properties)
-    f.term()
-}
-
-priv fn Service.read(t: jade.internal.sl.Term) -> Service {
-    let properties: Vec<jade.acl.Property> = []
-    for p in t.field("properties").items() {
-        properties.push(jade.acl.Property { key: p.field("name").text(), value: p.field("value").text() })
-    }
-    Service {
-        name: t.field("name").text(),
-        kind: t.field("type").text(),
-        ownership: t.field("ownership").text(),
-        protocols: t.field("protocols").texts(),
-        ontologies: t.field("ontologies").texts(),
-        languages: t.field("languages").texts(),
-        properties,
-    }
-}
-
-pub fn Description.write(d: Description) -> jade.internal.sl.Term {
-    let f = jade.internal.sl.frame("df-agent-description")
-    if d.agent is .Some(a) { f.put("name", write_aid(a)) }
-    f.put_set("protocols", jade.internal.sl.words(d.protocols))
-    f.put_set("languages", jade.internal.sl.words(d.languages))
-    f.put_set("ontologies", jade.internal.sl.words(d.ontologies))
-    let services: Vec<jade.internal.sl.Term> = []
-    for s in d.services { services.push(s.write()) }
-    f.put_set("services", services)
-    f.term()
-}
-
-pub fn Description.read(t: jade.internal.sl.Term) -> Description {
-    let services: Vec<Service> = []
-    for s in t.field("services").items() { services.push(Service.read(s)) }
-    Description {
-        agent: .Some(read_aid(t.field("name"))),
-        services,
-        protocols: t.field("protocols").texts(),
-        ontologies: t.field("ontologies").texts(),
-        languages: t.field("languages").texts(),
-    }
 }

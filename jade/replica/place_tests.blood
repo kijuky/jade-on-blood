@@ -1,0 +1,179 @@
+/// 代表と控えの決まり。
+namespace jade.replica
+
+priv const PATIENCE: u64 = 10
+
+priv fn held(epoch: u64, seq: u64, sent: u64) -> Held {
+    let seat = jade.internal.jicp.Seat { at: 0, platform: "P", mediator: "BE-1", out: 15, last: .Some((3, [1, 0])) }
+    Held { epoch, seq, core: Core { state: [seq.to_u8()] }, wants: [[1], [2], [3]], sent, seat }
+}
+
+priv fn blank(mates: u64) -> Place {
+    let p = Place { mates: [], patience: PATIENCE }
+    for _ in 0..mates { p.mates.push(Mate { at: std.sys.SocketAddr.localhost(1) }) }
+    p
+}
+
+priv fn standby(mates: u64, epoch: u64, seq: u64, sent: u64) -> Place {
+    let p = blank(mates)
+    let _ = p.answer(.Keep(held(epoch, seq, sent)), 0)
+    if mates > 1 { let _ = p.answer(.Admit { epoch }, 0) }
+    assert p.role == .Standby && p.epoch == epoch
+    p
+}
+
+test "a standby keeps the newest copy only" {
+    let p = standby(1, 1, 5, 2)
+    // 遅れて届いた古いもの。
+    assert p.answer(.Keep(held(1, 4, 0)), 1) == .Kept
+    assert p.answer(.Keep(held(1, 5, 1)), 1) == .Kept
+    assert p.answer(.Sent { epoch: 1, seq: 5, sent: 1 }, 1) == .Kept
+    assert p.held is .Some(h) && h.seq == 5 && h.sent == 2
+    assert p.answer(.Sent { epoch: 1, seq: 5, sent: 3 }, 1) == .Kept
+    assert p.held is .Some(x) && x.sent == 3
+    assert p.answer(.Sent { epoch: 1, seq: 6, sent: 0 }, 1) == .Unknown
+}
+
+test "a single standby takes over only after the silence" {
+    let p = standby(1, 1, 5, 0)
+    assert p.answer(.Beat { epoch: 1 }, 7) == .Kept
+    assert p.promote(17, false) is .None
+    // このプロセスが止まっていた間のことは数えない。
+    assert p.promote(40, true) is .None
+    assert p.promote(50, false) is .None
+    assert p.promote(51, false) is .Some(.Lead(h)) && h.epoch == 2 && h.seq == 5
+    assert p.leads(2) && p.needed() == 0
+}
+
+test "an old leader is refused in every way" {
+    let p = standby(1, 1, 5, 0)
+    assert p.promote(11, false) is .Some(_)
+    for old in [Ask.Beat { epoch: 1 }, Ask.Keep(held(1, 6, 0)), Ask.Sent { epoch: 1, seq: 5, sent: 1 }, Ask.Over { epoch: 1 }, Ask.Admit { epoch: 1 }, Ask.Beat { epoch: 2 }] {
+        assert p.answer(old, 12) == .Stale { epoch: 2 }
+    }
+    assert p.leads(2) && !p.over
+}
+
+test "the leader of a pair yields to a newer one and forgets" {
+    let p = blank(1)
+    p.lead(1, true)
+    assert p.answer(.Beat { epoch: 2 }, 0) == .Unknown
+    assert p.role == .Blank && p.epoch == 2
+    assert p.answer(.Keep(held(1, 9, 0)), 0) == .Stale { epoch: 2 }
+    assert p.answer(.Keep(held(2, 6, 0)), 0) == .Kept
+    assert p.role == .Standby
+}
+
+test "a blank replica never takes over" {
+    let p = blank(1)
+    assert p.answer(.Beat { epoch: 1 }, 0) == .Unknown
+    assert p.promote(1000, false) is .None
+    assert p.answer(.Status, 0) == .Told { epoch: 1, role: .Blank }
+}
+
+test "a standby ends with the leader" {
+    let p = standby(1, 1, 5, 3)
+    assert p.answer(.Over { epoch: 1 }, 1) == .Kept
+    assert p.promote(2, false) is .Some(.Over(h)) && h.core.state == [5]
+}
+
+test "the successor goes on from the first message in doubt" {
+    // 番号は16で1回りする。
+    assert held(1, 5, 0).next_seat().out == 15
+    assert held(1, 5, 2).next_seat().out == 1
+}
+
+test "one of two standbys needs the other" {
+    let p = standby(2, 1, 5, 0)
+    assert p.promote(1000, false) is .None
+    assert !p.may_stand(10) && p.may_stand(11)
+    assert p.stand(1, 2, 11)
+    // 自分に入れた番号では、ほかの者を選ばない。
+    assert p.answer(.Vote { epoch: 2, have: held(1, 9, 0).have(), trial: false }, 11) == .Against { epoch: 2 }
+    assert p.win(2) is .Some(h) && h.epoch == 2 && h.seq == 5
+    assert p.leads(2) && p.needed() == 1
+}
+
+priv fn vote(epoch: u64, seq: u64, trial: bool) -> Ask { .Vote { epoch, have: held(1, seq, 0).have(), trial } }
+
+test "a vote goes once, to someone who knows as much" {
+    let p = standby(2, 1, 5, 0)
+    assert p.answer(vote(2, 4, false), 20) == .Against { epoch: 1 }
+    assert p.answer(vote(2, 5, true), 5) == .Against { epoch: 1 }
+    assert p.answer(vote(2, 5, true), 20) == .For
+    // 尋ねられただけでは、何も変わらない。
+    assert p.epoch == 1
+    assert p.answer(vote(2, 5, false), 20) == .For
+    assert p.answer(vote(2, 6, false), 20) == .Against { epoch: 2 }
+    assert p.answer(.Beat { epoch: 1 }, 20) == .Stale { epoch: 2 }
+}
+
+test "a leader of three keeps its copy when it falls" {
+    let p = blank(2)
+    p.lead(1, true)
+    p.held = .Some(held(1, 7, 0))
+    assert p.answer(vote(2, 6, false), 0) == .Against { epoch: 1 }
+    assert p.answer(vote(2, 7, false), 0) == .For
+    assert p.role == .Standby && p.held is .Some(h) && h.seq == 7
+}
+
+test "a restarted replica votes only after the leader admits it" {
+    let p = blank(2)
+    assert p.answer(.Admit { epoch: 1 }, 0) == .Unknown
+    assert p.answer(.Keep(held(1, 5, 0)), 0) == .Learning
+    assert p.answer(vote(2, 9, false), 99) == .Against { epoch: 1 }
+    assert !p.may_stand(99)
+    assert p.answer(.Admit { epoch: 1 }, 99) == .Kept
+    assert p.answer(vote(2, 9, false), 99) == .For
+}
+
+/// `i`番目の相手が、`answer`と答えた。
+priv fn hear(mut p: Place, i: u64, answer: Answer, at: u64) {
+    let ask = p.next_ask(i)
+    p.hear(i, ask, answer, at, at)
+}
+
+test "a leader of three waits for one that can vote" {
+    let p = blank(2)
+    p.lead(1, true)
+    p.held = .Some(held(1, 5, 0))
+    hear(mut p, 0, .Learning, 1)
+    assert !p.is_kept()
+    // もう1人が何も言わないうちは、別の代表を選んだのかもしれない。
+    assert p.next_ask(0) is .Beat { .. }
+    hear(mut p, 1, .Learning, 2)
+    assert p.next_ask(0) == .Admit { epoch: 1 }
+    hear(mut p, 0, .Kept, 3)
+    assert p.is_kept()
+    // 選べる者が確かめたあとなら、残りの1人も入れる。
+    assert p.next_ask(1) == .Admit { epoch: 1 }
+}
+
+test "a restarted replica is not counted before it has the copy again" {
+    let p = blank(2)
+    p.lead(1, true)
+    p.held = .Some(held(1, 5, 0))
+    for i in 0..2 { hear(mut p, i, .Kept, 1) }
+    assert p.is_kept()
+    hear(mut p, 0, .Unknown, 2)
+    hear(mut p, 0, .Learning, 3)
+    p.held = .Some(held(1, 6, 0))
+    hear(mut p, 0, .Learning, 4)
+    assert !p.is_kept()
+    hear(mut p, 1, .Kept, 5)
+    assert p.is_kept()
+}
+
+test "an event is enough for a replica one step behind" {
+    let p = blank(2)
+    p.lead(1, true)
+    p.held = .Some(held(1, 5, 0))
+    p.entry = .Some(Entry { cause: .Born, at_ms: 1 })
+    assert p.next_ask(0) is .Keep(_)
+    hear(mut p, 0, .Kept, 1)
+    p.held = .Some(held(1, 6, 0))
+    assert p.next_ask(0) is .Add { seq: 6, .. }
+    assert p.next_ask(1) is .Keep(_)
+    p.held = .Some(held(1, 7, 0))
+    assert p.next_ask(0) is .Keep(_)
+}

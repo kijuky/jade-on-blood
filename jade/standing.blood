@@ -8,7 +8,7 @@ namespace jade
 /// `m`を送る。BackEndが作り直されたら、相手も忘れているかもしれないので、[[Container.end_standing]]するまで、
 /// そのたびに同じものを送り直す。`m`は`conversation_id`で見分けるので、ほかと重ならないものを付けること。
 pub fn Container.send_standing(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
-    let full = address(c.platform(), from.aid, m)
+    let full = jade.internal.jicp.addressed(c.platform(), from.aid, m)
     c.send(from, full)?
     let name = from.aid.local_name()
     c.inboxes.with { mut all =>

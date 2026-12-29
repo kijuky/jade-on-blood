@@ -2,6 +2,7 @@ package io.github.kijuky.jade.blood
 
 import java.time.Clock
 import java.time.Duration
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.annotation.tailrec
@@ -14,6 +15,7 @@ class Program(command: Seq[String], environment: Map[String, String])
     extends AutoCloseable {
   private val clock = Clock.systemUTC()
   private val lines = LinkedBlockingQueue[String]()
+  private val history = ConcurrentLinkedQueue[String]()
   private val process = {
     val builder = ProcessBuilder(command*).redirectErrorStream(true)
     builder.environment().putAll(environment.asJava)
@@ -27,6 +29,7 @@ class Program(command: Seq[String], environment: Map[String, String])
         .getLines()
         .foreach(line => {
           println(s"[${command.head.split('/').last}] $line")
+          history.add(line)
           lines.put(line)
         })
     })
@@ -46,6 +49,9 @@ class Program(command: Seq[String], environment: Map[String, String])
     }
     loop()
   }
+
+  /** これまでに出た行です。 */
+  def output: Seq[String] = history.asScala.toSeq
 
   /** 終わるのを待って、終了コードを返します。 */
   def exitCode(seconds: Long = 20): Option[Int] =

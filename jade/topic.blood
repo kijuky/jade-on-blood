@@ -5,13 +5,10 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade
 
-/// BackEndに読み込ませるサービスのクラス。
-priv const TOPIC_SERVICE: str = "jade.core.messaging.TopicManagementService"
-
 /// `topic`あてのメッセージを、`a`でも受け取る。[[Config]]の`topics`が要る。
 pub fn Container.subscribe(c: Container, a: Agent, topic: jade.acl.Aid) fails { Disconnected, Refused, jade.acl.Bad } {
     let name = a.aid.local_name()
-    let _ = call(c, topic_command(name, "register", topic))?
+    let _ = call(c, jade.internal.jicp.topic_command(name, "register", topic))?
     c.inboxes.with { mut all =>
         for i in mut all {
             if i.name != name { continue }
@@ -28,13 +25,5 @@ pub fn Container.unsubscribe(c: Container, a: Agent, topic: jade.acl.Aid) fails 
             if i.name == name { i.topics.retain({ t => t.name != topic.name }) }
         }
     }
-    let _ = call(c, topic_command(name, "deregister", topic))?
-}
-
-priv fn topic_command(name: str, method: str, topic: jade.acl.Aid) -> jade.internal.jicp.Command {
-    let service = "jade.core.messaging.TopicManagement"
-    jade.internal.jicp.Command {
-        code: jade.internal.jicp.SERVICE_INVOCATION,
-        params: [.Text(name.clone()), .Text(service), .Text(method.clone()), .Id(topic.clone())],
-    }
+    let _ = call(c, jade.internal.jicp.topic_command(name, "deregister", topic))?
 }

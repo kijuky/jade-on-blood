@@ -1,0 +1,13 @@
+/// `jade.replica`: 控えのあるエージェント。
+///
+/// 相手のプロセスとの接続の鍵を作るのに乱数が要るので、`jade`から分けている。
+Package {
+    name: "jade.replica"
+    caps: [.Net, .Clock, .Scheduler, .Random]
+    deps: [
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.internal", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.wire", caps: [.Net] }
+    ]
+}

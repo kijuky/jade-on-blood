@@ -1,0 +1,33 @@
+/// よく使うコマンドと、その部品。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.BackEndStub, jade.core.messaging.TopicManagementFEService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// トピックを使うために、BackEndに読み込ませるサービスのクラス。
+pub const TOPIC_SERVICE: str = "jade.core.messaging.TopicManagementService"
+
+pub fn born(name: str) -> Command { Command { code: BORN_AGENT, params: [.Text(name.clone())] } }
+
+pub fn message_out(name: str, m: jade.acl.Message) -> Command { Command { code: MESSAGE_OUT, params: [.Acl(m.clone()), .Text(name.clone())] } }
+
+/// `method`は`register`か`deregister`。
+pub fn topic_command(name: str, method: str, topic: jade.acl.Aid) -> Command {
+    let service = "jade.core.messaging.TopicManagement"
+    Command { code: SERVICE_INVOCATION, params: [.Text(name.clone()), .Text(service), .Text(method.clone()), .Id(topic.clone())] }
+}
+
+/// 送り主と、宛先のプラットフォームを補う。
+pub fn addressed(platform: str, from: jade.acl.Aid, m: jade.acl.Message) -> jade.acl.Message {
+    let out = m.clone()
+    if out.sender is .None { out.sender = .Some(from.clone()) }
+    for to in mut out.receivers {
+        if to.local_name().len() == to.name.len() { to.name = "${to.name}@$platform" }
+    }
+    out
+}
+
+pub fn text_at(params: Vec<Param>, i: u64) -> str {
+    if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" }
+}

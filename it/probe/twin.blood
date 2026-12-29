@@ -1,52 +1,127 @@
 /// 控えのあるエージェント。届いた語を日記に書き足し、何行目かを付けて返す。
 ///
-///     list           これまでの行を、`,`で区切って返す
-///     twice WORD     返事を2つに分ける
-///     stop           終わる
+///     list                これまでの行を、`,`で区切って返す
+///     twice WORD          返事を2つに分ける
+///     later MS WORD       `MS`たったら、WORDを書き足して知らせる
+///     never WORD          まだ知らせていないWORDの`later`をやめる
+///     self WORD           WORDを自分に送る。自分から届いた語は、書き足すだけ
+///     topic NAME          トピックに入る
+///     register KIND       DFに登録する
+///     watch KIND          DFにKINDの知らせを頼む。知らせの名前は、書き足して知らせる
+///     pad N               状態をNバイト大きくする
+///     stop                終わる
+///
+/// 環境変数は次のとおり。
+///
+///     JADE_TWIN           LISTEN PEER... [first]（どれも手元のポート）
+///     JADE_TWIN_KEY       64桁の16進数の鍵
+///     JADE_TWIN_EVERY     状態を丸ごと預ける間隔
 namespace probe
 
 @derive(bind.Pack)
-priv struct Diary { lines: Vec<str> }
+priv struct Diary {
+    lines: Vec<str> = []
+    me: str = ""
+    /// 最後に頼んできたエージェント。頼みと関係なく知らせる先。
+    owner: str = ""
+    pad: Vec<u8> = []
+}
 
-/// `JADE_TWIN`に書く`LISTEN PEER`（どちらも手元のポート）。3つ目の語があれば、始めの代表になる。
-priv fn pair(name: str, ports: str) -> jade.replica.Pair fails { std.Malformed, std.Overflow } {
-    let words = split(ports)
-    jade.replica.Pair {
+priv fn pair(name: str, ports: str) -> jade.replica.Pair needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
+    let first = false
+    let at: Vec<std.sys.SocketAddr> = []
+    for w in split(ports) { if w == "first" { first = true } else { at.push(local(w)?) } }
+    if at.len() < 2 { fail std.Malformed { at: 0 } }
+    let p = jade.replica.Pair {
         name: name.clone(),
-        kind: "probe.Diary[version=1]",
-        listen: local(word(words, 0))?,
-        peer: local(word(words, 1))?,
-        first: words.len() > 2,
+        kind: "probe.Diary[version=2]",
+        listen: at[0],
+        peer: at[1],
+        others: at[2..at.len()].to_vec(),
+        first,
         patience_ms: 1000,
         beat_ms: 200,
     }
+    if std.sys.Env.var("JADE_TWIN_KEY") is .Some(hex) {
+        let bytes = std.text.from_hex(hex)?
+        let key: [u8; 32] = [0; 32]
+        if bytes.len() != key.len { fail std.Malformed { at: bytes.len() } }
+        for i in 0..key.len { key[i] = bytes[i] }
+        p.key = .Some(key)
+    }
+    if std.sys.Env.var("JADE_TWIN_EVERY") is .Some(n) { p.snapshot_every = std.text.parse_u64(n)? }
+    p
 }
 
 priv fn local(port: str) -> std.sys.SocketAddr fails { std.Malformed, std.Overflow } { std.sys.SocketAddr.localhost(std.text.parse_u64(port)?.to_u16()) }
 
-priv fn write(d: Diary, m: jade.acl.Message) -> jade.replica.Next<Diary> {
-    if m.performative is .Failure | .NotUnderstood { return jade.replica.Next { state: d.clone(), wants: [] } }
-    let state = d.clone()
-    let wants: Vec<jade.replica.Want> = []
-    let words = split(m.text())
-    match word(words, 0) {
-        "list" => wants.push(say(m, std.text.join(state.lines, ","))),
-        "stop" => {
-            wants.push(say(m, "bye"))
-            wants.push(.Finish)
+priv fn live(d: Diary, e: jade.replica.Event) -> jade.replica.Next<Diary> {
+    let state = Diary { lines: d.lines.clone(), me: d.me.clone(), owner: d.owner.clone(), pad: d.pad.clone() }
+    let wants = match e {
+        .Born { me } => {
+            state.me = me.name.clone()
+            []
         },
-        "twice" => {
-            state.lines.push(word(words, 1))
-            wants.push(say(m, "one:${word(words, 1)}"))
-            wants.push(say(m, "two:${word(words, 1)}"))
-        },
-        _ => {
-            state.lines.push(m.text())
-            wants.push(say(m, "${state.lines.len()}:${m.text()}"))
-        },
+        .Alarm { name } => state.note(name),
+        .Message(m) => state.obey(m),
     }
     jade.replica.Next { state, wants }
 }
+
+/// 書き足して、最後に頼んできたエージェントに知らせる。
+priv fn Diary.note(mut d: Diary, line: str) -> Vec<jade.replica.Want> {
+    d.lines.push(line.clone())
+    let text = "${d.lines.len()}:$line"
+    [.Send(jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of(d.owner)], content: .Text(text) })]
+}
+
+priv fn Diary.obey(mut d: Diary, m: jade.acl.Message) -> Vec<jade.replica.Want> {
+    let from = if m.sender is .Some(s) { s.name.clone() } else { "" }
+    if from == d.me {
+        d.lines.push(m.text())
+        return []
+    }
+    if m.sender is .Some(s) && s.local_name() == "df" { return d.read_news(m) }
+    if m.performative is .Failure | .NotUnderstood { return [] }
+    d.owner = from
+    let words = split(m.text())
+    let (what, one) = (word(words, 0), word(words, 1))
+    let me = jade.acl.Aid.of(d.me)
+    match what {
+        "list" => [say(m, std.text.join(d.lines, ","))],
+        "stop" => [say(m, "bye"), .Finish],
+        "twice" => {
+            d.lines.push(one.clone())
+            [say(m, "one:$one"), say(m, "two:$one")]
+        },
+        "later" => [.SetAlarm { name: word(words, 2), after_ms: number(one) }],
+        "never" => [.ClearAlarm { name: one }],
+        "self" => [.Send(jade.acl.Message { performative: .Inform, receivers: [me], content: .Text(one) })],
+        "topic" => [.Subscribe(jade.acl.Aid.topic(one)), say(m, "subscribed")],
+        "register" => [.Send(jade.df.registering(me, selling(one), "register"))],
+        "watch" => [.SendStanding(jade.df.subscribing(me, selling(one), "watch"))],
+        "pad" => {
+            d.pad = Vec.filled(number(one), 0u8)
+            [say(m, "padded")]
+        },
+        _ => {
+            d.lines.push(m.text())
+            [say(m, "${d.lines.len()}:${m.text()}")]
+        },
+    }
+}
+
+/// DFの返事か知らせ。載っている名前を書き足す。
+priv fn Diary.read_news(mut d: Diary, m: jade.acl.Message) -> Vec<jade.replica.Want> {
+    if m.performative == .Agree { return [] }
+    if m.conversation_id == Option.Some("register") { return d.note(if m.performative == .Inform { "registered" } else { m.text() }) }
+    let found = jade.df.found(m) catch { jade.Refused { message, .. } => return d.note(message), jade.acl.Bad { what } => return d.note(what) }
+    let out: Vec<jade.replica.Want> = []
+    for x in found { if x.agent is .Some(a) { out.append_move(d.note(a.local_name())) } }
+    out
+}
+
+priv fn selling(kind: str) -> jade.df.Description { jade.df.Description { services: [jade.df.Service { name: "probe", kind: kind.clone() }] } }
 
 priv fn say(m: jade.acl.Message, text: str) -> jade.replica.Want {
     let reply = m.reply(.Inform)
@@ -55,13 +130,13 @@ priv fn say(m: jade.acl.Message, text: str) -> jade.replica.Want {
 }
 
 /// 終わるまで動かす。戻り値は終了コード。
-priv fn run_twin(config: jade.Config, name: str, ports: str) -> u8 needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } {
+priv fn run_twin(config: jade.Config, name: str, ports: str) -> u8 needs { std.sys.Env, jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let known: Option<jade.replica.Pair> = try pair(name, ports)
     let .Some(p) = known else {
-        complain("JADE_TWIN: LISTEN PEER [first]")
+        complain("JADE_TWIN: LISTEN PEER... [first]")
         return 2
     }
-    let end = jade.replica.run(config, p, Diary { lines: [] }, { d, m => write(d, m) }) catch {
+    let end = jade.replica.run_events(config, p, Diary {}, { d, e => live(d, e) }) catch {
         jade.replica.Unheard { what } => {
             complain("cannot listen: $what")
             return 1
@@ -75,3 +150,6 @@ priv fn run_twin(config: jade.Config, name: str, ports: str) -> u8 needs { jade.
     std.Log.info("the end: $lines")
     0
 }
+
+/// 数でなければ0。
+priv fn number(text: str) -> u64 { std.text.parse_u64(text) ?? 0 }

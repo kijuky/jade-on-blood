@@ -19,11 +19,14 @@ Package {
         Dep { name: "jade", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade" }, caps: [.Net, .Clock, .Scheduler] }
         Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }
         Dep { name: "jade.java", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/java" }, caps: [] }
+        Dep { name: "jade.replica", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/replica" }, caps: [.Net, .Clock, .Scheduler, .Random] }
         Dep { name: "jade.wire", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wire" }, caps: [.Net] }
     ]
     grants: [Grant { via: ["jade", "jade.internal"], caps: [.Net, .Clock, .Scheduler] }]
 }
 ```
+
+`jade.java` と `jade.replica` は、使うときだけで構いません。
 
 接続は `run` が受け持ちます。自分の `scope` の中で `fork` し、エージェントが終わったら `stop` で終わらせます。
 
@@ -113,46 +116,73 @@ fn answer_object(m: jade.acl.Message) -> jade.acl.Message fails { jade.acl.Bad }
 
 ## 控えのあるエージェント
 
-`jade.replica` は、同じエージェントを 2 つのプロセスで動かします。代表だけが JADE とやり取りし、代表がいなくなると、控えが続きをします。
-エージェントは、届いたものと今の状態から、新しい状態と、してほしいことを返す関数として書きます。
+`jade.replica` は、同じエージェントを 2 つ以上のプロセスで動かします。代表だけが JADE とやり取りし、代表がいなくなると、控えが続きをします。
+エージェントは、起きたことと今の状態から、新しい状態と、してほしいことを返す関数として書きます。
 
 ```blood
 @derive(bind.Pack)
 struct Count { seen: i64 }
 
-fn count(s: Count, m: jade.acl.Message) -> jade.replica.Next<Count> {
-    let state = Count { seen: s.seen + 1 }
-    let reply = m.reply(.Inform)
-    reply.content = .Text("${state.seen}")
-    let wants: Vec<jade.replica.Want> = [.Send(reply)]
-    if m.text() == "stop" { wants.push(.Finish) }
-    jade.replica.Next { state, wants }
+/// 10 分のあいだ何も届かなければ終わる。
+fn count(s: Count, e: jade.replica.Event) -> jade.replica.Next<Count> {
+    let wants: Vec<jade.replica.Want> = [.SetAlarm { name: "quiet", after_ms: 600_000 }]
+    match e {
+        .Born { .. } => jade.replica.Next { state: Count { seen: s.seen }, wants },
+        .Alarm { .. } => jade.replica.Next { state: Count { seen: s.seen }, wants: [.Finish] },
+        .Message(m) => {
+            let state = Count { seen: s.seen + 1 }
+            let reply = m.reply(.Inform)
+            reply.content = .Text("${state.seen}")
+            wants.push(.Send(reply))
+            jade.replica.Next { state, wants }
+        },
+    }
 }
 
-/// 2 つのプロセスで、`listen` と `peer` を入れ替え、片方だけ `first` を `true` にして動かす。
-fn run_counter(config: jade.Config, listen: std.sys.SocketAddr, peer: std.sys.SocketAddr, first: bool) -> Count needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended, jade.replica.Unheard } {
-    let pair = jade.replica.Pair { name: "counter", kind: "example.Counter[version=1]", listen, peer, first }
-    jade.replica.run(config, pair, Count { seen: 0 }, { s, m => count(s, m) })?
+/// 2 つのプロセスで、`listen` と `peer` を入れ替え、片方だけ `first` を `true` にして動かす。`key` は両方で同じもの。
+fn run_counter(config: jade.Config, listen: std.sys.SocketAddr, peer: std.sys.SocketAddr, key: [u8; 32], first: bool) -> Count needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended, jade.replica.Unheard } {
+    let pair = jade.replica.Pair { name: "counter", kind: "example.Counter[version=1]", listen, peer, first, key: .Some(key) }
+    jade.replica.run_events(config, pair, Count { seen: 0 }, { s, e => count(s, e) })?
 }
 ```
 
-代表は、1 通ごとに、新しい状態と送るものを控えに預けます。控えが受け取ってから、JADE に「届いた」と返し、送ります。
+代表は、1 つ片づけるごとに、新しい状態と送るものを控えに預けます。控えが受け取ってから、JADE に「届いた」と返し、送ります。
 引き継ぐ控えは、代表の BackEnd をそのまま引き取るので、登録も、片づいていないメッセージも残っています。
 
-| 起きること | どうなるか |
-|---|---|
-| 代表が落ちる | `patience_ms`（既定は 5 秒）のあとに控えが引き継ぐ。届いていたメッセージも、順番のまま片づける |
-| 代表が落ちずに止まる、またはマシンごと消える | 引き継いだあとの最初の 1 通だけ、最長で約 60 秒遅れる。JADE が、前の接続をあきらめるまで待つため |
-| 止まっていた代表が戻る | 更新はすべて断られ、控えになる |
-| 控えが落ちる | 代表は、次の 1 通を片づけずに待つ。控えを動かし直すと続ける。その間のメッセージは JADE にたまる |
-| 引き継いだ代表も、控えが戻る前に落ちる | 状態はなくなる。状態はメモリーにだけある |
-| JADE が、たまったものを配り直している途中で代表が落ちる | まれに、1 通を 2 回片づける。JADE が、同じメッセージを別の番号で配り直すため |
-| 送ったものが届いたか分からないまま代表が落ち、BackEnd もなくなる | 同じメッセージが 2 回届く |
+| 起きること | 控えが 1 つ | 控えが 2 つ以上 |
+|---|---|---|
+| 代表が落ちる | `patience_ms`（既定は 5 秒）のあとに控えが引き継ぐ。届いていたメッセージも、順番のまま片づける | 同じ。残りが半分より多ければ、投票で 1 つを選ぶ |
+| 控えが 1 つ落ちる | 代表は、次の 1 つを片づけずに待つ。その間のメッセージは JADE にたまる | 待たずに続ける |
+| 止まっていた代表が戻る | 更新はすべて断られ、控えになる | 同じ |
+| 半分以上が落ちる | （控えも代表もいなくなると）状態はなくなる | 戻って、残りの全員と話せるまで待つ。みんな落ちると、状態はなくなる |
 
-- 2 つのプロセスの間の接続には、暗号も相手の確認もありません。信用できるネットワークだけで使ってください
-- 2 回片づけては困るエージェントは、処理したメッセージの番号（`conversation_id` など）を状態に入れて、重複を捨ててください
-- 状態は 16 MiB までです。1 通ごとに丸ごと送ります
-- 自分自身への送信、DF、トピック、一時停止、AMS からの作成には、まだ対応していません
+どちらの場合も、次のことは残ります。
+
+- 代表が落ちずに止まる、またはマシンごと消えると、引き継いだあとの最初の 1 通だけ、最長で約 60 秒遅れます。JADE が、前の接続をあきらめるまで待つためです
+- JADE が、たまったものを配り直している途中で代表が落ちると、まれに 1 通を 2 回片づけます。JADE が、同じメッセージを別の番号で配り直すためです。困るエージェントは、処理したメッセージの番号（`conversation_id` など）を状態に入れて、重複を捨ててください
+- 送ったものが届いたか分からないまま代表が落ち、BackEnd もなくなると、同じメッセージが 2 回届きます
+
+控えを増やすには、`others` に残りのプロセスの `listen` を並べ、全部で 3 つか 5 つにします。始まるのは、全部がそろったときです。
+
+`key` は、32 バイトの乱数です。同じ鍵を持つプロセスとだけ話し、やり取りに封をします（[Noise](https://noiseprotocol.org/noise.html) の `NNpsk0`。実装は未監査です）。
+省くと、`listen` に届くだれもが状態を読み書きできるので、信用できるネットワークだけで使ってください。
+
+頼めることは、次のとおりです。
+
+| `Want` | |
+|---|---|
+| `Send` | 送る。自分あてなら、次に `Event.Message` として起きる |
+| `SetAlarm`、`ClearAlarm` | 時間がたったら `Event.Alarm` を起こす。代表が替わっても残る |
+| `Subscribe`、`Unsubscribe` | トピックに入る、出る。`Config.topics` が要る |
+| `SendStanding`、`EndStanding` | 送って、BackEnd が作り直されたら送り直す。DF の購読に使う |
+| `Finish` | 終わる。控えも一緒に終わる |
+
+DF への頼みは、`jade.df.registering` や `jade.df.subscribing` で作ったメッセージを送り、返事を `jade.df.found` で読みます。
+
+状態は 16 MiB までで、1 つ片づけるごとに丸ごと送ります。大きいときは `snapshot_every` を増やすと、間は出来事だけを送り、控えは引き継ぐときに関数をやり直して追いつきます。
+同じ状態と出来事に違う結果を返す関数なら、引き継ぐときに気付いて止まります。
+
+一時停止と、AMS からの作成には対応していません。
 
 ## 接続の一時休止
 
@@ -214,7 +244,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | DF へのサービスの登録と検索（`jade.df`） | できます |
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
-| 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つです |
+| 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -224,18 +254,22 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | 接続の一時休止（`drop_down_ms`） | できます。つなぎ先は `BEManagementService` の口です |
 | 圧縮したパケット | 作っていません。JADE 4.6.0 は、送るときも受けるときも圧縮を使わないためです。届いたら、接続を保ったまま断ります |
 
+接続がつながるのと同時にメッセージが届くと、JADE 4.6.0 の側が固まり、その BackEnd が使えなくなることが、まれにあります（[kijuky/jade#17](https://github.com/kijuky/jade/issues/17)）。
+FrontEnd の側からは避けられません。
+
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
 
 ## パッケージ
 
 | パッケージ | 内容 | 分けた理由 |
 |---|---|---|
-| [`jade`](jade) | コンテナー、エージェント、DF、トピック、控えによる引き継ぎ | 使う人が依存する API |
+| [`jade`](jade) | コンテナー、エージェント、DF、トピック | 使う人が依存する API |
 | [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
 | [`jade.wire`](jade/wire) | メインコンテナーとの 1 本の接続と、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
 | [`jade.java`](jade/java) | Java の直列化の読み書き | Java の相手と話さない人には要らない。権限も要らない |
-| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、SL、2 本の接続の管理 | 約束なしに変えるもの。外からは依存できない |
+| [`jade.replica`](jade/replica) | 控えのあるエージェント | 控えとの接続の鍵を作るのに、乱数の権限が要る |
+| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、SL、2 本の接続の管理、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
 | [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
 | [`echo`](examples/echo)、[`echo_tcp`](examples/echo_tcp)、[`echo_tls`](examples/echo_tls) | 見本 | 環境変数や標準出力の権限と、OpenSSL の FFI は、見本にだけ要る |
 | [`probe`](it/probe) | 結合テストのエージェント | テストにだけ要る |
@@ -251,7 +285,7 @@ blood build probe.main -o build/probe
 cd it && sbt testFull
 ```
 
-代表をでたらめな時に落とすテストは、環境変数 `TWIN_CRASHES` で落とす回数を変えられます（既定は 5 回）。
+代表をでたらめな時に落とすテストは、環境変数 `TWIN_CRASHES`（控えが 1 つ、既定は 5 回）と `TRIO_CRASHES`（控えが 2 つ、既定は 6 回）で、落とす回数を変えられます。
 
 ## ライセンス
 

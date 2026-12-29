@@ -1,0 +1,93 @@
+/// 1つの接続で運ぶ言葉。鍵があれば、互いにそれを知っていることを確かめ、封をして運ぶ。
+namespace jade.replica
+
+/// 1つの言葉に許す長さ。状態の大きさも、これで決まる。
+const LETTER_MAX: u64 = bind.MAX_PACK_BYTES
+
+/// 1つの封に入れる長さ。Noiseの1つの言葉は、しるしを入れて65535バイトまで。
+priv const SEAL_MAX: u64 = 65_535 - jade.internal.noise.TAG_LEN
+
+priv const PROLOGUE: str = "jade.replica"
+
+/// 封のしかた。
+struct Post { priv line: Option<jade.internal.noise.Line> }
+
+/// つなぐ側が、名乗りを済ませる。
+fn Post.call(fd: std.os.Fd, key: Option<[u8; 32]>) -> Post needs { std.sys.Net, std.sys.Random } fails { jade.wire.Broken, std.sys.IoError, jade.internal.noise.Unsealed } {
+    let .Some(k) = key else { return Post { line: .None } }
+    let h = shake(k)?
+    std.sys.Net.send(fd, h.write_first("")?.view_of())?
+    let (_, line) = h.read_second(take_exactly(fd, jade.internal.noise.KEY_LEN + jade.internal.noise.TAG_LEN)?.view_of())?
+    Post { line: .Some(line) }
+}
+
+/// 待つ側が、名乗りを済ませる。
+fn Post.pick_up(fd: std.os.Fd, key: Option<[u8; 32]>) -> Post needs { std.sys.Net, std.sys.Random } fails { jade.wire.Broken, std.sys.IoError, jade.internal.noise.Unsealed } {
+    let .Some(k) = key else { return Post { line: .None } }
+    let h = shake(k)?
+    let (theirs, _) = h.read_first(take_exactly(fd, jade.internal.noise.KEY_LEN + jade.internal.noise.TAG_LEN)?.view_of())?
+    let (second, line) = h.write_second(theirs, "")?
+    std.sys.Net.send(fd, second.view_of())?
+    Post { line: .Some(line) }
+}
+
+priv fn shake(key: [u8; 32]) -> jade.internal.noise.Handshake needs { std.sys.Random } fails { jade.wire.Broken } {
+    let random = std.sys.Random.bytes(jade.internal.noise.KEY_LEN) catch { e => fail jade.wire.Broken { what: "no randomness: $e" } }
+    let own: [u8; 32] = [0; 32]
+    for i in 0..own.len { own[i] = random[i] }
+    jade.internal.noise.Handshake.new(std.bytes.of_str(PROLOGUE), key, own)
+}
+
+/// 長さ4バイトのあとに、中身が続く。長さにも、封をする。
+fn Post.put(mut p: Post, fd: std.os.Fd, body: std.bytes.Bytes) needs { std.sys.Net } fails { std.sys.IoError, jade.internal.noise.Unsealed } {
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(body.len().to_u32())
+    let out = std.bytes.Bytes.with_capacity(body.len() + 64)
+    p.write(head.view_of(), mut out)?
+    let (rest, at) = (body.view_of(), 0u64)
+    while at < rest.len {
+        let end = std.num.min(at + SEAL_MAX, rest.len)
+        p.write(rest[at..end], mut out)?
+        at = end
+    }
+    std.sys.Net.send(fd, out.view_of())?
+}
+
+priv fn Post.write(mut p: Post, part: [u8], mut out: std.bytes.Bytes) fails { jade.internal.noise.Unsealed } {
+    let .Some(line) = p.line else {
+        out.push_bytes(part)
+        return
+    }
+    line.sending.seal(part, mut out)?
+    p.line = .Some(line)
+}
+
+fn Post.take(mut p: Post, fd: std.os.Fd) -> std.bytes.Bytes needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError, jade.acl.Bad, jade.internal.noise.Unsealed } {
+    let head = std.bytes.Bytes.new()
+    p.read(fd, 4, mut head)?
+    let r = std.bytes.Reader.new(head.view_of())
+    let n = (r.u32_be() ?? 0).to_u64()
+    if n > LETTER_MAX { fail jade.acl.Bad { what: "too long" } }
+    let out = std.bytes.Bytes.new()
+    while out.len() < n { p.read(fd, std.num.min(SEAL_MAX, n - out.len()), mut out)? }
+    out
+}
+
+/// 封を開けて`n`バイトになるものを読む。
+priv fn Post.read(mut p: Post, fd: std.os.Fd, n: u64, mut out: std.bytes.Bytes) needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError, jade.internal.noise.Unsealed } {
+    let .Some(line) = p.line else {
+        out.push_bytes(take_exactly(fd, n)?.view_of())
+        return
+    }
+    let sealed = take_exactly(fd, n + jade.internal.noise.TAG_LEN)?
+    line.receiving.open(sealed.view_of(), mut out)?
+    p.line = .Some(line)
+}
+
+priv fn take_exactly(fd: std.os.Fd, n: u64) -> std.bytes.Bytes needs { std.sys.Net } fails { jade.wire.Broken, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    while buf.len() < n {
+        if std.sys.Net.recv_upto(fd, mut buf, n - buf.len())? == 0 { fail jade.wire.Broken { what: "closed by the peer" } }
+    }
+    buf
+}

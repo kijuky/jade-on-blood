@@ -1,0 +1,80 @@
+/// DFの項目の、内容言語での書き方と読み方。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.DFService, jade.domain.FIPAAgentManagement).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+priv fn write_aid(a: jade.acl.Aid) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("agent-identifier")
+    f.put_text("name", a.name)
+    if a.addresses.len() > 0 {
+        let xs: Vec<jade.internal.sl.Term> = [.Word("sequence")]
+        for x in a.addresses { xs.push(.Word(x.clone())) }
+        f.put("addresses", .List(xs))
+    }
+    f.term()
+}
+
+priv fn read_aid(t: jade.internal.sl.Term) -> jade.acl.Aid {
+    jade.acl.Aid { name: t.field("name").text(), addresses: t.field("addresses").texts() }
+}
+
+priv fn Service.write(s: Service) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("service-description")
+    f.put_text("name", s.name)
+    f.put_text("type", s.kind)
+    f.put_text("ownership", s.ownership)
+    f.put_set("protocols", jade.internal.sl.words(s.protocols))
+    f.put_set("languages", jade.internal.sl.words(s.languages))
+    f.put_set("ontologies", jade.internal.sl.words(s.ontologies))
+    let properties: Vec<jade.internal.sl.Term> = []
+    for p in s.properties {
+        let x = jade.internal.sl.frame("property")
+        x.put_text("name", p.key)
+        x.put("value", .Word(p.value.clone()))
+        properties.push(x.term())
+    }
+    f.put_set("properties", properties)
+    f.term()
+}
+
+priv fn Service.read(t: jade.internal.sl.Term) -> Service {
+    let properties: Vec<jade.acl.Property> = []
+    for p in t.field("properties").items() {
+        properties.push(jade.acl.Property { key: p.field("name").text(), value: p.field("value").text() })
+    }
+    Service {
+        name: t.field("name").text(),
+        kind: t.field("type").text(),
+        ownership: t.field("ownership").text(),
+        protocols: t.field("protocols").texts(),
+        ontologies: t.field("ontologies").texts(),
+        languages: t.field("languages").texts(),
+        properties,
+    }
+}
+
+pub fn Description.write(d: Description) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("df-agent-description")
+    if d.agent is .Some(a) { f.put("name", write_aid(a)) }
+    f.put_set("protocols", jade.internal.sl.words(d.protocols))
+    f.put_set("languages", jade.internal.sl.words(d.languages))
+    f.put_set("ontologies", jade.internal.sl.words(d.ontologies))
+    let services: Vec<jade.internal.sl.Term> = []
+    for s in d.services { services.push(s.write()) }
+    f.put_set("services", services)
+    f.term()
+}
+
+pub fn Description.read(t: jade.internal.sl.Term) -> Description {
+    let services: Vec<Service> = []
+    for s in t.field("services").items() { services.push(Service.read(s)) }
+    Description {
+        agent: .Some(read_aid(t.field("name"))),
+        services,
+        protocols: t.field("protocols").texts(),
+        ontologies: t.field("ontologies").texts(),
+        languages: t.field("languages").texts(),
+    }
+}

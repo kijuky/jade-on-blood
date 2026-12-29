@@ -84,7 +84,8 @@ pub struct Container {
     priv births: std.sync.Channel<Birth>
 }
 
-fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
+/// `jade.`で始まるほかのパッケージのためのもの。外からは使えない。
+pub fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
     let addrs: Vec<std.sys.SocketAddr> = [config.addr]
     for a in config.others { addrs.push(a) }
     jade.internal.jicp.Settings {
@@ -94,11 +95,12 @@ fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
         max_disconnection_ms: config.max_disconnection_ms,
         response_ms: config.response_ms,
         drop_down_ms: config.drop_down_ms,
-        services: if config.topics { TOPIC_SERVICE } else { "" },
+        services: if config.topics { jade.internal.jicp.TOPIC_SERVICE } else { "" },
     }
 }
 
-fn Ended.of(e: jade.internal.jicp.Ended) -> Ended {
+/// `jade.`で始まるほかのパッケージのためのもの。外からは使えない。
+pub fn Ended.of(e: jade.internal.jicp.Ended) -> Ended {
     match e {
         .Unreachable { what } => .Unreachable { what: what.clone() },
         .Refused { what } => .Refused { what: what.clone() },

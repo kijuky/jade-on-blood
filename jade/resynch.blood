@@ -14,14 +14,14 @@ priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.L
     c.inboxes.with { mut all =>
         for i in all {
             if !i.born { continue }
-            commands.push(jade.internal.jicp.Command { code: jade.internal.jicp.BORN_AGENT, params: [.Text(i.name.clone())] })
-            for t in i.topics { commands.push(topic_command(i.name, "register", t)) }
-            for m in i.standing { commands.push(message_command(i.name, m)) }
+            commands.push(jade.internal.jicp.born(i.name))
+            for t in i.topics { commands.push(jade.internal.jicp.topic_command(i.name, "register", t)) }
+            for m in i.standing { commands.push(jade.internal.jicp.message_out(i.name, m)) }
             if i.suspended { commands.push(state_command(i.name, true)) }
         }
     }
     for command in commands {
-        let name = text_at(command.params, if command.code == jade.internal.jicp.MESSAGE_OUT { 1 } else { 0 })
+        let name = jade.internal.jicp.text_at(command.params, if command.code == jade.internal.jicp.MESSAGE_OUT { 1 } else { 0 })
         std.Log.info("registering $name again")
         try { let _ = call(c, command)? } catch {
             Refused { class, message } => {
