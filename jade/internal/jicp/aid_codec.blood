@@ -20,14 +20,14 @@ pub fn put_aid(a: jade.acl.Aid, mut out: std.bytes.Bytes) fails { jade.acl.Bad }
     if a.addresses.len() > 0 { head |= AID_ADDRESSES }
     if a.resolvers.len() > 0 { head |= AID_RESOLVERS }
     out.push_byte(head)
-    if a.name.len() > 0 { put_utf(mut out, a.name)? }
+    if a.name.len() > 0 { jade.internal.bytes.put_utf(mut out, a.name)? }
     for i in 0..a.addresses.len() {
-        put_utf(mut out, a.addresses[i])?
-        put_bool(mut out, i + 1 < a.addresses.len())
+        jade.internal.bytes.put_utf(mut out, a.addresses[i])?
+        jade.internal.bytes.put_bool(mut out, i + 1 < a.addresses.len())
     }
     for i in 0..a.resolvers.len() {
         put_aid(a.resolvers[i], mut out)?
-        put_bool(mut out, i + 1 < a.resolvers.len())
+        jade.internal.bytes.put_bool(mut out, i + 1 < a.resolvers.len())
     }
     put_properties(mut out, a.slots)?
 }
@@ -36,19 +36,19 @@ pub fn get_aid(mut r: std.bytes.Reader) -> jade.acl.Aid fails { jade.acl.Bad } {
 
 priv fn decode_aid(mut r: std.bytes.Reader, depth: u64) -> jade.acl.Aid fails { jade.acl.Bad } {
     if depth > AID_DEPTH { fail jade.acl.Bad { what: "AID resolvers nested too deeply" } }
-    let head = get_u8(mut r)?
-    let name = if head & AID_NAME != 0 { get_utf(mut r)? } else { "" }
+    let head = jade.internal.bytes.get_u8(mut r)?
+    let name = if head & AID_NAME != 0 { jade.internal.bytes.get_utf(mut r)? } else { "" }
     let addresses: Vec<str> = []
     let more = head & AID_ADDRESSES != 0
     while more {
-        addresses.push(get_utf(mut r)?)
-        more = get_bool(mut r)?
+        addresses.push(jade.internal.bytes.get_utf(mut r)?)
+        more = jade.internal.bytes.get_bool(mut r)?
     }
     let resolvers: Vec<jade.acl.Aid> = []
     more = head & AID_RESOLVERS != 0
     while more {
         resolvers.push(decode_aid(mut r, depth + 1)?)
-        more = get_bool(mut r)?
+        more = jade.internal.bytes.get_bool(mut r)?
     }
     let slots = get_properties(mut r, (head & AID_SLOTS).to_u64())?
     jade.acl.Aid { name, addresses, resolvers, slots }
@@ -56,16 +56,16 @@ priv fn decode_aid(mut r: std.bytes.Reader, depth: u64) -> jade.acl.Aid fails { 
 
 priv fn put_properties(mut out: std.bytes.Bytes, ps: Vec<jade.acl.Property>) fails { jade.acl.Bad } {
     for p in ps {
-        put_utf(mut out, p.key)?
-        put_utf(mut out, p.value)?
+        jade.internal.bytes.put_utf(mut out, p.key)?
+        jade.internal.bytes.put_utf(mut out, p.value)?
     }
 }
 
 priv fn get_properties(mut r: std.bytes.Reader, n: u64) -> Vec<jade.acl.Property> fails { jade.acl.Bad } {
     let out: Vec<jade.acl.Property> = []
     for _i in 0..n {
-        let key = get_utf(mut r)?
-        let value = get_utf(mut r)?
+        let key = jade.internal.bytes.get_utf(mut r)?
+        let value = jade.internal.bytes.get_utf(mut r)?
         out.push(jade.acl.Property { key, value })
     }
     out

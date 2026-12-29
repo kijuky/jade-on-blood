@@ -40,25 +40,25 @@ const PROPERTIES: u8 = 0x3f
 priv fn flag(x: Option<str>, bit: u8) -> u8 { if x is .Some(_) { bit } else { 0 } }
 
 priv fn put_opt(mut out: std.bytes.Bytes, x: Option<str>) fails { jade.acl.Bad } {
-    if x is .Some(s) { put_utf(mut out, s)? }
+    if x is .Some(s) { jade.internal.bytes.put_utf(mut out, s)? }
 }
 
 priv fn get_opt(mut r: std.bytes.Reader, head: u8, bit: u8) -> Option<str> fails { jade.acl.Bad } {
     if head & bit == 0 { return .None }
-    .Some(get_utf(mut r)?)
+    .Some(jade.internal.bytes.get_utf(mut r)?)
 }
 
 priv fn put_aids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
     for a in xs {
-        put_bool(mut out, true)
+        jade.internal.bytes.put_bool(mut out, true)
         put_aid(a, mut out)?
     }
-    put_bool(mut out, false)
+    jade.internal.bytes.put_bool(mut out, false)
 }
 
 priv fn get_aids(mut r: std.bytes.Reader) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
     let out: Vec<jade.acl.Aid> = []
-    while get_bool(mut r)? { out.push(get_aid(mut r)?) }
+    while jade.internal.bytes.get_bool(mut r)? { out.push(get_aid(mut r)?) }
     out
 }
 
@@ -105,9 +105,9 @@ pub fn put_message(m: jade.acl.Message, mut out: std.bytes.Bytes) fails { jade.a
 }
 
 pub fn get_message(mut r: std.bytes.Reader) -> jade.acl.Message fails { jade.acl.Bad } {
-    let performative = performative_from(get_u8(mut r)?)?
-    let head = get_u8(mut r)?
-    let tail = get_u8(mut r)?
+    let performative = performative_from(jade.internal.bytes.get_u8(mut r)?)?
+    let head = jade.internal.bytes.get_u8(mut r)?
+    let tail = jade.internal.bytes.get_u8(mut r)?
     let sender: Option<jade.acl.Aid> = if head & HAS_SENDER != 0 { .Some(get_aid(mut r)?) } else { .None }
     let language = get_opt(mut r, head, HAS_LANGUAGE)?
     let ontology = get_opt(mut r, head, HAS_ONTOLOGY)?
@@ -116,7 +116,7 @@ pub fn get_message(mut r: std.bytes.Reader) -> jade.acl.Message fails { jade.acl
     let conversation_id = get_opt(mut r, head, HAS_CONVERSATION_ID)?
     let in_reply_to = get_opt(mut r, head, HAS_IN_REPLY_TO)?
     let reply_with = get_opt(mut r, head, HAS_REPLY_WITH)?
-    let reply_by: Option<u64> = if tail & HAS_REPLY_BY != 0 { .Some(get_u64(mut r)?) } else { .None }
+    let reply_by: Option<u64> = if tail & HAS_REPLY_BY != 0 { .Some(jade.internal.bytes.get_u64(mut r)?) } else { .None }
     let properties = get_properties(mut r, (tail & PROPERTIES).to_u64())?
     let receivers = get_aids(mut r)?
     let reply_to = get_aids(mut r)?
@@ -129,9 +129,9 @@ pub fn get_message(mut r: std.bytes.Reader) -> jade.acl.Message fails { jade.acl
 
 /// 文字列の内容は、JADE側のJVMの既定の文字コードで届く。UTF-8のほかは読み替えられない。
 priv fn decode_content(mut r: std.bytes.Reader) -> jade.acl.Content fails { jade.acl.Bad } {
-    let kind = get_u8(mut r)?
+    let kind = jade.internal.bytes.get_u8(mut r)?
     if kind == 0 { return .Empty }
-    let bytes = get_bytes(mut r, get_u32(mut r)?.to_u64())?
+    let bytes = jade.internal.bytes.get_bytes(mut r, jade.internal.bytes.get_u32(mut r)?.to_u64())?
     match kind {
         1 => .Text(std.text.from_utf8_lossy(bytes)),
         2 => .Binary(bytes),

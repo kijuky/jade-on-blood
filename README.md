@@ -18,6 +18,7 @@ Package {
     deps: [
         Dep { name: "jade", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade" }, caps: [.Net, .Clock, .Scheduler] }
         Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }
+        Dep { name: "jade.java", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/java" }, caps: [] }
         Dep { name: "jade.wire", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wire" }, caps: [.Net] }
     ]
     grants: [Grant { via: ["jade", "jade.internal"], caps: [.Net, .Clock, .Scheduler] }]
@@ -84,6 +85,32 @@ blood build echo_tcp.main -o build/echo_tcp
 build/echo_tcp 127.0.0.1 1099 blood
 ```
 
+## Java のオブジェクト
+
+JADE のエージェントが `setContentObject` で載せた Java のオブジェクトは、`jade.java` で読めます。クラスは作らず、値だけを取り出します。
+
+```blood
+fn answer_object(m: jade.acl.Message) -> jade.acl.Message fails { jade.acl.Bad } {
+    let reply = m.reply(.Inform)
+    let .Binary(data) = m.content else { return reply }
+    let d = jade.java.read(data)?
+    if d.plain(d.root())? is .List(items) {
+        reply.content = .Binary(jade.java.write(.Int(items.len().to_i32()))?)
+    }
+    reply
+}
+```
+
+| Java の型 | `Plain` |
+|---|---|
+| 数と真偽の箱、`String`、`byte[]`、配列、`ArrayList`、`HashMap`、`Date` | 読み書きできます。書いたものは `getContentObject` で読めます |
+| `LinkedList`、`HashSet`、`TreeMap`、`List.of` など | `List` か `Map` として読めます |
+| 列挙と、`writeObject` を持たない自作のクラス | `Constant` か `Object` として読めます。書けません |
+| 独自の並びで書くクラス（`LocalDate`、`BigDecimal` など） | `Document` から、書かれたままの並びを取り出せます |
+
+入れ子の深さは 64、値の数は 100 万までです。
+新しく作るエージェントどうしの約束には、言語によらない形を使ってください。
+
 ## 接続の一時休止
 
 `Config.drop_down_ms` を設定すると、その間何も流れなければ、メインコンテナーに BackEnd を残したまま接続を切ります（JADE の drop-down）。
@@ -143,6 +170,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | メインコンテナーからの、エージェントやコンテナーの終了 | できます |
 | DF へのサービスの登録と検索（`jade.df`） | できます |
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
+| Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -162,7 +190,9 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
 | [`jade.wire`](jade/wire) | メインコンテナーとの 1 本の接続と、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
+| [`jade.java`](jade/java) | Java の直列化の読み書き | Java の相手と話さない人には要らない。権限も要らない |
 | [`jade.internal`](jade/internal) | JICP、LEAP の符号化、SL、2 本の接続の管理 | 約束なしに変えるもの。外からは依存できない |
+| [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
 | [`echo`](examples/echo)、[`echo_tcp`](examples/echo_tcp)、[`echo_tls`](examples/echo_tls) | 見本 | 環境変数や標準出力の権限と、OpenSSL の FFI は、見本にだけ要る |
 | [`probe`](it/probe) | 結合テストのエージェント | テストにだけ要る |
 

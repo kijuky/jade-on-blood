@@ -56,7 +56,7 @@ priv fn put_param(mut out: std.bytes.Bytes, p: Param) fails { jade.acl.Bad } {
         .Null => out.push_byte(0),
         .Text(s) => {
             out.push_byte(1)
-            put_utf(mut out, s)?
+            jade.internal.bytes.put_utf(mut out, s)?
         },
         .Acl(m) => {
             out.push_byte(2)
@@ -65,11 +65,11 @@ priv fn put_param(mut out: std.bytes.Bytes, p: Param) fails { jade.acl.Bad } {
         .Texts(xs) => {
             out.push_byte(3)
             out.push_byte(xs.len().to_u8())
-            for x in xs { put_utf(mut out, x)? }
+            for x in xs { jade.internal.bytes.put_utf(mut out, x)? }
         },
         .Flag(x) => {
             out.push_byte(4)
-            put_bool(mut out, x)
+            jade.internal.bytes.put_bool(mut out, x)
         },
         .Int(x) => {
             out.push_byte(5)
@@ -84,26 +84,26 @@ priv fn put_param(mut out: std.bytes.Bytes, p: Param) fails { jade.acl.Bad } {
 
 pub fn Command.decode(bytes: [u8]) -> Command fails { jade.acl.Bad } {
     let r = std.bytes.Reader.new(bytes)
-    let code = get_u8(mut r)?
-    let n = get_u8(mut r)?
+    let code = jade.internal.bytes.get_u8(mut r)?
+    let n = jade.internal.bytes.get_u8(mut r)?
     let params: Vec<Param> = []
     for _i in 0..n { params.push(get_param(mut r)?) }
     Command { code, params }
 }
 
 priv fn get_param(mut r: std.bytes.Reader) -> Param fails { jade.acl.Bad } {
-    match get_u8(mut r)? {
+    match jade.internal.bytes.get_u8(mut r)? {
         0 => .Null,
-        1 => .Text(get_utf(mut r)?),
+        1 => .Text(jade.internal.bytes.get_utf(mut r)?),
         2 => .Acl(get_message(mut r)?),
         3 => {
             let xs: Vec<str> = []
-            let n = get_u8(mut r)?
-            for _i in 0..n { xs.push(get_utf(mut r)?) }
+            let n = jade.internal.bytes.get_u8(mut r)?
+            for _i in 0..n { xs.push(jade.internal.bytes.get_utf(mut r)?) }
             .Texts(xs)
         },
-        4 => .Flag(get_bool(mut r)?),
-        5 => .Int(get_u32(mut r)?.to_i32()),
+        4 => .Flag(jade.internal.bytes.get_bool(mut r)?),
+        5 => .Int(jade.internal.bytes.get_u32(mut r)?.to_i32()),
         6 => .Id(get_aid(mut r)?),
         _ => fail jade.acl.Bad { what: "unknown parameter kind" },
     }

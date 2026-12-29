@@ -1,0 +1,166 @@
+/// [[Plain]]を、Javaの`ObjectInputStream`が読める形で書く。
+///
+/// 番号（serialVersionUID）と項目は、Java 25の`ObjectStreamClass`が答えるものに合わせている。
+///
+/// Written from the Java Object Serialization Specification, chapter 6.
+namespace jade.java
+
+/// 書いたことのあるクラスの定義は、番号で指す。
+priv struct Known { name: str, handle: u32 }
+
+priv struct Writer { out: std.bytes.Bytes, next: u32, known: Vec<Known> }
+
+/// 項目の型の印と名前。
+priv struct Column { kind: u8, name: str }
+
+/// 列挙と、[[Plain]]にない型のオブジェクトは書けない。相手のクラスの番号と項目の型が要るため。
+pub fn write(x: Plain) -> Vec<u8> fails { jade.acl.Bad } {
+    let w = Writer { out: std.bytes.Bytes.new(), next: FIRST_HANDLE, known: [] }
+    w.out.push_u32_be(MAGIC)
+    w.put(x, 0)?
+    let Writer { out, .. } = w
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 番号を1つ使う。
+priv fn Writer.count(mut w: Writer) { w.next += 1 }
+
+priv fn Writer.text(mut w: Writer, s: str) {
+    let body = jade.internal.bytes.modified_utf8(s)
+    if body.len() <= jade.internal.bytes.UTF_MAX {
+        w.out.push_byte(STRING)
+        w.out.push_u16_be(body.len().to_u16())
+    } else {
+        w.out.push_byte(LONG_STRING)
+        w.out.push_u64_be(body.len())
+    }
+    w.out.push_bytes(body.view_of())
+    w.count()
+}
+
+/// 親クラスのないクラスの定義。
+priv fn Writer.class(mut w: Writer, name: str, version: u64, flags: u8, columns: Vec<Column>) fails { jade.acl.Bad } {
+    if !w.seen(name) {
+        w.define(name, version, flags, columns)?
+        w.out.push_byte(NULL)
+    }
+}
+
+priv fn Writer.seen(mut w: Writer, name: str) -> bool {
+    let .Some(i) = w.known.find_index({ k => k.name == name }) else { return false }
+    w.out.push_byte(REFERENCE)
+    w.out.push_u32_be(w.known[i].handle)
+    true
+}
+
+/// 親クラスの定義の手前まで。
+priv fn Writer.define(mut w: Writer, name: str, version: u64, flags: u8, columns: Vec<Column>) fails { jade.acl.Bad } {
+    w.out.push_byte(CLASS_DESC)
+    jade.internal.bytes.put_utf(mut w.out, name)?
+    w.out.push_u64_be(version)
+    w.known.push(Known { name: name.clone(), handle: w.next })
+    w.count()
+    w.out.push_byte(flags)
+    w.out.push_u16_be(columns.len().to_u16())
+    for c in columns {
+        w.out.push_byte(c.kind)
+        jade.internal.bytes.put_utf(mut w.out, c.name)?
+    }
+    w.out.push_byte(END)
+}
+
+/// `Integer`などの箱。値はこのあとに書く。
+priv fn Writer.box(mut w: Writer, name: str, version: u64, kind: u8) fails { jade.acl.Bad } {
+    w.out.push_byte(OBJECT)
+    if !w.seen(name) {
+        w.define(name, version, SERIALIZABLE, [Column { kind, name: "value" }])?
+        if kind == 'Z' { w.out.push_byte(NULL) } else { w.class("java.lang.Number", 0x86ac951d0b94e08b, SERIALIZABLE, [])? }
+    }
+    w.count()
+}
+
+priv fn Writer.array(mut w: Writer, name: str, version: u64, n: u64) fails { jade.acl.Bad } {
+    w.out.push_byte(ARRAY)
+    w.class(name, version, SERIALIZABLE, [])?
+    w.count()
+    w.out.push_u32_be(size(n)?)
+}
+
+/// Javaの長さは、符号のある32ビット。
+priv fn size(n: u64) -> u32 fails { jade.acl.Bad } {
+    if n > 0x7fff_ffff { fail bad("too long for Java") }
+    n.to_u32()
+}
+
+priv fn Writer.put(mut w: Writer, x: Plain, depth: u64) fails { jade.acl.Bad } {
+    if depth > DEPTH { fail bad("nested too deeply") }
+    match x {
+        .Null => w.out.push_byte(NULL),
+        .Bool(b) => {
+            w.box("java.lang.Boolean", 0xcd207280d59cfaee, 'Z')?
+            jade.internal.bytes.put_bool(mut w.out, b)
+        },
+        .Int(n) => {
+            w.box("java.lang.Integer", 0x12e2a0a4f7818738, 'I')?
+            w.out.push_u32_be(std.i32.cast_unsigned(n))
+        },
+        .Long(n) => {
+            w.box("java.lang.Long", 0x3b8be490cc8f23df, 'J')?
+            w.out.push_u64_be(std.i64.cast_unsigned(n))
+        },
+        .Double(n) => {
+            w.box("java.lang.Double", 0x80b3c24a296bfb04, 'D')?
+            w.out.push_u64_be(n.to_bits())
+        },
+        .Text(s) => w.text(s),
+        .Bytes(xs) => {
+            w.array("[B", 0xacf317f8060854e0, xs.len())?
+            w.out.push_bytes(xs)
+        },
+        .Array(xs) => {
+            w.array("[Ljava.lang.Object;", 0x90ce589f1073296c, xs.len())?
+            for v in xs { w.put(v, depth + 1)? }
+        },
+        .List(xs) => {
+            w.out.push_byte(OBJECT)
+            w.class("java.util.ArrayList", 0x7881d21d99c7619d, SERIALIZABLE | WRITE_METHOD, [Column { kind: 'I', name: "size" }])?
+            w.count()
+            w.out.push_u32_be(size(xs.len())?)
+            w.block([size(xs.len())?])
+            for v in xs { w.put(v, depth + 1)? }
+            w.out.push_byte(END)
+        },
+        .Map(ps) => {
+            // 表の大きさは2の累乗で、4分の3まで埋まる。
+            let room: u32 = 16
+            while (room / 4 * 3).to_u64() < ps.len() && room < 0x4000_0000 { room *= 2 }
+            w.out.push_byte(OBJECT)
+            w.class("java.util.HashMap", 0x0507dac1c31660d1, SERIALIZABLE | WRITE_METHOD, [Column { kind: 'F', name: "loadFactor" }, Column { kind: 'I', name: "threshold" }])?
+            w.count()
+            w.out.push_u32_be(std.f32.to_bits(0.75))
+            w.out.push_u32_be(room / 4 * 3)
+            w.block([room, size(ps.len())?])
+            for p in ps {
+                w.put(p.key, depth + 1)?
+                w.put(p.value, depth + 1)?
+            }
+            w.out.push_byte(END)
+        },
+        .Date(ms) => {
+            w.out.push_byte(OBJECT)
+            w.class("java.util.Date", 0x686a81014b597419, SERIALIZABLE | WRITE_METHOD, [])?
+            w.count()
+            let bits = std.i64.cast_unsigned(ms)
+            w.block([(bits >> 32).to_u32(), (bits & 0xffff_ffff).to_u32()])
+            w.out.push_byte(END)
+        },
+        .Constant { class, .. } | .Object { class, .. } => fail bad("cannot write $class"),
+    }
+}
+
+/// `writeInt`で書いた独自の並び。
+priv fn Writer.block(mut w: Writer, xs: Vec<u32>) {
+    w.out.push_byte(BLOCK)
+    w.out.push_byte((xs.len() * 4).to_u8())
+    for x in xs { w.out.push_u32_be(x) }
+}

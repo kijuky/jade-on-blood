@@ -1,0 +1,110 @@
+/// 読んだデータの形。クラスは作らず、クラスの名前と、項目の値と、クラスが独自に書いたものをそのまま持つ。
+///
+/// 同じものを何度も指したり、輪になったりしていることがあるので、オブジェクトは番号で指す。
+///
+/// Written from the Java Object Serialization Specification, chapter 6.
+namespace jade.java
+
+/// 1つの値。オブジェクト、配列、文字列は`Ref`で、中身は[[Document]]から取り出す。
+@derive(Copy, std.Eq)
+pub enum Value {
+    Null,
+    Bool(bool),
+    Byte(u8),
+    Short(i16),
+    /// UTF-16の1単位。
+    Char(u16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    Ref(u64),
+}
+
+/// クラスが`writeObject`や`writeExternal`で書いた、独自の並びの1つ。
+@derive(std.Eq)
+pub enum Extra {
+    /// 数などを`DataOutputStream`の形で並べたもの。
+    Data(Vec<u8>),
+    Item(Value),
+}
+
+/// クラスの定義。
+struct Shape {
+    name: str
+    flags: u8
+    fields: Vec<Slot>
+    /// 親クラス。
+    parent: Option<u64>
+    /// 定義を最後まで読んだか。
+    ready: bool
+}
+
+/// `kind`は、Javaの型の印の1文字め。
+struct Slot { kind: u8, name: str }
+
+/// 1つのオブジェクトの、1つのクラスの分。
+struct Part { shape: u64, values: Vec<Value>, extras: Vec<Extra> }
+
+enum Node {
+    Text(str),
+    Bytes(Vec<u8>),
+    Array { shape: u64, items: Vec<Value> },
+    Constant { shape: u64, name: str },
+    /// 親クラスの分から順に並ぶ。
+    Object { shape: u64, parts: Vec<Part> },
+    /// `java.lang.Class`の値。
+    Class { shape: u64 },
+    /// 読んでいる途中。
+    Unfinished,
+}
+
+pub struct Document { shapes: Vec<Shape>, nodes: Vec<Node>, root: Value }
+
+pub fn Document.root(d: Document) -> Value { d.root }
+
+/// `v`のクラスの名前。配列は`[I`のようなJavaの内部の名前。オブジェクトでなければ空。
+pub fn Document.class_name(d: Document, v: Value) -> str {
+    let .Ref(at) = v else { return "" }
+    match d.nodes[at] {
+        .Text(_) => "java.lang.String",
+        .Bytes(_) => "[B",
+        .Array { shape, .. } | .Constant { shape, .. } | .Object { shape, .. } => d.shapes[shape].name.clone(),
+        .Class { .. } => "java.lang.Class",
+        .Unfinished => "",
+    }
+}
+
+/// オブジェクトの項目。同じ名前が親クラスにもあれば、子の分。
+pub fn Document.field(d: Document, v: Value, name: str) -> Option<Value> {
+    let .Ref(at) = v else { return .None }
+    let .Object { parts, .. } = d.nodes[at] else { return .None }
+    let found: Option<Value> = .None
+    for p in parts {
+        if d.shapes[p.shape].fields.find_index({ s => s.name == name }) is .Some(i) { found = .Some(p.values[i]) }
+    }
+    found
+}
+
+/// `class`が独自に書いた並び。並び方は、クラスごとに決まっている。
+pub fn Document.extras(d: Document, v: Value, class: str) -> Vec<Extra> {
+    if v is .Ref(at) && d.nodes[at] is .Object { parts, .. } {
+        for p in parts { if d.shapes[p.shape].name == class { return p.extras.clone() } }
+    }
+    []
+}
+
+/// 文字列、または列挙の定数の名前。
+pub fn Document.text(d: Document, v: Value) -> Option<str> {
+    let .Ref(at) = v else { return .None }
+    match d.nodes[at] { .Text(s) | .Constant { name: s, .. } => .Some(s.clone()), _ => .None }
+}
+
+/// 配列の中身。`byte[]`は[[Document.bytes]]で取り出す。
+pub fn Document.items(d: Document, v: Value) -> Option<Vec<Value>> {
+    if v is .Ref(at) && d.nodes[at] is .Array { items, .. } { .Some(items.clone()) } else { .None }
+}
+
+pub fn Document.bytes(d: Document, v: Value) -> Option<Vec<u8>> {
+    if v is .Ref(at) && d.nodes[at] is .Bytes(xs) { .Some(xs.clone()) } else { .None }
+}

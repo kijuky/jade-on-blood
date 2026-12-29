@@ -1,0 +1,160 @@
+/// よく使うJavaの型と、Bloodの値との対応。
+///
+/// クラスごとの並びは、Java 25の`java.util`の`writeObject`が書いたものに合わせている。
+namespace jade.java
+
+@derive(std.Eq)
+pub enum Plain {
+    Null,
+    Bool(bool),
+    /// `Integer`。読むときは、`Byte`と`Short`も。
+    Int(i32),
+    Long(i64),
+    /// `Double`。読むときは、`Float`も。
+    Double(f64),
+    /// `String`。読むときは、`Character`も。
+    Text(str),
+    /// `byte[]`
+    Bytes(Vec<u8>),
+    /// 配列。書くときは`Object[]`。
+    Array(Vec<Plain>),
+    /// `ArrayList`。読むときは、`LinkedList`、`HashSet`、`LinkedHashSet`、`TreeSet`、`List.of`なども。
+    List(Vec<Plain>),
+    /// `HashMap`。読むときは、`LinkedHashMap`、`TreeMap`、`Map.of`も。並び順は届いたまま。
+    Map(Vec<Pair>),
+    /// `java.util.Date`。1970年からのミリ秒。
+    Date(i64),
+    /// 列挙の定数。
+    Constant { class: str, name: str },
+    /// 決まった並びで書かれた、そのほかのクラス。項目は親クラスの分から並ぶ。
+    Object { class: str, fields: Vec<Member> },
+}
+
+@derive(std.Eq)
+pub struct Pair { pub key: Plain, pub value: Plain }
+
+@derive(std.Eq)
+pub struct Member { pub name: str, pub value: Plain }
+
+/// `v`を、よく使う型の値に直す。何度も指されているものは、その数だけ複製される。
+///
+/// 独自の並びで書かれた知らないクラスと、輪になったものは断る。そういうものは、[[Document]]から直接読む。
+pub fn Document.plain(d: Document, v: Value) -> Plain fails { jade.acl.Bad } {
+    let left: u64 = VALUES
+    expand(d, v, mut left, 0)?
+}
+
+/// 複製する量を数える。短い列が大きなものを何度も指していても、記憶域を使い切らないため。
+priv fn charge(mut left: u64, bytes: u64) fails { jade.acl.Bad } {
+    let cost = 1 + bytes / 16
+    if left < cost { fail bad("too large when expanded") }
+    left -= cost
+}
+
+priv fn expand(d: Document, v: Value, mut left: u64, depth: u64) -> Plain fails { jade.acl.Bad } {
+    if depth > DEPTH { fail bad("nested too deeply, or in a circle") }
+    charge(mut left, 0)?
+    match v {
+        .Null => .Null,
+        .Bool(x) => .Bool(x),
+        // Javaの`byte`には符号がある。
+        .Byte(x) => .Int(if x < 0x80 { x.to_i32() } else { x.to_i32() - 0x100 }),
+        .Short(x) => .Int(x.to_i32()),
+        .Char(x) => .Text(letter(x)),
+        .Int(x) => .Int(x),
+        .Long(x) => .Long(x),
+        .Float(x) => .Double(x.to_f64()),
+        .Double(x) => .Double(x),
+        .Ref(at) => match d.nodes[at] {
+            .Text(s) => {
+                charge(mut left, s.len())?
+                .Text(s.clone())
+            },
+            .Bytes(xs) => {
+                charge(mut left, xs.len())?
+                .Bytes(xs.clone())
+            },
+            .Array { items, .. } => .Array(expand_all(d, items, mut left, depth)?),
+            .Constant { name, .. } => {
+                let class = d.class_name(v)
+                charge(mut left, class.len() + name.len())?
+                .Constant { class, name: name.clone() }
+            },
+            .Object { parts, .. } => object(d, v, parts, mut left, depth)?,
+            .Class { .. } | .Unfinished => fail bad("a class is not a value"),
+        },
+    }
+}
+
+/// サロゲートの片方だけなら、U+FFFDになる。
+priv fn letter(unit: u16) -> str {
+    let out = ""
+    out.push_char(std.text.Char.check(unit.to_u32()) ?? 0xfffd)
+    out
+}
+
+priv fn expand_all(d: Document, items: Vec<Value>, mut left: u64, depth: u64) -> Vec<Plain> fails { jade.acl.Bad } {
+    let out: Vec<Plain> = []
+    for x in items { out.push(expand(d, x, mut left, depth + 1)?) }
+    out
+}
+
+priv fn object(d: Document, v: Value, parts: Vec<Part>, mut left: u64, depth: u64) -> Plain fails { jade.acl.Bad } {
+    let class = d.class_name(v)
+    match class {
+        "java.lang.Boolean" | "java.lang.Byte" | "java.lang.Short" | "java.lang.Character" | "java.lang.Integer" | "java.lang.Long" | "java.lang.Float" | "java.lang.Double" =>
+            expand(d, d.field(v, "value") ?? .Null, mut left, depth + 1)?,
+        "java.util.Date" => .Date(date(d.extras(v, class))?),
+        "java.util.ArrayList" | "java.util.LinkedList" | "java.util.HashSet" | "java.util.LinkedHashSet" => .List(expand_all(d, own(parts), mut left, depth)?),
+        // 先頭は並べ方（`Comparator`）。
+        "java.util.TreeSet" => {
+            let items = own(parts)
+            if items.len() == 0 { fail bad("a TreeSet without an order") }
+            let _ = items.remove(0) ?? .Null
+            .List(expand_all(d, items, mut left, depth)?)
+        },
+        "java.util.HashMap" | "java.util.LinkedHashMap" | "java.util.TreeMap" => .Map(pairs(expand_all(d, own(parts), mut left, depth)?)?),
+        // `List.of`、`Set.of`、`Map.of`は、この代わりの型で書かれる。
+        "java.util.CollSer" => {
+            let all = expand_all(d, own(parts), mut left, depth)?
+            if d.field(v, "tag") == Option.Some(Value.Int(3)) { .Map(pairs(all)?) } else { .List(all) }
+        },
+        _ => {
+            let fields: Vec<Member> = []
+            for p in parts {
+                if d.shapes[p.shape].flags & SERIALIZABLE == 0 && d.shapes[p.shape].flags & EXTERNALIZABLE == 0 { continue }
+                if d.shapes[p.shape].flags & (WRITE_METHOD | EXTERNALIZABLE) != 0 { fail bad("$class is written in its own form") }
+                for i in 0..p.values.len() {
+                    let name = d.shapes[p.shape].fields[i].name.clone()
+                    charge(mut left, name.len())?
+                    fields.push(Member { name, value: expand(d, p.values[i], mut left, depth + 1)? })
+                }
+            }
+            charge(mut left, class.len())?
+            .Object { class, fields }
+        },
+    }
+}
+
+/// 独自の並びのうち、オブジェクトだけ。長さなどの数は、オブジェクトの数で分かるので要らない。
+priv fn own(parts: Vec<Part>) -> Vec<Value> {
+    let out: Vec<Value> = []
+    for p in parts {
+        for x in p.extras { if x is .Item(v) { out.push(v) } }
+    }
+    out
+}
+
+priv fn pairs(all: Vec<Plain>) -> Vec<Pair> fails { jade.acl.Bad } {
+    if all.len() % 2 != 0 { fail bad("a map with a key and no value") }
+    let out: Vec<Pair> = []
+    for i in 0..all.len() / 2 { out.push(Pair { key: all[2 * i].clone(), value: all[2 * i + 1].clone() }) }
+    out
+}
+
+priv fn date(extras: Vec<Extra>) -> i64 fails { jade.acl.Bad } {
+    if extras.len() == 0 { fail bad("a date without a time") }
+    let .Data(xs) = extras[0] else { fail bad("a date without a time") }
+    let r = std.bytes.Reader.new(xs)
+    std.u64.cast_signed(jade.internal.bytes.get_u64(mut r)?)
+}

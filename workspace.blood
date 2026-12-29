@@ -1,4 +1,4 @@
 Workspace {
-    members: ["jade", "jade/acl", "jade/wire", "jade/tls", "jade/internal", "examples/echo", "examples/echo_tcp", "examples/echo_tls", "it/probe"]
+    members: ["jade", "jade/acl", "jade/wire", "jade/tls", "jade/java", "jade/internal", "jade/internal/bytes", "examples/echo", "examples/echo_tcp", "examples/echo_tls", "it/probe"]
     toolchain: "0.0.26"
 }

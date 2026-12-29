@@ -1,0 +1,112 @@
+/// 本物のJava（25）が書いたデータを読む。読み書きの往復と、本物のJavaが読めることは`it/`でも確かめる。
+namespace jade.java
+
+priv fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
+    out
+}
+
+priv fn nibble(b: u8) -> u8 { if b <= '9' { b - '0' } else { b - 'a' + 10 } }
+
+priv fn load(hex: str) -> Plain fails { jade.acl.Bad } {
+    let d = read(unhex(hex))?
+    d.plain(d.root())?
+}
+
+/// `new HashMap<>(Map.of("k", 2L))`
+priv const MAP: str = "aced0005737200116a6176612e7574696c2e486173684d61700507dac1c31660d103000246000a6c6f6164466163746f724900097468726573686f6c6478703f40000000000001770800000002000000017400016b7372000e6a6176612e6c616e672e4c6f6e673b8be490cc8f23df0200014a000576616c7565787200106a6176612e6c616e672e4e756d62657286ac951d0b94e08b0200007870000000000000000278"
+/// `LocalDate.of(2026, 12, 29)`
+priv const DAY: str = "aced00057372000d6a6176612e74696d652e536572955d84ba1b2248b20c00007870770703000007ea0c1d78"
+
+test "common Java values are read" {
+    // `new ArrayList<>(List.of(1, "あ"))`
+    assert load("aced0005737200136a6176612e7574696c2e41727261794c6973747881d21d99c7619d03000149000473697a65787000000002770400000002737200116a6176612e6c616e672e496e746567657212e2a0a4f781873802000149000576616c7565787200106a6176612e6c616e672e4e756d62657286ac951d0b94e08b020000787000000001740003e3818278")? == .List([.Int(1), .Text("あ")])
+    assert load(MAP)? == .Map([Pair { key: .Text("k"), value: .Long(2) }])
+    // `new Date(5)`
+    assert load("aced00057372000e6a6176612e7574696c2e44617465686a81014b59741903000078707708000000000000000578")? == .Date(5)
+    // `List.of("x")`と`Map.of("k", "v")`
+    assert load("aced0005737200116a6176612e7574696c2e436f6c6c536572578eabb63a1ba8110300014900037461677870000000017704000000017400017878")? == .List([.Text("x")])
+    assert load("aced0005737200116a6176612e7574696c2e436f6c6c536572578eabb63a1ba8110300014900037461677870000000037704000000027400016b7400017678")? == .Map([Pair { key: .Text("k"), value: .Text("v") }])
+    // `Thread.State.NEW`
+    assert load("aced00057e7200166a6176612e6c616e672e54687265616424537461746500000000000000001200007872000e6a6176612e6c616e672e456e756d000000000000000012000078707400034e4557")? == .Constant { class: "java.lang.Thread$$State", name: "NEW" }
+}
+
+test "a class with its own form is kept as it was written" {
+    let d = read(unhex(DAY))?
+    assert d.class_name(d.root()) == "java.time.Ser"
+    // 種類、年、月、日。
+    assert d.extras(d.root(), "java.time.Ser") == [Extra.Data([3, 0, 0, 7, 0xea, 12, 29])]
+    assert (try d.plain(d.root())) is .Err(_)
+}
+
+test "what is written can be read" {
+    let long = ""
+    for _i in 0..70_000 { long.push("x") }
+    let all: Plain = .List([
+        .Null, .Bool(true), .Int(-1), .Int(7), .Long(-9_000_000_000), .Double(0.5), .Text("日本😀\0"), .Text(long), .Bytes([0, 255]),
+        .Array([.Int(1), .Text("a")]), .Map([Pair { key: .Text("k"), value: .List([]) }]), .Date(-5),
+    ])
+    let d = read(write(all)?)?
+    assert d.plain(d.root())? == all
+    assert (try write(.Constant { class: "a.B", name: "C" })) is .Err(_)
+}
+
+/// `Object[]`を`levels`段、どの段も次の段を2回指すように重ねる。
+priv fn doubling(levels: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(MAGIC)
+    for i in 0..levels {
+        out.push_byte(ARRAY)
+        if i == 0 {
+            out.push_bytes(b"\x72\x00\x02[L\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x78\x70")
+        } else {
+            out.push_byte(REFERENCE)
+            out.push_u32_be(FIRST_HANDLE)
+        }
+        out.push_u32_be(2)
+    }
+    out.push_byte(NULL)
+    out.push_byte(NULL)
+    for i in 1..levels {
+        out.push_byte(REFERENCE)
+        out.push_u32_be(FIRST_HANDLE + 1 + (levels - i).to_u32())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "small data cannot grow without a limit" {
+    let small = read(doubling(3))?
+    assert small.plain(small.root())? is .Array(_)
+    let huge = read(doubling(60))?
+    assert (try huge.plain(huge.root())) is .Err(_)
+    assert (try read(doubling(70))) is .Err(_)
+    // 自分を含む配列。
+    let circle = read(b"\xac\xed\x00\x05\x75\x72\x00\x02[L\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x78\x70\x00\x00\x00\x01\x71\x00\x7e\x00\x01")?
+    assert (try circle.plain(circle.root())) is .Err(_)
+}
+
+/// 読めても読めなくても、止まらなければよい。
+priv fn survives(data: Vec<u8>) -> bool {
+    let read: Option<Document> = try read(data)
+    if read is .Some(d) {
+        let _ = d.class_name(d.root())
+        let _ = d.field(d.root(), "value")
+        let _ = (try d.plain(d.root())) is .Ok(_)
+    }
+    true
+}
+
+test "broken data is refused without a crash" {
+    for hex in [MAP, DAY] {
+        let whole = unhex(hex)
+        for i in 0..whole.len() {
+            assert (try read(whole[..i])) is .Err(_)
+            for flip in [1u8, 2, 4, 8, 16, 32, 64, 128, 255] {
+                let broken = whole.clone()
+                broken[i] = broken[i] ^ flip
+                assert survives(broken)
+            }
+        }
+    }
+}

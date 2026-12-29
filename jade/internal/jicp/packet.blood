@@ -96,7 +96,7 @@ priv fn parse(mut r: std.bytes.Reader) -> Option<Packet> fails { jade.acl.Bad } 
         let n = r.u32_le()?.to_u64()
         if n > DATA_MAX { fail jade.acl.Bad { what: "packet is too long" } }
         if n > r.remaining() { return .None }
-        data = .Some(get_bytes(mut r, n)?)
+        data = .Some(jade.internal.bytes.get_bytes(mut r, n)?)
     }
     .Some(Packet { kind, flags: info & (COMPRESSED | RECONNECT | TERMINATED), session, recipient, data })
 }

@@ -1,0 +1,8 @@
+/// `jade.internal.bytes`: Javaの`DataOutputStream`の形のバイト列。
+///
+/// 権限の要らない`jade.java`が、通信の権限を持つ`jade.internal`に依存しなくて済むように分けている。
+Package {
+    name: "jade.internal.bytes"
+    caps: []
+    deps: [Dep { name: "jade.acl", caps: [] }]
+}

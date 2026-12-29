@@ -4,7 +4,7 @@
 ///
 /// `JADE_TOPICS`を設定すると、トピックを使えるようにする。
 ///
-/// 依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
+/// 内容がJavaのオブジェクトなら、読んだものを返す。そのほかの依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
 ///
 ///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
 ///     wait MS / nap MS
@@ -58,6 +58,10 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.t
             c.wake()
         } else if m.performative is .Inform && m.sender is .Some(who) && who.local_name() == "df" {
             c.send(me, jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of("tester")], content: .Text("late") })?
+        } else if m.content is .Binary(data) {
+            let reply = m.reply(.Inform)
+            reply.content = reply_object(data)
+            c.send(me, reply)?
         } else {
             answer(c, mut me, m)?
         }

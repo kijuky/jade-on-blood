@@ -1,0 +1,34 @@
+/// Javaのオブジェクトの受け答え。
+namespace probe
+
+/// 直列化されたオブジェクトを読み、書けるものは書き直して返す。書けないものは、読めた形を文字で返す。
+priv fn reply_object(data: [u8]) -> jade.acl.Content {
+    try {
+        let d = jade.java.read(data)?
+        let x = d.plain(d.root())?
+        let written: Option<Vec<u8>> = try jade.java.write(x)
+        if written is .Some(bytes) { .Binary(bytes) } else { .Text(render(x)) }
+    } catch { jade.acl.Bad { what } => .Text("unreadable: $what") }
+}
+
+priv fn render(x: jade.java.Plain) -> str {
+    match x {
+        .Null => "null",
+        .Int(n) => "$n",
+        .Text(s) => s.clone(),
+        .List(xs) => {
+            let shown: Vec<str> = []
+            for v in xs { shown.push(render(v)) }
+            let all = std.text.join(shown, ",")
+            "[$all]"
+        },
+        .Constant { class, name } => "$class.$name",
+        .Object { class, fields } => {
+            let shown: Vec<str> = []
+            for f in fields { shown.push("${f.name}=${render(f.value)}") }
+            let all = std.text.join(shown, ",")
+            "$class($all)"
+        },
+        _ => "?",
+    }
+}

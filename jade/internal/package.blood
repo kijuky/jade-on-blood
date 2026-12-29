@@ -5,5 +5,5 @@
 Package {
     name: "jade.internal"
     caps: [.Net, .Clock, .Scheduler]
-    deps: [Dep { name: "jade.acl", caps: [] }, Dep { name: "jade.wire", caps: [.Net] }]
+    deps: [Dep { name: "jade.acl", caps: [] }, Dep { name: "jade.internal.bytes", caps: [] }, Dep { name: "jade.wire", caps: [.Net] }]
 }

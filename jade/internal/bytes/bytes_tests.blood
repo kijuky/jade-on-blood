@@ -1,4 +1,4 @@
-namespace jade.internal.jicp
+namespace jade.internal.bytes
 
 priv fn utf(s: str) -> std.bytes.Bytes fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()

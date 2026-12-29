@@ -1,11 +1,11 @@
-/// LEAPのバイト列を組み立て、読み取る部品。
+/// Javaの`DataOutputStream`の形のバイト列を組み立て、読み取る部品。LEAPとJavaの直列化の両方で使う。
 ///
 /// 文字列はJavaの`DataOutputStream.writeUTF`の形で、長さ2バイトのあとに修正UTF-8が続く。
 /// 修正UTF-8は、U+0000を2バイトで、U+10000以上をサロゲートごとに3バイトで書く。
-namespace jade.internal.jicp
+namespace jade.internal.bytes
 
 /// `writeUTF`が書ける本文の上限。
-const UTF_MAX: u64 = 65535
+pub const UTF_MAX: u64 = 65535
 
 priv fn push_unit(mut out: std.bytes.Bytes, unit: u32) {
     if unit >= 1 && unit <= 0x7f {
@@ -20,8 +20,8 @@ priv fn push_unit(mut out: std.bytes.Bytes, unit: u32) {
     }
 }
 
-/// `writeUTF`と同じ形で`s`を書き足す。
-pub fn put_utf(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+/// `s`を修正UTF-8にする。
+pub fn modified_utf8(s: str) -> std.bytes.Bytes {
     let body = std.bytes.Bytes.with_capacity(s.len())
     for c in std.text.chars(s) {
         let code: u32 = c
@@ -33,6 +33,12 @@ pub fn put_utf(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
             push_unit(mut body, code)
         }
     }
+    body
+}
+
+/// `writeUTF`と同じ形で`s`を書き足す。
+pub fn put_utf(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+    let body = modified_utf8(s)
     if body.len() > UTF_MAX { fail jade.acl.Bad { what: "string longer than 65535 bytes" } }
     out.push_u16_be(body.len().to_u16())
     out.push_bytes(body.view_of())
@@ -45,6 +51,10 @@ pub fn get_u8(mut r: std.bytes.Reader) -> u8 fails { jade.acl.Bad } {
 }
 
 pub fn get_bool(mut r: std.bytes.Reader) -> bool fails { jade.acl.Bad } { get_u8(mut r)? != 0 }
+
+pub fn get_u16(mut r: std.bytes.Reader) -> u16 fails { jade.acl.Bad } {
+    match r.u16_be() { .Some(x) => x, .None => fail jade.acl.Bad { what: "unexpected end" } }
+}
 
 pub fn get_u32(mut r: std.bytes.Reader) -> u32 fails { jade.acl.Bad } {
     match r.u32_be() { .Some(x) => x, .None => fail jade.acl.Bad { what: "unexpected end" } }
@@ -84,7 +94,11 @@ priv fn push_scalar(mut out: str, code: u32) {
 
 /// `writeUTF`の形の文字列を読む。
 pub fn get_utf(mut r: std.bytes.Reader) -> str fails { jade.acl.Bad } {
-    let n: u64 = match r.u16_be() { .Some(x) => x.to_u64(), .None => fail jade.acl.Bad { what: "unexpected end" } }
+    get_text(mut r, get_u16(mut r)?.to_u64())?
+}
+
+/// `n`バイトの修正UTF-8を読む。
+pub fn get_text(mut r: std.bytes.Reader, n: u64) -> str fails { jade.acl.Bad } {
     let body = get_bytes(mut r, n)?
     let units = std.bytes.Reader.new(body)
     let out: str = ""

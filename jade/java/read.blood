@@ -1,0 +1,234 @@
+/// 直列化されたデータを、[[Document]]に読み取る。
+///
+/// Written from the Java Object Serialization Specification, chapter 6.
+namespace jade.java
+
+const MAGIC: u32 = 0xaced0005
+/// 参照の番号の始まり。
+const FIRST_HANDLE: u32 = 0x7e0000
+
+const NULL: u8 = 0x70
+const REFERENCE: u8 = 0x71
+const CLASS_DESC: u8 = 0x72
+const OBJECT: u8 = 0x73
+const STRING: u8 = 0x74
+const ARRAY: u8 = 0x75
+const CLASS: u8 = 0x76
+const BLOCK: u8 = 0x77
+const END: u8 = 0x78
+const LONG_BLOCK: u8 = 0x7a
+const LONG_STRING: u8 = 0x7c
+const PROXY_DESC: u8 = 0x7d
+const ENUM: u8 = 0x7e
+
+/// クラスの定義の印。
+const WRITE_METHOD: u8 = 1
+const SERIALIZABLE: u8 = 2
+const EXTERNALIZABLE: u8 = 4
+const BLOCK_DATA: u8 = 8
+
+/// 入れ子の深さの上限。
+const DEPTH: u64 = 64
+/// 作る値の数の上限。少ないバイト数から、大きなものを作らせないため。
+const VALUES: u64 = 1_000_000
+
+/// 読んでいる途中のもの。参照は、現れた順の番号で指してくる。
+struct Draft { shapes: Vec<Shape> = [], nodes: Vec<Node> = [], handles: Vec<Handle> = [], left: u64 = VALUES }
+
+@derive(Copy)
+enum Handle { Shape(u64), Node(u64) }
+
+fn bad(what: str) -> jade.acl.Bad { jade.acl.Bad { what: "serialized object: $what" } }
+
+/// 直列化されたオブジェクトを1つ読む。クラスを作ったり、クラスのメソッドを動かしたりはしない。
+///
+/// JDK 1.1の形の`Externalizable`は、クラスを知らないと読み飛ばせないので断る。
+pub fn read(data: [u8]) -> Document fails { jade.acl.Bad } {
+    let r = std.bytes.Reader.new(data)
+    if jade.internal.bytes.get_u32(mut r)? != MAGIC { fail bad("no stream header") }
+    let d = Draft {}
+    let root = d.value(mut r, 0)?
+    if !r.is_empty() { fail bad("more than one object") }
+    let Draft { shapes, nodes, .. } = d
+    Document { shapes, nodes, root }
+}
+
+fn Draft.spend(mut d: Draft) fails { jade.acl.Bad } {
+    if d.left == 0 { fail bad("too many values") }
+    d.left -= 1
+}
+
+fn Draft.add(mut d: Draft, move node: Node) -> u64 fails { jade.acl.Bad } {
+    d.spend()?
+    d.nodes.push(move node)
+    d.handles.push(.Node(d.nodes.len() - 1))
+    d.nodes.len() - 1
+}
+
+fn Draft.handle(d: Draft, mut r: std.bytes.Reader) -> Handle fails { jade.acl.Bad } {
+    let n = jade.internal.bytes.get_u32(mut r)?
+    if n < FIRST_HANDLE || (n - FIRST_HANDLE).to_u64() >= d.handles.len() { fail bad("unknown reference") }
+    d.handles[(n - FIRST_HANDLE).to_u64()]
+}
+
+fn Draft.value(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } { d.tagged(jade.internal.bytes.get_u8(mut r)?, mut r, depth)? }
+
+fn Draft.tagged(mut d: Draft, tag: u8, mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    if depth > DEPTH { fail bad("nested too deeply") }
+    match tag {
+        NULL => .Null,
+        REFERENCE => match d.handle(mut r)? { .Node(at) => .Ref(at), .Shape(_) => fail bad("a class where an object belongs") },
+        STRING => {
+            let n = jade.internal.bytes.get_u16(mut r)?.to_u64()
+            .Ref(d.add(.Text(jade.internal.bytes.get_text(mut r, n)?))?)
+        },
+        LONG_STRING => {
+            let n = jade.internal.bytes.get_u64(mut r)?
+            .Ref(d.add(.Text(jade.internal.bytes.get_text(mut r, n)?))?)
+        },
+        ARRAY => d.array(mut r, depth)?,
+        OBJECT => d.object(mut r, depth)?,
+        ENUM => {
+            let shape = d.known_shape(mut r, depth)?
+            let at = d.add(.Unfinished)?
+            let v = d.value(mut r, depth + 1)?
+            if v is .Ref(i) && d.nodes[i] is .Text(name) { d.nodes[at] = .Constant { shape, name: name.clone() } } else { fail bad("an enum constant without a name") }
+            .Ref(at)
+        },
+        CLASS => {
+            let shape = d.known_shape(mut r, depth)?
+            .Ref(d.add(.Class { shape })?)
+        },
+        _ => fail bad("unexpected tag $tag"),
+    }
+}
+
+fn Draft.array(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    let shape = d.known_shape(mut r, depth)?
+    let name = d.shapes[shape].name.clone()
+    let at = d.add(.Unfinished)?
+    // 負の長さは、残りより大きい数になる。
+    let n = jade.internal.bytes.get_u32(mut r)?.to_u64()
+    if name.len() < 2 || name.byte(0) != '[' || n > r.remaining() { fail bad("not an array") }
+    let kind = name.byte(1)
+    if kind == 'B' {
+        d.nodes[at] = .Bytes(jade.internal.bytes.get_bytes(mut r, n)?)
+    } else {
+        let items: Vec<Value> = []
+        for _i in 0..n { items.push(d.slot(kind, mut r, depth)?) }
+        d.nodes[at] = .Array { shape, items }
+    }
+    .Ref(at)
+}
+
+/// 型の決まった値を1つ読む。
+fn Draft.slot(mut d: Draft, kind: u8, mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    d.spend()?
+    match kind {
+        'Z' => .Bool(jade.internal.bytes.get_bool(mut r)?),
+        'B' => .Byte(jade.internal.bytes.get_u8(mut r)?),
+        'S' => {
+            let x = jade.internal.bytes.get_u16(mut r)?.to_i32()
+            .Short((if x < 0x8000 { x } else { x - 0x10000 }).to_i16())
+        },
+        'C' => .Char(jade.internal.bytes.get_u16(mut r)?),
+        'I' => .Int(std.u32.cast_signed(jade.internal.bytes.get_u32(mut r)?)),
+        'J' => .Long(std.u64.cast_signed(jade.internal.bytes.get_u64(mut r)?)),
+        'F' => .Float(std.f32.from_bits(jade.internal.bytes.get_u32(mut r)?)),
+        'D' => .Double(std.f64.from_bits(jade.internal.bytes.get_u64(mut r)?)),
+        'L' | '[' => d.value(mut r, depth + 1)?,
+        _ => fail bad("unknown field type $kind"),
+    }
+}
+
+fn Draft.object(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    let shape = d.known_shape(mut r, depth)?
+    let at = d.add(.Unfinished)?
+    // 値は、親クラスの分から順に並ぶ。
+    let line: Vec<u64> = [shape]
+    while d.shapes[line[line.len() - 1]].parent is .Some(up) { line.push(up) }
+    let parts: Vec<Part> = []
+    for i in 0..line.len() {
+        let class = line[line.len() - 1 - i]
+        d.spend()?
+        let flags = d.shapes[class].flags
+        let part = Part { shape: class, values: [], extras: [] }
+        if flags & SERIALIZABLE != 0 {
+            for j in 0..d.shapes[class].fields.len() {
+                let kind = d.shapes[class].fields[j].kind
+                part.values.push(d.slot(kind, mut r, depth)?)
+            }
+            if flags & WRITE_METHOD != 0 { part.extras = d.extras(mut r, depth)? }
+        } else if flags & EXTERNALIZABLE != 0 {
+            if flags & BLOCK_DATA == 0 { fail bad("${d.shapes[class].name} is in the JDK 1.1 form") }
+            part.extras = d.extras(mut r, depth)?
+        }
+        parts.push(part)
+    }
+    d.nodes[at] = .Object { shape, parts }
+    .Ref(at)
+}
+
+/// 終わりの印までの、独自の並び。
+fn Draft.extras(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> Vec<Extra> fails { jade.acl.Bad } {
+    let out: Vec<Extra> = []
+    loop {
+        d.spend()?
+        let tag = jade.internal.bytes.get_u8(mut r)?
+        if tag == END { return out }
+        if tag == BLOCK || tag == LONG_BLOCK {
+            let n = if tag == BLOCK { jade.internal.bytes.get_u8(mut r)?.to_u64() } else { jade.internal.bytes.get_u32(mut r)?.to_u64() }
+            out.push(.Data(jade.internal.bytes.get_bytes(mut r, n)?))
+        } else {
+            out.push(.Item(d.tagged(tag, mut r, depth + 1)?))
+        }
+    }
+}
+
+// クラスの定義 -------------------------------------------------------------------------------------
+
+fn Draft.known_shape(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> u64 fails { jade.acl.Bad } {
+    match d.shape(mut r, depth)? { .Some(at) => at, .None => fail bad("an object without a class") }
+}
+
+fn Draft.shape(mut d: Draft, mut r: std.bytes.Reader, depth: u64) -> Option<u64> fails { jade.acl.Bad } {
+    if depth > DEPTH { fail bad("nested too deeply") }
+    let tag = jade.internal.bytes.get_u8(mut r)?
+    match tag {
+        NULL => return .None,
+        REFERENCE => match d.handle(mut r)? { .Shape(at) if d.shapes[at].ready => return .Some(at), .Shape(_) => fail bad("a class inside its own definition"), .Node(_) => fail bad("an object where a class belongs") },
+        CLASS_DESC | PROXY_DESC => (),
+        _ => fail bad("unexpected tag $tag for a class"),
+    }
+    d.spend()?
+    let name = if tag == PROXY_DESC { "" } else { jade.internal.bytes.get_utf(mut r)? }
+    // 見分けるための番号（serialVersionUID）。
+    if tag == CLASS_DESC { let _ = jade.internal.bytes.get_u64(mut r)? }
+    let at = d.shapes.len()
+    d.shapes.push(Shape { name, flags: SERIALIZABLE, fields: [], parent: .None, ready: false })
+    d.handles.push(.Shape(at))
+    if tag == PROXY_DESC {
+        // 実行時に作られたクラス。名前の代わりに、インターフェースが並ぶ。
+        let n = jade.internal.bytes.get_u32(mut r)?.to_u64()
+        if n > r.remaining() { fail bad("cut short") }
+        let names: Vec<str> = []
+        for _i in 0..n { names.push(jade.internal.bytes.get_utf(mut r)?) }
+        let list = std.text.join(names, ",")
+        d.shapes[at].name = "proxy($list)"
+    } else {
+        d.shapes[at].flags = jade.internal.bytes.get_u8(mut r)?
+        for _i in 0..jade.internal.bytes.get_u16(mut r)?.to_u64() {
+            d.spend()?
+            let kind = jade.internal.bytes.get_u8(mut r)?
+            let field = jade.internal.bytes.get_utf(mut r)?
+            // 型の名前。値を読むのには要らない。
+            if kind == 'L' || kind == '[' { let _ = d.value(mut r, depth + 1)? }
+            d.shapes[at].fields.push(Slot { kind, name: field })
+        }
+    }
+    let _ = d.extras(mut r, depth)?
+    let parent = d.shape(mut r, depth + 1)?
+    d.shapes[at].parent = parent
+    d.shapes[at].ready = true
+    .Some(at)
+}
