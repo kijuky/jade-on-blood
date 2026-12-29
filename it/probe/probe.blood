@@ -7,6 +7,7 @@
 /// 依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
 ///
 ///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
+///     df subscribe KIND / df unsubscribe
 ///     topic subscribe NAME / topic unsubscribe NAME / topic publish NAME TEXT
 namespace probe
 
@@ -43,19 +44,64 @@ priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Di
     c.send(me, reply)?
 }
 
+/// 購読をやめたあとの知らせは、`tester`に`late`と伝える。
 priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     loop {
         let m = me.receive()?
         if m.text() == "stop" { return }
-        answer(c, mut me, m)?
+        if std.text.starts_with(m.text(), "df subscribe ") {
+            watch(c, mut me, m)?
+        } else if m.performative is .Inform && m.sender is .Some(who) && who.local_name() == "df" {
+            c.send(me, jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of("tester")], content: .Text("late") })?
+        } else {
+            answer(c, mut me, m)?
+        }
     }
+}
+
+/// `df unsubscribe`が届くまで、知らせを`order`の送り主へ伝える。ほかの依頼も、その間に片づける。
+priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let template = jade.df.Description { services: [jade.df.Service { kind: word(split(order.text()), 2) }] }
+    let news = jade.df.subscribe(c, me, template)?
+    defer jade.df.Subscription.cancel(move news, c, me)
+    tell(c, me, order, "watching")?
+    loop {
+        let m = me.receive()?
+        if news.read(m)? is .Some(changed) {
+            for d in changed { tell(c, me, order, "news:${show(d)}")? }
+        } else if m.text() == "df unsubscribe" {
+            return tell(c, me, m, "done")?
+        } else {
+            answer(c, mut me, m)?
+        }
+    }
+}
+
+priv fn tell(c: jade.Container, me: jade.Agent, order: jade.acl.Message, text: str) fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let reply = order.reply(.Inform)
+    reply.content = .Text(text.clone())
+    c.send(me, reply)?
+}
+
+/// `エージェント:種類:名前`を並べたもの。サービスがなければエージェントだけ。
+priv fn show(d: jade.df.Description) -> str {
+    let who = if d.agent is .Some(a) { a.local_name() } else { "?" }
+    if d.services.len() == 0 { return who }
+    let shown: Vec<str> = []
+    for s in d.services { shown.push("$who:${s.kind}:${s.name}") }
+    std.text.join(shown, " ")
+}
+
+priv fn split(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for w in std.text.split(text, " ") { words.push(w.clone()) }
+    words
 }
 
 /// 依頼を片づけて、結果か、失敗のわけを返す。
 priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     if m.performative is .Failure | .NotUnderstood { return }
-    let words: Vec<str> = []
-    for w in std.text.split(m.text(), " ") { words.push(w.clone()) }
+    let words = split(m.text())
     let reply = m.reply(.Inform)
     try { reply.content = .Text(perform(c, mut me, m, words)?) } catch {
         jade.Disconnected {} => fail jade.Disconnected {},
@@ -83,10 +129,7 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
                 "deregister" => jade.df.deregister(c, mut me)?,
                 _ => {
                     let found: Vec<str> = []
-                    for d in jade.df.search(c, mut me, offered, 10)? {
-                        let who = if d.agent is .Some(a) { a.local_name() } else { "?" }
-                        for s in d.services { found.push("$who:${s.kind}:${s.name}") }
-                    }
+                    for d in jade.df.search(c, mut me, offered, 10)? { found.push(show(d)) }
                     return std.text.join(found, " ")
                 },
             }

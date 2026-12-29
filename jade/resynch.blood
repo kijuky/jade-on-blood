@@ -8,7 +8,7 @@ namespace jade
 /// JADEで、相手やその先に届かなかったことを表す例外。
 priv const IMTP: str = "jade.core.IMTPException"
 
-/// 登録済みのエージェントと、そのトピックの購読と、止まっていることを、もう1度知らせる。
+/// 登録済みのエージェントと、そのトピックの購読と、続いている頼みと、止まっていることを、もう1度知らせる。
 priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.Log } {
     let commands: Vec<jade.internal.jicp.Command> = []
     c.inboxes.with { mut all =>
@@ -16,11 +16,12 @@ priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.L
             if !i.born { continue }
             commands.push(jade.internal.jicp.Command { code: jade.internal.jicp.BORN_AGENT, params: [.Text(i.name.clone())] })
             for t in i.topics { commands.push(topic_command(i.name, "register", t)) }
+            for m in i.standing { commands.push(message_command(i.name, m)) }
             if i.suspended { commands.push(state_command(i.name, true)) }
         }
     }
     for command in commands {
-        let name = text_at(command.params, 0)
+        let name = text_at(command.params, if command.code == jade.internal.jicp.MESSAGE_OUT { 1 } else { 0 })
         std.Log.info("registering $name again")
         try { let _ = call(c, command)? } catch {
             Refused { class, message } => {

@@ -1,0 +1,26 @@
+/// 相手が覚えておいて、あとから何度も返事をくれる頼み。
+///
+/// Written with reference to JADE 4.6.0 (jade.proto.SubscriptionInitiator).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// `m`を送る。BackEndが作り直されたら、相手も忘れているかもしれないので、[[Container.end_standing]]するまで、
+/// そのたびに同じものを送り直す。`m`は`conversation_id`で見分けるので、ほかと重ならないものを付けること。
+pub fn Container.send_standing(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
+    let full = address(c, from, m)
+    c.send(from, full)?
+    let name = from.aid.local_name()
+    c.inboxes.with { mut all =>
+        for i in mut all { if i.name == name { i.standing.push(full.clone()) } }
+    }
+}
+
+/// `conversation`の頼みを、もう送り直さない。相手には何も知らせない。
+pub fn Container.end_standing(c: Container, from: Agent, conversation: str) {
+    let name = from.aid.local_name()
+    let ended: Option<str> = .Some(conversation.clone())
+    c.inboxes.with { mut all =>
+        for i in mut all { if i.name == name { i.standing.retain({ m => m.conversation_id != ended }) } }
+    }
+}

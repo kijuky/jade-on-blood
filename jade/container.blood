@@ -61,6 +61,8 @@ priv linear struct Inbox {
     born: bool
     /// 購読しているトピック。
     topics: Vec<jade.acl.Aid>
+    /// 相手が覚えている頼み。
+    standing: Vec<jade.acl.Message>
     gate: jade.internal.Gate
     suspended: bool
 }

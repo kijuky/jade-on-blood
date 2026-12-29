@@ -30,7 +30,7 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
             jade.internal.Gate.release(move other)
             true
         } else {
-            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false, topics: [], gate: move other, suspended: false })
+            all.push_linear(Inbox { name: name.clone(), sink: move sink, born: false, topics: [], standing: [], gate: move other, suspended: false })
             false
         }
     }
@@ -76,21 +76,29 @@ priv fn release_agent(move a: Agent) {
 /// 同じコンテナーの中の宛先には、ここで届ける。BackEndは、そういう宛先へは届け返さない。
 pub fn Container.send(c: Container, from: Agent, m: jade.acl.Message) fails { Disconnected, Refused, jade.acl.Bad } {
     let platform = c.platform()
-    let out = m.clone()
-    if out.sender is .None { out.sender = .Some(from.aid.clone()) }
+    let out = address(c, from, m)
     let remote = false
-    for to in mut out.receivers {
-        if to.local_name().len() == to.name.len() { to.name = "${to.name}@$platform" }
-    }
     for to in out.receivers {
         let name = to.local_name()
         if to.name != "$name@$platform" || !deliver(c, name, out) { remote = true }
     }
     if !remote { return }
-    let _ = call(c, jade.internal.jicp.Command {
-        code: jade.internal.jicp.MESSAGE_OUT,
-        params: [.Acl(out), .Text(from.aid.local_name())],
-    })?
+    let _ = call(c, message_command(from.aid.local_name(), out))?
+}
+
+priv fn message_command(name: str, m: jade.acl.Message) -> jade.internal.jicp.Command {
+    jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_OUT, params: [.Acl(m.clone()), .Text(name.clone())] }
+}
+
+/// 送り主と、宛先のプラットフォームを補う。
+priv fn address(c: Container, from: Agent, m: jade.acl.Message) -> jade.acl.Message {
+    let platform = c.platform()
+    let out = m.clone()
+    if out.sender is .None { out.sender = .Some(from.aid.clone()) }
+    for to in mut out.receivers {
+        if to.local_name().len() == to.name.len() { to.name = "${to.name}@$platform" }
+    }
+    out
 }
 
 /// `name`の届け先に置く。いなければ`false`。

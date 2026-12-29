@@ -68,14 +68,10 @@ priv fn own(d: Description, me: jade.acl.Aid) -> Description {
 }
 
 /// DFに1つ頼み、その返事を待つ。待つ間に届いたほかのメッセージは取り置かれる。
-priv fn ask(c: jade.Container, mut me: jade.Agent, action: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
-    let platform = c.platform()
-    let df = jade.acl.Aid.of("df@$platform")
-    let request: Vec<jade.internal.sl.Term> = [.Word(action.clone()), d.write()]
-    if limits is .Some(x) { request.push(x.clone()) }
-    let content = jade.internal.sl.Term.List([.List([.Word("action"), write_aid(df), .List(request)])])
-    let id = std.sync.next_unique_id()
-    let tag = "${me.aid.local_name()}-df-$id"
+priv fn ask(c: jade.Container, mut me: jade.Agent, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let df = address(c)
+    let content = jade.internal.sl.Term.List([action(df, name, d, limits)])
+    let id = tag(me)
     c.send(me, jade.acl.Message {
         performative: .Request,
         receivers: [df],
@@ -83,17 +79,41 @@ priv fn ask(c: jade.Container, mut me: jade.Agent, action: str, d: Description, 
         language: .Some(jade.internal.sl.LANGUAGE),
         ontology: .Some(ONTOLOGY),
         protocol: .Some(PROTOCOL),
-        conversation_id: .Some(tag.clone()),
-        reply_with: .Some(tag.clone()),
+        conversation_id: .Some(id.clone()),
+        reply_with: .Some(id.clone()),
     })?
     // AGREEは「これからやる」の知らせで、結果はその後に届く。
-    let reply = me.receive_where(REPLY_MS, { m => m.conversation_id == Option.Some(tag.clone()) && m.performative != .Agree })?
+    let reply = me.receive_where(REPLY_MS, { m => m.conversation_id == Option.Some(id.clone()) && m.performative != .Agree })?
     match reply.performative {
         .Inform => reply,
-        .Failure => fail jade.Refused { class: "FAILURE", message: reply.text() },
-        .Refuse => fail jade.Refused { class: "REFUSE", message: reply.text() },
-        _ => fail jade.Refused { class: "NOT-UNDERSTOOD", message: reply.text() },
+        _ => fail refusal(reply),
     }
+}
+
+priv fn address(c: jade.Container) -> jade.acl.Aid {
+    let platform = c.platform()
+    jade.acl.Aid.of("df@$platform")
+}
+
+/// ほかと重ならない、会話の名前。DFは、終わったエージェントの購読を覚えていることがあるので、このプログラムを
+/// 起動し直しても重ならないようにする。
+priv fn tag(me: jade.Agent) -> str needs { std.sys.Clock } {
+    let at = std.sys.Clock.wall().ns
+    let id = std.sync.next_unique_id()
+    "${me.aid.local_name()}-df-$at-$id"
+}
+
+/// `(action df (name description constraints))`
+priv fn action(df: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
+    let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.write()]
+    if limits is .Some(x) { request.push(x.clone()) }
+    .List([.Word("action"), write_aid(df), .List(request)])
+}
+
+/// 頼みどおりにならなかった返事。
+priv fn refusal(reply: jade.acl.Message) -> jade.Refused {
+    let class = match reply.performative { .Failure => "FAILURE", .Refuse => "REFUSE", _ => "NOT-UNDERSTOOD" }
+    jade.Refused { class, message: reply.text() }
 }
 
 // 書き方と読み方 ------------------------------------------------------------------------------------

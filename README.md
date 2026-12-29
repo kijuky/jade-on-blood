@@ -48,6 +48,22 @@ fn join(addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.sys.Clock, std.tas
 }
 ```
 
+DF に登録されたサービスの知らせは、`jade.df.subscribe` で受け取ります。取り消しを忘れると、検査で止まります。
+
+```blood
+/// 本屋が現れるか、いなくなるのを、1 分だけ待つ。
+fn await_change(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.Log } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let news = jade.df.subscribe(c, me, jade.df.Description { services: [jade.df.Service { kind: "book-selling" }] })?
+    defer jade.df.Subscription.cancel(move news, c, me)
+    for d in news.next(mut me, 60_000)? {
+        let who = if d.agent is .Some(a) { a.name } else { "?" }
+        if d.services.len() == 0 { std.Log.info("$who has gone") } else { std.Log.info("$who sells books") }
+    }
+}
+```
+
+ほかのメッセージも受け取るエージェントは、`receive` したものを `news.read` に渡して、知らせかどうかを見分けます。
+
 見本の [`examples/echo`](examples/echo) は、受け取ったメッセージの頭に `echo:` を付けて返すエージェントです。
 平文でつなぐ [`echo_tcp`](examples/echo_tcp) と、TLS でつなぐ [`echo_tls`](examples/echo_tls) が、同じエージェントを使います。
 
@@ -95,11 +111,12 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | JADE が起動し直したあとの、BackEnd の作り直しと再登録 | できます |
 | メインコンテナーからの、エージェントやコンテナーの終了 | できます |
 | DF へのサービスの登録と検索（`jade.df`） | できます |
+| DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`）、一時停止と再開 | できます。止まるのは、次に受信するところです |
 | 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
 | TLS（`jade.tls`） | できます。TLS 1.3 だけです |
-| DF の新着の知らせ（購読）、FrontEnd の証明書を求める JADE への接続 | まだです |
+| FrontEnd の証明書を求める JADE への接続 | まだです |
 | 接続の一時休止（drop-down）、圧縮したパケット | JADE の既定の構成が使わないので、作っていません |
 
 文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。

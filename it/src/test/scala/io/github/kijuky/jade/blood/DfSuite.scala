@@ -58,4 +58,60 @@ class DfSuite extends FunSuite {
       })
     })
   }
+
+  test("購読すると、合うものの登録、変更、取り消しの知らせが届く") {
+    Using.resource(JadePlatform())(platform => {
+      Using.resource(Program.probe(platform.port, "seller"))(_ => {
+        Using.resource(Program.probe(platform.port, "buyer"))(_ => {
+          // 2 つのエージェントからの返事は、前後することがある
+          def order(name: String, content: String, count: Int) = {
+            platform.tell(name, content)
+            Seq.fill(count)(platform.nextContent()).flatten.toSet
+          }
+          order("seller", "df register book 前から", 1)
+          assertEquals(
+            order("buyer", "df subscribe book", 2),
+            Set("watching", "news:seller:book:前から")
+          )
+          assertEquals(
+            order("seller", "df modify book 本屋", 2),
+            Set("done", "news:seller:book:本屋")
+          )
+          // 購読の間も、ほかのメッセージに応える
+          assertEquals(order("buyer", "hello", 1), Set("heard:hello"))
+          assertEquals(
+            order("seller", "df deregister", 2),
+            Set("done", "news:seller")
+          )
+          assertEquals(order("seller", "df register cd a", 1), Set("done"))
+          order("seller", "df deregister", 1)
+
+          assertEquals(order("buyer", "df unsubscribe", 1), Set("done"))
+          assertEquals(order("seller", "df register book b", 1), Set("done"))
+          assertEquals(platform.nextContent(seconds = 2), None)
+        })
+      })
+    })
+  }
+
+  test("接続が切れている間の知らせも、つなぎ直して届く") {
+    Using.resource(JadePlatform())(platform => {
+      Using.resource(Relay(platform.port))(relay => {
+        Using.resource(Program.probe(relay.port, "buyer"))(_ => {
+          Using.resource(Program.probe(platform.port, "seller"))(_ => {
+            platform.tell("buyer", "df subscribe book")
+            assertEquals(platform.nextContent(), Some("watching"))
+            relay.cut(Relay.Side.values*)
+            platform.tell("seller", "df register book 本屋")
+            assertEquals(platform.nextContent(), Some("done"))
+            assertEquals(
+              platform.nextContent(),
+              Some("news:seller:book:本屋")
+            )
+            assertEquals(platform.nextContent(seconds = 2), None)
+          })
+        })
+      })
+    })
+  }
 }

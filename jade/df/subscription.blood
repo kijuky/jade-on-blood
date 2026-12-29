@@ -1,0 +1,74 @@
+/// DFの購読。合うものが登録、変更、取り消しされるたびに、知らせが届く。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.DFService, jade.domain.KBSubscriptionManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+/// 続いている購読。[[Subscription.cancel]]を忘れると検査で止まる。
+///
+/// 知らせは、ほかのメッセージと同じくエージェントに届く。知らせだけを待つなら[[Subscription.next]]、ほかのものと
+/// 一緒に受け取るなら、受け取ったものを[[Subscription.read]]に渡す。
+pub linear struct Subscription { priv id: str }
+
+/// `template`に合うものの知らせを頼む。もう登録されているものがあれば、すぐに1度届く。
+///
+/// JADEが起動し直しても続く。そのときに合うものは、もう1度届く。
+pub fn subscribe(c: jade.Container, me: jade.Agent, template: Description) -> Subscription needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let limits = jade.internal.sl.frame("search-constraints")
+    limits.put("max-results", .Symbol("-1"))
+    let x = jade.internal.sl.Term.Symbol("?x")
+    let df = address(c)
+    let result = jade.internal.sl.Term.List([.Word("result"), action(df, "search", template, .Some(limits.term())), x.clone()])
+    let content = jade.internal.sl.Term.List([.List([.Word("iota"), x, result])])
+    let id = tag(me)
+    c.send_standing(me, jade.acl.Message {
+        performative: .Subscribe,
+        receivers: [df],
+        content: .Text(content.write()),
+        // `iota`はSL0にはない。
+        language: .Some("fipa-sl"),
+        ontology: .Some(ONTOLOGY),
+        protocol: .Some("fipa-subscribe"),
+        conversation_id: .Some(id.clone()),
+        reply_with: .Some(id.clone()),
+    })?
+    Subscription { id }
+}
+
+/// `m`がこの購読の知らせなら、変わった項目の、今の内容。知らせでなければ`None`。
+///
+/// 登録が消えたことは、`services`の空な項目で分かる。変更で`template`に合わなくなったものも、1度だけ届く。
+/// DFが断ったときや、DFに届かなかったときは[[jade.Refused]]になる。
+pub fn Subscription.read(s: Subscription, m: jade.acl.Message) -> Option<Vec<Description>> fails { jade.Refused, jade.acl.Bad } {
+    let mine: Option<str> = .Some(s.id.clone())
+    if m.conversation_id != mine || m.performative == .Agree { return .None }
+    if m.performative != .Inform { fail refusal(m) }
+    // ((= (iota ...) (sequence (df-agent-description ...) ...)))
+    let out: Vec<Description> = []
+    for t in jade.internal.sl.read(m.text())?.at(0).at(2).items() { out.push(Description.read(t)) }
+    .Some(out)
+}
+
+/// 次の知らせを、長くても`wait_ms`だけ待つ。待つ間に届いたほかのメッセージは取り置かれる。
+pub fn Subscription.next(s: Subscription, mut me: jade.Agent, wait_ms: u64) -> Vec<Description> needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let mine: Option<str> = .Some(s.id.clone())
+    let m = me.receive_where(wait_ms, { m => m.conversation_id == mine && m.performative != .Agree })?
+    s.read(m)? ?? []
+}
+
+/// 購読をやめる。入れ違いで、知らせがまだ届くことがある。接続が終わっていれば、手元を片づけるだけ。
+pub fn Subscription.cancel(move s: Subscription, c: jade.Container, me: jade.Agent) {
+    let Subscription { id } = move s
+    c.end_standing(me, id)
+    // DFは、内容のない取り消しを、会話の名前で見分ける。
+    let sent: Option<()> = try c.send(me, jade.acl.Message {
+        performative: .Cancel,
+        receivers: [address(c)],
+        language: .Some("fipa-sl"),
+        ontology: .Some(ONTOLOGY),
+        protocol: .Some("fipa-subscribe"),
+        conversation_id: .Some(id),
+    })
+    sent ?? ()
+}

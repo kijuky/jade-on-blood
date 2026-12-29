@@ -1,5 +1,7 @@
 package io.github.kijuky.jade.blood
 
+import java.time.Clock
+import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.annotation.tailrec
@@ -10,6 +12,7 @@ import scala.jdk.CollectionConverters.*
 /** 別のプロセスで動かすプログラムと、その出力。 */
 class Program(command: Seq[String], environment: Map[String, String])
     extends AutoCloseable {
+  private val clock = Clock.systemUTC()
   private val lines = LinkedBlockingQueue[String]()
   private val process = {
     val builder = ProcessBuilder(command*).redirectErrorStream(true)
@@ -28,14 +31,21 @@ class Program(command: Seq[String], environment: Map[String, String])
         })
     })
 
-  /** `text` を含む行が出るまで待ちます。それより前の行は捨てます。 */
-  @tailrec
-  final def await(text: String, seconds: Long = 20): Unit =
-    Option(lines.poll(seconds, TimeUnit.SECONDS)) match {
-      case Some(line) if line.contains(text) => ()
-      case Some(_)                           => await(text, seconds)
-      case None => throw AssertionError(s"出力がありません: $text")
+  /** `text` を含む行が出るまで、長くても `seconds` 秒だけ待ちます。それより前の行は捨てます。 */
+  def await(text: String, seconds: Long = 20): Unit = {
+    val deadline = clock.instant().plusSeconds(seconds)
+
+    @tailrec
+    def loop(): Unit = {
+      val left = Duration.between(clock.instant(), deadline)
+      Option(lines.poll(left.toMillis, TimeUnit.MILLISECONDS)) match {
+        case Some(line) if line.contains(text) => ()
+        case Some(_)                           => loop()
+        case None => throw AssertionError(s"出力がありません: $text")
+      }
     }
+    loop()
+  }
 
   /** 終わるのを待って、終了コードを返します。 */
   def exitCode(seconds: Long = 20): Option[Int] =
