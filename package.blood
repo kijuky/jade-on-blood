@@ -2,6 +2,7 @@ Package {
     name: "jade_on_blood"
     version: "0.1.0"
     entry: "echo.main"
+    src: "src"
     toolchain: "0.0.26"
     caps: [.Net, .Env, .Stdio, .Clock, .Scheduler]
 }

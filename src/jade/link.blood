@@ -34,14 +34,23 @@ priv fn receive(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> jade.jicp.Packet nee
     }
 }
 
-/// 送って、時間内に返事を受ける。`session`のある返事だけを待つときは、番号の違うものを読み飛ばす。
-priv fn exchange(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> jade.jicp.Packet needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, jade.wire.Bad } {
+/// 送って、時間内に返事を受ける。番号を付けて送ったときは、番号の違う返事を読み飛ばす。
+///
+/// INPをつなぐと、BackEndは返事と並行してコマンドを送り始める。コマンドが返事の前や、すぐ後ろに
+/// 届くことがあるので、返事のほかに読んだ分も返す。
+priv fn exchange(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> (jade.jicp.Packet, std.bytes.Bytes) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, jade.wire.Bad } {
     with_timeout(duration(c.config.response_ms)) {
         transmit(fd, p)?
         let buf = std.bytes.Bytes.new()
+        let others = std.bytes.Bytes.new()
         loop {
-            let reply = receive(fd, mut buf)?
-            if p.session is .None || reply.session == p.session { break reply }
+            let got = receive(fd, mut buf)?
+            if !(got.kind == jade.jicp.RESPONSE || got.kind == jade.jicp.ERROR) {
+                others.push_bytes(got.encode()?.view_of())
+            } else if p.session is .None || got.session == p.session {
+                others.push_bytes(buf)
+                break (got, others)
+            }
         }
     }
 }
@@ -81,7 +90,8 @@ priv fn Container.connect_out(c: Container, session: u8) -> std.os.Fd needs { st
     let started = std.sys.Clock.now()
     loop {
         try {
-            let fd = if gone { c.create_back_end(session)? } else { c.join_back_end(OUT)? }
+            let fd = if gone { c.create_back_end(session)? } else { c.join_out()? }
+            c.session.with { mut s => s.outs += 1 }
             std.Log.info(if gone { "BackEnd created" } else { "OUT connected" })
             return fd
         } catch {
@@ -108,19 +118,24 @@ priv fn Container.dial(c: Container) -> std.os.Fd needs { std.sys.Net } fails { 
     std.sys.Net.connect(c.config.addr, .Some(limit))?
 }
 
-/// 新しい接続で`p`を送り、断られなければその接続と返事を返す。
-priv fn Container.open(c: Container, p: jade.jicp.Packet) -> (std.os.Fd, str) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+/// 新しい接続で`p`を送り、断られなければ、その接続と返事と、返事の後ろまで読んだ分を返す。
+priv fn Container.open(c: Container, p: jade.jicp.Packet) -> (std.os.Fd, str, std.bytes.Bytes) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
     let fd = c.dial()?
     errdefer std.sys.Net.close_quiet(move fd)
-    let reply = exchange(c, fd, p)?
+    let (reply, rest) = exchange(c, fd, p)?
     if reply.kind == jade.jicp.ERROR { fail Refused { class: reply.text(), message: "" } }
-    (move fd, reply.text())
+    (move fd, reply.text(), rest)
 }
 
 /// 今あるBackEndに、`direction`の向きの接続を渡す。
-priv fn Container.join_back_end(c: Container, direction: u8) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+priv fn Container.join_back_end(c: Container, direction: u8) -> (std.os.Fd, std.bytes.Bytes) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
     let recipient = c.session.with { mut s => s.mediator.clone() }
-    let (fd, _host) = c.open(jade.jicp.Packet { kind: jade.jicp.CONNECT_MEDIATOR, recipient, data: .Some([direction]) })?
+    let (fd, _host, rest) = c.open(jade.jicp.Packet { kind: jade.jicp.CONNECT_MEDIATOR, recipient, data: .Some([direction]) })?
+    (move fd, rest)
+}
+
+priv fn Container.join_out(c: Container) -> std.os.Fd needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.tasks.Timeout, Refused, jade.wire.Bad } {
+    let (fd, _rest) = c.join_back_end(OUT)?
     fd
 }
 
@@ -137,15 +152,14 @@ priv fn Container.create_back_end(c: Container, session: u8) -> std.os.Fd needs 
         }
     }
     let body = std.bytes.of_str(props)
-    let (fd, reply) = c.open(jade.jicp.Packet { kind: jade.jicp.CREATE_MEDIATOR, data: .Some(body) })?
+    let (fd, reply, _rest) = c.open(jade.jicp.Packet { kind: jade.jicp.CREATE_MEDIATOR, data: .Some(body) })?
     let told = jade.jicp.parse_props(reply)
     c.session.with { mut s =>
         s.platform = told.get_str("platform-id") ?? ""
         s.mediator = told.get_str("mediator-id") ?? ""
     }
     // 作ったばかりのBackEndはINPを持たない。
-    c.ready.notify_all()
-    let _ = c.refresh.send(true)
+    if c.ready.is_set() { let _ = c.refresh.send(true) } else { c.ready.notify_all() }
     fd
 }
 
@@ -156,7 +170,12 @@ priv fn Container.serve_out(c: Container, fd: std.os.Fd, mut session: u8, mut pe
             match c.orders.recv_timeout(nanos(c.config.keep_alive_ms)) {
                 .Ok(o) => match move o {
                     .Call { body, answer } => pending.push_linear(Pending { body, answer }),
-                    .Check => return .Broken,
+                    .Check => {
+                        if !c.alive(fd)? { return .Broken }
+                    },
+                    .Rejoin { out } => {
+                        if out == c.outs() { return .Broken }
+                    },
                     .Stop => {
                         transmit(fd, jade.jicp.Packet { kind: jade.jicp.COMMAND, flags: jade.jicp.TERMINATED }) ?? ()
                         return .Finished
@@ -164,7 +183,7 @@ priv fn Container.serve_out(c: Container, fd: std.os.Fd, mut session: u8, mut pe
                 },
                 .Err(.Closed) => return .Finished,
                 .Err(.Timeout) => {
-                    if c.ask(fd, jade.jicp.Packet { kind: jade.jicp.KEEP_ALIVE })? is .None { return .Broken }
+                    if !c.alive(fd)? { return .Broken }
                 },
             }
         }
@@ -181,9 +200,19 @@ priv fn Container.serve_out(c: Container, fd: std.os.Fd, mut session: u8, mut pe
     }
 }
 
+priv fn Container.outs(c: Container) -> u64 { c.session.with { mut s => s.outs } }
+
+priv fn Container.alive(c: Container, fd: std.os.Fd) -> bool needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
+    c.ask(fd, jade.jicp.Packet { kind: jade.jicp.KEEP_ALIVE })? is .Some(_)
+}
+
 /// OUTで1往復する。接続がだめになっていれば`.None`。返事がINPのつなぎ直しを求めていれば伝える。
+///
+/// 求めに応じるのは、送る前からつながっていたINPについてだけ。INPをつないでいる間に作られた返事に従うと、
+/// つながったばかりのINPを捨てて、つなぎ直すことになる。
 priv fn Container.ask(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> Option<jade.jicp.Packet> needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
-    let reply = exchange(c, fd, p) catch {
+    let before = c.inp()
+    let (reply, _rest) = exchange(c, fd, p) catch {
         std.sys.IoError { kind, .. } => {
             std.Log.warn("OUT broke: $kind")
             return .None
@@ -194,7 +223,9 @@ priv fn Container.ask(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> Optio
         },
         jade.wire.Bad { what } => fail jade.wire.Bad { what },
     }
-    if reply.has(jade.jicp.RECONNECT) { let _ = c.refresh.send(true) }
+    if reply.has(jade.jicp.RECONNECT) && before != 0 && c.inp() == before {
+        let _ = c.refresh.send(true)
+    }
     .Some(reply)
 }
 
@@ -202,15 +233,23 @@ priv fn Container.ask(c: Container, fd: std.os.Fd, p: jade.jicp.Packet) -> Optio
 
 priv fn run_inp(c: Container) needs { std.sys.Net, std.tasks.Tasks, std.Log } fails { jade.wire.Bad } {
     if !c.ready.wait_cancel(.None) { return }
+    let served = false
     loop {
         // ここまでの知らせは、これからのつなぎ直しで満たされる。
         while c.refresh.try_recv() is .Ok(_) { continue }
         try {
-            let fd = c.join_back_end(INP)?
+            let (fd, rest) = c.join_back_end(INP)?
             defer std.sys.Net.close_quiet(move fd)
+            c.session.with { mut s =>
+                s.inps += 1
+                s.inp = s.inps
+            }
+            defer c.lose_inp()
+            c.linked.notify_all()
+            served = true
             std.Log.info("INP connected")
             let outcome = race {
-                { c.serve_inp(fd)? },
+                { c.serve_inp(fd, rest)? },
                 {
                     let _ = c.refresh.recv() ?? false
                     Outcome.Broken
@@ -219,18 +258,34 @@ priv fn run_inp(c: Container) needs { std.sys.Net, std.tasks.Tasks, std.Log } fa
             if outcome is .Finished { return }
             continue
         } catch {
-            std.sys.IoError { kind, .. } => std.Log.warn("INP broke: $kind"),
-            std.tasks.Timeout {} => std.Log.warn("cannot connect INP: no reply"),
+            std.sys.IoError { kind, .. } => {
+                std.Log.warn("INP broke: $kind")
+                order(c, .Check) ?? ()
+            },
+            std.tasks.Timeout {} => {
+                std.Log.warn("cannot connect INP: no reply")
+                order(c, .Check) ?? ()
+            },
             // BackEndがいない。作り直すのはOUTの受け持ち。
-            Refused { .. } => order(c, .Check) ?? (),
+            Refused { .. } => order(c, .Rejoin { out: c.outs() }) ?? (),
             jade.wire.Bad { what } => fail jade.wire.Bad { what },
+        }
+        // 使えていた接続が切れたのなら、1度はすぐにつなぎ直す。
+        if served {
+            served = false
+            continue
         }
         if c.refresh.recv_timeout(nanos(c.config.retry_ms)) is .Err(.Closed) { return }
     }
 }
 
-priv fn Container.serve_inp(c: Container, fd: std.os.Fd) -> Outcome needs { std.sys.Net, std.Log } fails { std.sys.IoError, jade.wire.Bad } {
-    let buf = std.bytes.Bytes.new()
+priv fn Container.inp(c: Container) -> u64 { c.session.with { mut s => s.inp } }
+
+priv fn Container.lose_inp(c: Container) { c.session.with { mut s => s.inp = 0 } }
+
+/// `rest`は、つなぐときに読んでしまった分。
+priv fn Container.serve_inp(c: Container, fd: std.os.Fd, rest: std.bytes.Bytes) -> Outcome needs { std.sys.Net, std.Log } fails { std.sys.IoError, jade.wire.Bad } {
+    let buf = rest.clone()
     loop {
         let p = receive(fd, mut buf)?
         // BackEndを作り直した直後に、返事が紛れ込むことがある。JADEも読み飛ばしている。

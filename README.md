@@ -1,9 +1,82 @@
 # jade-on-blood
 
-[Blood](https://github.com/anomalyco/blood) で書く、[JADE](https://github.com/kijuky/jade) の分割コンテナーの FrontEnd です。
-端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE のメインコンテナーにつなぎます。
+[Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) の分割コンテナー（split container）の FrontEnd です。
+端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。
+Linux の x86_64 では、見本の実行ファイルは約 700KB で、libc のほかに要るものはありません。
 
 試作の段階です。
+
+## 使い方
+
+Blood は [`package.blood`](package.blood) の `toolchain` の版を使います。
+
+```shell
+blood check && blood test
+blood build echo.main -o build/echo
+build/echo 127.0.0.1 1099 blood
+```
+
+`build/echo` は、受け取ったメッセージの頭に `echo:` を付けて返すエージェントです（[`src/echo.blood`](src/echo.blood)）。
+内容が `stop` のメッセージで終わります。
+
+接続は `run` が受け持ちます。自分の `scope` の中で `fork` し、エージェントが終わったら `stop` で終わらせます。
+
+```blood
+/// 5 秒のうちに届いた最初の依頼に、返事をする。
+fn answer_once(c: jade.Container) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.wire.Bad } {
+    let me = c.register("blood")?
+    defer c.deregister(move me)
+    let m = me.receive_where(5000, { m => m.performative is .Request })?
+    c.send(me, m.reply(.Inform))?
+}
+
+fn join(addr: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    let c = jade.Container.new(jade.Config { addr })
+    defer jade.Container.close(move c)
+    scope {
+        let link = fork { c.run()? }
+        let answered: Option<()> = try answer_once(c)
+        c.stop()
+        std.tasks.Task.join(move link)?
+        if answered is .None { std.Log.warn("no request was answered") }
+    }
+}
+```
+
+## できること
+
+| 項目 | 状態 |
+|---|---|
+| エージェントの登録と終了、メッセージの送受信 | できます |
+| 条件に合うメッセージだけを先に受け取る（`receive_where`） | できます |
+| 同じコンテナーの中のエージェントへの配送 | できます |
+| 切れた接続のつなぎ直し、届いたか分からないコマンドの再送、二重の受け取りの防止 | できます |
+| JADE が起動し直したあとの、BackEnd の作り直しと再登録 | できます |
+| メインコンテナーからの、エージェントやコンテナーの終了 | できます |
+| 複数の住所を持つメインコンテナー、接続の一時休止（drop-down）、圧縮したパケット | まだです |
+| DF、トピック、一時停止と再開、AMS からのエージェントの作成、TLS | まだです |
+
+文字列の内容は UTF-8 で送ります。JADE は JVM の既定の文字コードで読むので、JADE の側も UTF-8 にしてください。
+
+## 作り
+
+| ファイル | 内容 |
+|---|---|
+| [`wire.blood`](src/jade/wire.blood) | `writeUTF` などの、バイト列の部品 |
+| [`acl.blood`](src/jade/acl.blood) | AID と ACL メッセージ |
+| [`jicp.blood`](src/jade/jicp.blood) | JICP のパケットと、両側がやり取りするコマンド |
+| [`link.blood`](src/jade/link.blood) | 2 本の接続（OUT と INP）の受け持ちと、つなぎ直し |
+| [`container.blood`](src/jade/container.blood) | `Container` と設定 |
+| [`agent.blood`](src/jade/agent.blood) | エージェントの登録、送信、受信 |
+
+## 結合テスト
+
+[`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、`build/echo` をつないで確かめます。
+
+```shell
+blood build echo.main -o build/echo
+cd it && sbt testFull
+```
 
 ## ライセンス
 

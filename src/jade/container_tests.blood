@@ -1,0 +1,131 @@
+/// 手元のソケットの向こうに、決まった返事だけをするBackEndを置いて試す。本物のJADEとの試験は`it/`にある。
+namespace jade.container_tests
+
+/// 1つの接続の相手をする。コマンドを受けるたびに番号を`seen`へ入れる。
+/// BORN_AGENTには名前をそのまま返し、ほかには成功を返す。
+priv fn serve(fd: std.os.Fd, seen: std.sync.Sink<u8>) needs { std.sys.Net } fails { std.sys.IoError, jade.wire.Bad } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        while jade.jicp.Packet.take(mut buf)? is .Some(p) {
+            if p.has(jade.jicp.TERMINATED) { return }
+            let reply = jade.jicp.Packet { kind: jade.jicp.RESPONSE, session: p.session, data: .Some(body(p, seen)?) }
+            std.sys.Net.send(fd, reply.encode()?.view_of())?
+        }
+        if std.sys.Net.recv_upto(fd, mut buf, 4096)? == 0 { return }
+    }
+}
+
+/// 相手が切るまで務めたら`true`。
+priv fn greet(listener: std.os.Fd, seen: std.sync.Sink<u8>) -> bool needs { std.sys.Net } {
+    try {
+        let fd = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move fd)
+        serve(fd, seen)?
+        true
+    } catch { std.sys.IoError { .. } | jade.wire.Bad { .. } => false }
+}
+
+priv fn body(p: jade.jicp.Packet, seen: std.sync.Sink<u8>) -> Vec<u8> fails { jade.wire.Bad } {
+    match p.kind {
+        jade.jicp.CREATE_MEDIATOR => std.bytes.of_str("platform-id=P#mediator-id=BE-1#"),
+        jade.jicp.COMMAND => {
+            let c = jade.jicp.Command.decode(p.data ?? [])?
+            let _ = seen.send(c.code)
+            let reply = jade.jicp.ok()
+            if c.code == jade.jicp.BORN_AGENT { reply.params = c.params.clone() }
+            reply.encode()?
+        },
+        _ => std.bytes.of_str("127.0.0.1"),
+    }
+}
+
+priv fn say(to: str, text: str) -> jade.Message {
+    jade.Message { performative: .Inform, receivers: [jade.Aid.of(to)], content: .Text(text.clone()) }
+}
+
+/// つながったコンテナーで2つのエージェントを動かし、BackEndが受けたコマンドの番号を返す。
+priv fn talk() -> Vec<u8> needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, std.Log } fails { std.sys.IoError, jade.Ended } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let seen = std.sync.Channel.new<u8>(0)
+    defer std.sync.Channel.release(move seen)
+    let sink = seen.sink()
+    defer std.sync.Sink.release(move sink)
+    let c = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(port) })
+    defer jade.Container.close(move c)
+    scope {
+        let first = fork { greet(listener, sink) }
+        let second = fork { greet(listener, sink) }
+        let link = fork { c.run()? }
+        let said = try {
+            exchange(c)?
+            true
+        } catch { jade.Disconnected {} | jade.NoMessage {} | jade.Refused { .. } | jade.wire.Bad { .. } => false }
+        c.stop()
+        let ended = std.tasks.Task.join(move link)
+        let served = std.tasks.Task.join_ok(move first)
+        served = std.tasks.Task.join_ok(move second) && served
+        ended?
+        assert said && served
+    }
+    let codes: Vec<u8> = []
+    while seen.try_recv() is .Ok(x) { codes.push(x) }
+    codes
+}
+
+priv fn refused(c: jade.Container, name: str) -> bool {
+    try {
+        let a = c.register(name)?
+        c.deregister(move a)
+        false
+    } catch { jade.Disconnected {} | jade.Refused { .. } | jade.wire.Bad { .. } => true }
+}
+
+priv fn silent(mut a: jade.Agent) -> bool needs { std.sys.Clock } {
+    try {
+        let _ = a.receive_where(10, { _ => true })?
+        false
+    } catch {
+        jade.NoMessage {} => true,
+        jade.Disconnected {} => false,
+    }
+}
+
+priv fn exchange(c: jade.Container) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.wire.Bad } {
+    let a = c.register("a")?
+    defer c.deregister(move a)
+    let b = c.register("b")?
+    defer c.deregister(move b)
+    assert a.aid.name == "a@P"
+    assert refused(c, "a")
+    for text in ["one", "two", "three"] { c.send(a, say("b", text))? }
+    // 待っていたものだけを先に取り、残りは届いた順に読む。
+    assert b.receive_where(1000, { m => m.text() == "two" })?.text() == "two"
+    assert b.receive()?.text() == "one"
+    let last = b.receive()?
+    assert last.text() == "three" && last.sender == .Some(a.aid.clone())
+    assert silent(mut b)
+    // ほかのプラットフォームの、同じ名前のエージェントは別のもの。
+    c.send(a, say("b@Q", "far"))?
+    assert silent(mut b)
+}
+
+test "agents in one container talk without the BackEnd, and pick the message they want" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Clock.Live, std.Log.Null } {
+        // 登録2つ、よそ宛ての1通、登録の取り消し2つ。手元の3通は通らない。
+        assert talk()? == [20, 20, 24, 21, 21]
+    }
+}
+
+test "a container that finds nobody ends at once" {
+    provide { std.tasks.PoolTasks, std.sys.Net.Live, std.sys.Clock.Live, std.Log.Null } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        let port = std.sys.Net.local_port(listener) ?? 1
+        std.sys.Net.close(move listener)?
+        let c = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(port) })
+        defer jade.Container.close(move c)
+        assert (try c.run()) is .Err(.Unreachable)
+        assert refused(c, "late")
+    }
+}

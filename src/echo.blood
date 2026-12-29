@@ -16,6 +16,7 @@ layer std.Log.Stderr: std.Log needs { std.sys.Stdio } {
 }
 
 /// 引数の誤り。
+@derive(Copy)
 struct Usage {}
 
 priv fn argument(i: u64) -> str needs { std.sys.Env } fails { Usage } {
@@ -89,8 +90,9 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env
             jade.Ended.Unreachable => complain("the main container is unreachable"),
             jade.Ended.Refused { class, message } => complain("the main container refused: $class $message"),
             jade.Ended.Garbled { what } => complain("bad data: $what"),
-            std.sys.DnsError.NotFound { .. } => complain("no such host"),
-            _ => complain("bad argument"),
+            std.sys.DnsError.InvalidHost { host } | std.sys.DnsError.NotFound { host } | std.sys.DnsError.TemporaryFailure { host }
+            | std.sys.DnsError.ServerFailure { host } | std.sys.DnsError.OutOfMemory { host } | std.sys.DnsError.Platform { host, .. } => complain("cannot resolve $host"),
+            std.Malformed { .. } | std.Overflow {} => complain("not a number"),
         }
         if ok { 0 } else { 1 }
     }

@@ -52,8 +52,10 @@ pub enum Ended {
 linear enum Order {
     /// コマンドを送り、返事を`answer`へ入れる。
     Call { body: Vec<u8>, answer: std.sync.Sink<Vec<u8>> },
-    /// BackEndが残っているかを確かめ、なければ作り直す。
+    /// OUTがまだ使えるかを、すぐに確かめる。INPが切れたら、OUTも切れていることが多い。
     Check,
+    /// `out`番目のOUTをつなぎ直す。BackEndが消えていれば作り直す。もうつなぎ直していれば何もしない。
+    Rejoin { out: u64 },
     /// メインコンテナーに終わりを知らせて終える。
     Stop,
 }
@@ -73,6 +75,12 @@ struct Session {
     mediator: str = ""
     /// 最後に受けたコマンドの番号と、それへの返事。同じ番号がまた来たら、処理せずに返事だけを送り直す。
     last: Option<Served> = .None
+    /// 今のINPの通し番号。つながっていない間は0。
+    inp: u64 = 0
+    /// これまでにつないだINPの数。
+    inps: u64 = 0
+    /// これまでにつないだOUTの数。
+    outs: u64 = 0
 }
 
 struct Served { session: u8, reply: jade.jicp.Packet }
@@ -86,6 +94,8 @@ pub struct Container {
     priv refresh: std.sync.Channel<bool>
     /// 最初のBackEndができた知らせ。
     priv ready: std.sync.WaitFlag
+    /// 最初のINPがつながった、または、もうつながらない知らせ。
+    priv linked: std.sync.WaitFlag
     priv session: Mutex<Session>
     priv inboxes: Mutex<Vec<Inbox>>
 }
@@ -96,16 +106,18 @@ pub fn Container.new(config: Config) -> Container {
         orders: std.sync.Channel.new<Order>(0),
         refresh: std.sync.Channel.new<bool>(0),
         ready: std.sync.WaitFlag.new(),
+        linked: std.sync.WaitFlag.new(),
         session: Mutex.new(Session {}),
         inboxes: Mutex.new(Vec.new_linear<Inbox>()),
     }
 }
 
 pub fn Container.close(move c: Container) {
-    let Container { config: _, orders, refresh, ready, session, inboxes } = move c
+    let Container { config: _, orders, refresh, ready, linked, session, inboxes } = move c
     std.sync.Channel.close_drain(move orders) { move o => drop_order(move o) }
     std.sync.Channel.release(move refresh)
     std.sync.WaitFlag.close(move ready)
+    std.sync.WaitFlag.close(move linked)
     let _ = Mutex.into_inner(move session)
     Vec.drain_with(Mutex.into_inner(move inboxes)) { move i => drop_inbox(move i) }
 }
@@ -114,6 +126,7 @@ priv fn drop_order(move o: Order) {
     match move o {
         .Call { answer, .. } => std.sync.Sink.release(move answer),
         .Check => (),
+        .Rejoin { .. } => (),
         .Stop => (),
     }
 }
@@ -175,6 +188,7 @@ pub fn Container.run(c: Container) needs { std.sys.Net, std.sys.Clock, std.tasks
 
 priv fn Container.hang_up(c: Container) {
     c.orders.close()
+    c.linked.notify_all()
     while c.orders.try_recv() is .Ok(o) { drop_order(move o) }
     c.inboxes.with { mut all =>
         while Vec.try_pop(mut all) is .Some(i) { drop_inbox(move i) }

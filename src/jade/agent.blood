@@ -14,7 +14,11 @@ pub linear struct Agent {
 }
 
 /// `name`で登録する。まだつながっていなければ、つながるまで待つ。
+///
+/// INPまで待つのは、BackEndが、INPをつないだ返事と、届いたメッセージとを、別々のスレッドから同じ接続へ
+/// 排他せずに書くため。重なると壊れて、時間切れまで気付けない。登録する前なら、メッセージは届かない。
 pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected, Refused, jade.wire.Bad } {
+    if !c.linked.wait_cancel(.None) { fail Disconnected {} }
     let inbox = std.sync.Channel.new<Message>(0)
     errdefer std.sync.Channel.release(move inbox)
     let sink = inbox.sink()
@@ -116,7 +120,9 @@ priv fn register_again(c: Container) -> jade.jicp.Command needs { std.Log } {
         let born = jade.jicp.Command { code: jade.jicp.BORN_AGENT, params: [.Text(name.clone())] }
         try { let _ = call(c, born)? } catch {
             Refused { class, message } => std.Log.warn("cannot register $name again: $class $message"),
-            _ => return jade.jicp.failed("jade.core.IMTPException", "disconnected"),
+            // 相手は少し待って、もう1度SYNCHを送ってくる。
+            Disconnected {} => return jade.jicp.failed("jade.core.IMTPException", "disconnected"),
+            jade.wire.Bad { what } => return jade.jicp.failed("jade.core.IMTPException", what),
         }
     }
     jade.jicp.ok()
