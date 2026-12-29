@@ -59,6 +59,8 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
         }
         if l.refresh.recv_timeout(nanos(l.settings.retry_ms)) is .Err(.Closed) { return }
     }
+    // 終わったわけを知っているのはOUTの受け持ちなので、先に戻らずに、取り消されるのを待つ。
+    loop { std.tasks.sleep(duration(60_000)) catch { std.tasks.Cancelled {} => return } }
 }
 
 fn Link.inp(l: Link) -> u64 { l.session.with { mut s => s.inp } }

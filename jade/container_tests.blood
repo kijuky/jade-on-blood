@@ -123,9 +123,12 @@ test "a container that finds nobody ends at once" {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         let port = std.sys.Net.local_port(listener) ?? 1
         std.sys.Net.close(move listener)?
-        let c = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(port) })
-        defer jade.Container.close(move c)
-        assert (try c.run()) is .Err(.Unreachable { .. })
-        assert refused(c, "late")
+        // 終わったわけは、いつも伝わる。
+        for _i in 0..300 {
+            let c = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(port) })
+            defer jade.Container.close(move c)
+            assert (try c.run()) is .Err(.Unreachable { .. })
+            assert refused(c, "late")
+        }
     }
 }

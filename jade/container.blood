@@ -138,10 +138,14 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
         }
     }
     try {
-        race {
-            { c.link.run()? },
-            { obey(c) },
+        let ended = scope {
+            // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
+            let servant = fork { obey(c) }
+            let ended = try c.link.run()
+            std.tasks.Task.join(move servant)
+            ended
         }
+        ended?
     } catch {
         jade.internal.jicp.Ended.Unreachable { what } => fail Ended.Unreachable { what },
         jade.internal.jicp.Ended.Refused { what } => fail Ended.Refused { what },
