@@ -1,0 +1,293 @@
+/// ACLメッセージとAID、そのLEAPでの符号化。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.AID, jade.lang.acl.ACLMessage,
+/// jade.imtp.leap.LEAPACLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// AIDやメッセージに付く、名前と値の組。
+@derive(std.Eq, std.Show)
+pub struct Property { pub key: str, pub value: str }
+
+/// エージェントの識別子。
+@derive(std.Eq)
+pub struct Aid {
+    pub name: str
+    pub addresses: Vec<str> = []
+    pub resolvers: Vec<Aid> = []
+    pub slots: Vec<Property> = []
+}
+
+pub fn Aid.of(name: str) -> Aid { Aid { name: name.clone() } }
+
+/// `@`より前の、プラットフォームの中での名前。
+pub fn Aid.local_name(a: Aid) -> str { jade.local_name(a.name) }
+
+pub fn jade.local_name(name: str) -> str {
+    let at = name.len()
+    while at > 0 {
+        at -= 1
+        if name.byte(at) == '@' { return name[..at] }
+    }
+    name.clone()
+}
+
+/// FIPAの遂行動詞。並びはLEAPが送る番号と同じ。
+@derive(Copy, std.Eq, std.Show)
+pub enum Performative {
+    AcceptProposal, Agree, Cancel, Cfp, Confirm, Disconfirm, Failure, Inform, InformIf, InformRef,
+    NotUnderstood, Propose, QueryIf, QueryRef, Refuse, RejectProposal, Request, RequestWhen,
+    RequestWhenever, Subscribe, Proxy, Propagate,
+}
+
+/// 番号順の一覧。符号化と復号の両方がこの表だけを見る。
+const PERFORMATIVES: [Performative; 22] = [
+    .AcceptProposal, .Agree, .Cancel, .Cfp, .Confirm, .Disconfirm, .Failure, .Inform, .InformIf, .InformRef,
+    .NotUnderstood, .Propose, .QueryIf, .QueryRef, .Refuse, .RejectProposal, .Request, .RequestWhen,
+    .RequestWhenever, .Subscribe, .Proxy, .Propagate,
+]
+
+pub fn Performative.code(p: Performative) -> u8 {
+    for i in 0..PERFORMATIVES.len() {
+        if PERFORMATIVES[i] == p { return i.to_u8() }
+    }
+    0
+}
+
+pub fn Performative.from_code(code: u8) -> Performative fails { jade.wire.Bad } {
+    if code.to_u64() >= PERFORMATIVES.len() { fail jade.wire.Bad { what: "unknown performative" } }
+    PERFORMATIVES[code.to_u64()]
+}
+
+@derive(std.Eq)
+pub enum Content {
+    Empty,
+    Text(str),
+    Binary(Vec<u8>),
+}
+
+@derive(std.Eq)
+pub struct Message {
+    pub performative: Performative
+    pub sender: Option<Aid> = .None
+    pub receivers: Vec<Aid> = []
+    pub reply_to: Vec<Aid> = []
+    pub content: Content = .Empty
+    pub language: Option<str> = .None
+    pub ontology: Option<str> = .None
+    pub encoding: Option<str> = .None
+    pub protocol: Option<str> = .None
+    pub conversation_id: Option<str> = .None
+    pub in_reply_to: Option<str> = .None
+    pub reply_with: Option<str> = .None
+    /// 返事の期限。1970年からのミリ秒。
+    pub reply_by: Option<u64> = .None
+    pub properties: Vec<Property> = []
+}
+
+/// 文字列の内容。文字列でなければ空文字列。
+pub fn Message.text(m: Message) -> str {
+    match m.content { .Text(s) => s.clone(), _ => "" }
+}
+
+/// `m`への返事。JADEの`createReply`と同じく、宛先は`reply_to`、なければ送り主。
+pub fn Message.reply(m: Message, performative: Performative) -> Message {
+    let to: Vec<Aid> = m.reply_to.clone()
+    if to.len() == 0 {
+        if m.sender is .Some(s) { to.push(s.clone()) }
+    }
+    Message {
+        performative,
+        receivers: move to,
+        language: m.language.clone(),
+        ontology: m.ontology.clone(),
+        protocol: m.protocol.clone(),
+        conversation_id: m.conversation_id.clone(),
+        in_reply_to: m.reply_with.clone(),
+    }
+}
+
+// AID -------------------------------------------------------------------------------------------
+
+const AID_NAME: u8 = 0x80
+const AID_ADDRESSES: u8 = 0x40
+const AID_RESOLVERS: u8 = 0x20
+/// 下の5ビットはスロットの数。
+const AID_SLOTS: u8 = 0x1f
+/// 入れ子のresolverをたどる深さの上限。壊れた入力でスタックを使い切らないため。
+const AID_DEPTH: u64 = 16
+
+pub fn Aid.encode(a: Aid, mut out: std.bytes.Bytes) fails { jade.wire.Bad } {
+    if a.slots.len() > AID_SLOTS.to_u64() { fail jade.wire.Bad { what: "more than 31 AID slots" } }
+    let head = a.slots.len().to_u8()
+    if a.name.len() > 0 { head |= AID_NAME }
+    if a.addresses.len() > 0 { head |= AID_ADDRESSES }
+    if a.resolvers.len() > 0 { head |= AID_RESOLVERS }
+    out.push_byte(head)
+    if a.name.len() > 0 { jade.wire.put_utf(mut out, a.name)? }
+    for i in 0..a.addresses.len() {
+        jade.wire.put_utf(mut out, a.addresses[i])?
+        jade.wire.put_bool(mut out, i + 1 < a.addresses.len())
+    }
+    for i in 0..a.resolvers.len() {
+        a.resolvers[i].encode(mut out)?
+        jade.wire.put_bool(mut out, i + 1 < a.resolvers.len())
+    }
+    put_properties(mut out, a.slots)?
+}
+
+pub fn Aid.decode(mut r: std.bytes.Reader) -> Aid fails { jade.wire.Bad } { decode_aid(mut r, 0)? }
+
+priv fn decode_aid(mut r: std.bytes.Reader, depth: u64) -> Aid fails { jade.wire.Bad } {
+    if depth > AID_DEPTH { fail jade.wire.Bad { what: "AID resolvers nested too deeply" } }
+    let head = jade.wire.get_u8(mut r)?
+    let name = if head & AID_NAME != 0 { jade.wire.get_utf(mut r)? } else { "" }
+    let addresses: Vec<str> = []
+    let more = head & AID_ADDRESSES != 0
+    while more {
+        addresses.push(jade.wire.get_utf(mut r)?)
+        more = jade.wire.get_bool(mut r)?
+    }
+    let resolvers: Vec<Aid> = []
+    more = head & AID_RESOLVERS != 0
+    while more {
+        resolvers.push(decode_aid(mut r, depth + 1)?)
+        more = jade.wire.get_bool(mut r)?
+    }
+    let slots = get_properties(mut r, (head & AID_SLOTS).to_u64())?
+    Aid { name, addresses, resolvers, slots }
+}
+
+priv fn put_properties(mut out: std.bytes.Bytes, ps: Vec<Property>) fails { jade.wire.Bad } {
+    for p in ps {
+        jade.wire.put_utf(mut out, p.key)?
+        jade.wire.put_utf(mut out, p.value)?
+    }
+}
+
+priv fn get_properties(mut r: std.bytes.Reader, n: u64) -> Vec<Property> fails { jade.wire.Bad } {
+    let out: Vec<Property> = []
+    for _i in 0..n {
+        let key = jade.wire.get_utf(mut r)?
+        let value = jade.wire.get_utf(mut r)?
+        out.push(Property { key, value })
+    }
+    out
+}
+
+// ACLメッセージ ------------------------------------------------------------------------------------
+
+const HAS_SENDER: u8 = 0x80
+const HAS_LANGUAGE: u8 = 0x40
+const HAS_ONTOLOGY: u8 = 0x20
+const HAS_ENCODING: u8 = 0x10
+const HAS_PROTOCOL: u8 = 0x08
+const HAS_CONVERSATION_ID: u8 = 0x04
+const HAS_IN_REPLY_TO: u8 = 0x02
+const HAS_REPLY_WITH: u8 = 0x01
+/// 2つ目のバイト。下の6ビットは独自の項目の数。
+const HAS_REPLY_BY: u8 = 0x80
+const PROPERTIES: u8 = 0x3f
+
+priv fn flag(x: Option<str>, bit: u8) -> u8 { if x is .Some(_) { bit } else { 0 } }
+
+priv fn put_opt(mut out: std.bytes.Bytes, x: Option<str>) fails { jade.wire.Bad } {
+    if x is .Some(s) { jade.wire.put_utf(mut out, s)? }
+}
+
+priv fn get_opt(mut r: std.bytes.Reader, head: u8, bit: u8) -> Option<str> fails { jade.wire.Bad } {
+    if head & bit == 0 { return .None }
+    .Some(jade.wire.get_utf(mut r)?)
+}
+
+priv fn put_aids(mut out: std.bytes.Bytes, xs: Vec<Aid>) fails { jade.wire.Bad } {
+    for a in xs {
+        jade.wire.put_bool(mut out, true)
+        a.encode(mut out)?
+    }
+    jade.wire.put_bool(mut out, false)
+}
+
+priv fn get_aids(mut r: std.bytes.Reader) -> Vec<Aid> fails { jade.wire.Bad } {
+    let out: Vec<Aid> = []
+    while jade.wire.get_bool(mut r)? { out.push(Aid.decode(mut r)?) }
+    out
+}
+
+pub fn Message.encode(m: Message, mut out: std.bytes.Bytes) fails { jade.wire.Bad } {
+    if m.properties.len() > PROPERTIES.to_u64() { fail jade.wire.Bad { what: "more than 63 message properties" } }
+    out.push_byte(m.performative.code())
+    let head: u8 = if m.sender is .Some(_) { HAS_SENDER } else { 0 }
+    head |= flag(m.language, HAS_LANGUAGE)
+    head |= flag(m.ontology, HAS_ONTOLOGY)
+    head |= flag(m.encoding, HAS_ENCODING)
+    head |= flag(m.protocol, HAS_PROTOCOL)
+    head |= flag(m.conversation_id, HAS_CONVERSATION_ID)
+    head |= flag(m.in_reply_to, HAS_IN_REPLY_TO)
+    head |= flag(m.reply_with, HAS_REPLY_WITH)
+    out.push_byte(head)
+    let tail = m.properties.len().to_u8()
+    if m.reply_by is .Some(_) { tail |= HAS_REPLY_BY }
+    out.push_byte(tail)
+    if m.sender is .Some(s) { s.encode(mut out)? }
+    put_opt(mut out, m.language)?
+    put_opt(mut out, m.ontology)?
+    put_opt(mut out, m.encoding)?
+    put_opt(mut out, m.protocol)?
+    put_opt(mut out, m.conversation_id)?
+    put_opt(mut out, m.in_reply_to)?
+    put_opt(mut out, m.reply_with)?
+    if m.reply_by is .Some(t) { out.push_u64_be(t) }
+    put_properties(mut out, m.properties)?
+    put_aids(mut out, m.receivers)?
+    put_aids(mut out, m.reply_to)?
+    match m.content {
+        .Empty => out.push_byte(0),
+        .Text(s) => {
+            out.push_byte(1)
+            out.push_u32_be(s.len().to_u32())
+            out.push_str(s)
+        },
+        .Binary(b) => {
+            out.push_byte(2)
+            out.push_u32_be(b.len().to_u32())
+            out.push_bytes(b)
+        },
+    }
+}
+
+pub fn Message.decode(mut r: std.bytes.Reader) -> Message fails { jade.wire.Bad } {
+    let performative = Performative.from_code(jade.wire.get_u8(mut r)?)?
+    let head = jade.wire.get_u8(mut r)?
+    let tail = jade.wire.get_u8(mut r)?
+    let sender: Option<Aid> = if head & HAS_SENDER != 0 { .Some(Aid.decode(mut r)?) } else { .None }
+    let language = get_opt(mut r, head, HAS_LANGUAGE)?
+    let ontology = get_opt(mut r, head, HAS_ONTOLOGY)?
+    let encoding = get_opt(mut r, head, HAS_ENCODING)?
+    let protocol = get_opt(mut r, head, HAS_PROTOCOL)?
+    let conversation_id = get_opt(mut r, head, HAS_CONVERSATION_ID)?
+    let in_reply_to = get_opt(mut r, head, HAS_IN_REPLY_TO)?
+    let reply_with = get_opt(mut r, head, HAS_REPLY_WITH)?
+    let reply_by: Option<u64> = if tail & HAS_REPLY_BY != 0 { .Some(jade.wire.get_u64(mut r)?) } else { .None }
+    let properties = get_properties(mut r, (tail & PROPERTIES).to_u64())?
+    let receivers = get_aids(mut r)?
+    let reply_to = get_aids(mut r)?
+    let content = decode_content(mut r)?
+    Message {
+        performative, sender, receivers, reply_to, content, language, ontology, encoding, protocol,
+        conversation_id, in_reply_to, reply_with, reply_by, properties,
+    }
+}
+
+/// 文字列の内容は、JADE側のJVMの既定の文字コードで届く。UTF-8のほかは読み替えられない。
+priv fn decode_content(mut r: std.bytes.Reader) -> Content fails { jade.wire.Bad } {
+    let kind = jade.wire.get_u8(mut r)?
+    if kind == 0 { return .Empty }
+    let bytes = jade.wire.get_bytes(mut r, jade.wire.get_u32(mut r)?.to_u64())?
+    match kind {
+        1 => .Text(std.text.from_utf8_lossy(bytes)),
+        2 => .Binary(bytes),
+        _ => fail jade.wire.Bad { what: "unknown content kind" },
+    }
+}

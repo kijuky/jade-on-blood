@@ -1,0 +1,37 @@
+namespace jade.wire_tests
+
+priv fn utf(s: str) -> std.bytes.Bytes fails { jade.wire.Bad } {
+    let out = std.bytes.Bytes.new()
+    jade.wire.put_utf(mut out, s)?
+    out
+}
+
+priv fn back(s: str) -> str fails { jade.wire.Bad } {
+    let b = utf(s)?
+    let r = std.bytes.Reader.new(b)
+    jade.wire.get_utf(mut r)?
+}
+
+test "writeUTF writes the length, then modified UTF-8" {
+    assert utf("ab")?.view_of().eq(b"\x00\x02ab")
+    assert utf("\0")?.view_of().eq(b"\x00\x02\xc0\x80")
+    assert utf("日")?.view_of().eq(b"\x00\x03\xe6\x97\xa5")
+    // U+1F600はサロゲートD83D DE00に分けて書く。
+    assert utf("😀")?.view_of().eq(b"\x00\x06\xed\xa0\xbd\xed\xb8\x80")
+}
+
+test "writeUTF round trips" {
+    assert back("")? == ""
+    assert back("agent@platform")? == "agent@platform"
+    assert back("日本語と絵文字😀\0é")? == "日本語と絵文字😀\0é"
+}
+
+test "a lone surrogate becomes U+FFFD" {
+    let r = std.bytes.Reader.new(b"\x00\x04\xed\xa0\xbdA")
+    assert jade.wire.get_utf(mut r)? == "\u{fffd}A"
+}
+
+test "a truncated string is refused" {
+    let r = std.bytes.Reader.new(b"\x00\x05ab")
+    assert (try jade.wire.get_utf(mut r)) is .Err(_)
+}

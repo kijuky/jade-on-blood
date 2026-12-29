@@ -1,0 +1,111 @@
+/// LEAPのバイト列を組み立て、読み取る部品。
+///
+/// 文字列はJavaの`DataOutputStream.writeUTF`の形で、長さ2バイトのあとに修正UTF-8が続く。
+/// 修正UTF-8は、U+0000を2バイトで、U+10000以上をサロゲートごとに3バイトで書く。
+namespace jade.wire
+
+/// 受け取ったバイト列、または送ろうとした値が、JICPやLEAPの形に合わない。
+@derive(std.Eq, std.Show)
+pub struct Bad { pub what: str }
+
+/// `writeUTF`が書ける本文の上限。
+const UTF_MAX: u64 = 65535
+
+priv fn push_unit(mut out: std.bytes.Bytes, unit: u32) {
+    if unit >= 1 && unit <= 0x7f {
+        out.push_byte(unit.to_u8())
+    } else if unit <= 0x7ff {
+        out.push_byte((0xc0 | (unit >> 6)).to_u8())
+        out.push_byte((0x80 | (unit & 0x3f)).to_u8())
+    } else {
+        out.push_byte((0xe0 | (unit >> 12)).to_u8())
+        out.push_byte((0x80 | ((unit >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (unit & 0x3f)).to_u8())
+    }
+}
+
+/// `writeUTF`と同じ形で`s`を書き足す。
+pub fn put_utf(mut out: std.bytes.Bytes, s: str) fails { Bad } {
+    let body = std.bytes.Bytes.with_capacity(s.len())
+    for c in std.text.chars(s) {
+        let code: u32 = c
+        if code >= 0x10000 {
+            let rest = code - 0x10000
+            push_unit(mut body, 0xd800 + (rest >> 10))
+            push_unit(mut body, 0xdc00 + (rest & 0x3ff))
+        } else {
+            push_unit(mut body, code)
+        }
+    }
+    if body.len() > UTF_MAX { fail Bad { what: "string longer than 65535 bytes" } }
+    out.push_u16_be(body.len().to_u16())
+    out.push_bytes(body.view_of())
+}
+
+pub fn put_bool(mut out: std.bytes.Bytes, x: bool) { out.push_byte(if x { 1 } else { 0 }) }
+
+pub fn get_u8(mut r: std.bytes.Reader) -> u8 fails { Bad } {
+    match r.u8() { .Some(x) => x, .None => fail Bad { what: "unexpected end" } }
+}
+
+pub fn get_bool(mut r: std.bytes.Reader) -> bool fails { Bad } { get_u8(mut r)? != 0 }
+
+pub fn get_u32(mut r: std.bytes.Reader) -> u32 fails { Bad } {
+    match r.u32_be() { .Some(x) => x, .None => fail Bad { what: "unexpected end" } }
+}
+
+pub fn get_u64(mut r: std.bytes.Reader) -> u64 fails { Bad } {
+    match r.u64_be() { .Some(x) => x, .None => fail Bad { what: "unexpected end" } }
+}
+
+/// `n`バイトを取り出して複製する。
+pub fn get_bytes(mut r: std.bytes.Reader, n: u64) -> Vec<u8> fails { Bad } {
+    if n > r.remaining() { fail Bad { what: "unexpected end" } }
+    let out = std.bytes.Bytes.with_capacity(n)
+    if r.take(n) is .Some(xs) { out.push_bytes(xs) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn next_unit(mut r: std.bytes.Reader) -> u32 fails { Bad } {
+    let a = get_u8(mut r)?.to_u32()
+    if a < 0x80 { return a }
+    let b = get_u8(mut r)?.to_u32()
+    if b & 0xc0 != 0x80 { fail Bad { what: "bad modified UTF-8" } }
+    if a & 0xe0 == 0xc0 { return ((a & 0x1f) << 6) | (b & 0x3f) }
+    if a & 0xf0 != 0xe0 { fail Bad { what: "bad modified UTF-8" } }
+    let c = get_u8(mut r)?.to_u32()
+    if c & 0xc0 != 0x80 { fail Bad { what: "bad modified UTF-8" } }
+    ((a & 0x0f) << 12) | ((b & 0x3f) << 6) | (c & 0x3f)
+}
+
+/// 組にならないサロゲートはJavaの文字列なら持てるが、UTF-8では書けないのでU+FFFDに置き換える。
+const REPLACEMENT: u32 = 0xfffd
+
+priv fn push_scalar(mut out: str, code: u32) {
+    let c = std.text.Char.check(code) ?? REPLACEMENT
+    out.push_char(c)
+}
+
+/// `writeUTF`の形の文字列を読む。
+pub fn get_utf(mut r: std.bytes.Reader) -> str fails { Bad } {
+    let n: u64 = match r.u16_be() { .Some(x) => x.to_u64(), .None => fail Bad { what: "unexpected end" } }
+    let body = get_bytes(mut r, n)?
+    let units = std.bytes.Reader.new(body)
+    let out: str = ""
+    let high: u32 = 0
+    while !units.is_empty() {
+        let u = next_unit(mut units)?
+        if high != 0 {
+            if u >= 0xdc00 && u <= 0xdfff {
+                push_scalar(mut out, 0x10000 + ((high - 0xd800) << 10) + (u - 0xdc00))
+                high = 0
+                continue
+            }
+            push_scalar(mut out, REPLACEMENT)
+            high = 0
+        }
+        if u >= 0xd800 && u <= 0xdbff { high = u } else { push_scalar(mut out, u) }
+    }
+    if high != 0 { push_scalar(mut out, REPLACEMENT) }
+    out
+}

@@ -1,0 +1,53 @@
+namespace jade.jicp_tests
+
+test "the packet that connects INP is laid out like JADE's" {
+    let p = jade.jicp.Packet { kind: jade.jicp.CONNECT_MEDIATOR, recipient: "BE-1", data: .Some([1]) }
+    assert p.encode()?.view_of().eq(b"\x17\x0a\x04BE-1\x01\x00\x00\x00\x01")
+}
+
+test "a command carries its session number, and its length is little-endian" {
+    let p = jade.jicp.Packet { kind: jade.jicp.COMMAND, session: .Some(15), data: .Some(b"abc") }
+    assert p.encode()?.view_of().eq(b"\x00\x0c\x0f\x03\x00\x00\x00abc")
+}
+
+test "packets are taken one at a time from a growing buffer" {
+    let a = jade.jicp.Packet { kind: jade.jicp.RESPONSE, flags: jade.jicp.RECONNECT, session: .Some(3), data: .Some(b"xy") }
+    let b = jade.jicp.Packet { kind: jade.jicp.KEEP_ALIVE, session: .Some(4) }
+    let wire = a.encode()?
+    wire.push_bytes(b.encode()?.view_of())
+    let buf = std.bytes.Bytes.new()
+    let seen: Vec<jade.jicp.Packet> = []
+    // 1バイトずつ届いても、揃ったところで1つだけ取れる。
+    for i in 0..wire.len() {
+        buf.push_byte(wire.byte(i))
+        if jade.jicp.Packet.take(mut buf)? is .Some(p) { seen.push(p.clone()) }
+    }
+    assert seen.len() == 2 && seen[0] == a && seen[1] == b
+    assert seen[0].has(jade.jicp.RECONNECT) && !seen[0].has(jade.jicp.TERMINATED)
+    assert buf.is_empty()
+}
+
+test "compressed and oversized packets are refused" {
+    let zipped = std.bytes.Bytes.from_vec(b"\x00\x09\x00\x00\x00\x00")
+    assert (try jade.jicp.Packet.take(mut zipped)) is .Err(_)
+    let huge = std.bytes.Bytes.from_vec(b"\x00\x08\xff\xff\xff\xff")
+    assert (try jade.jicp.Packet.take(mut huge)) is .Err(_)
+}
+
+test "commands round trip" {
+    let c = jade.jicp.Command {
+        code: jade.jicp.MESSAGE_IN,
+        params: [
+            .Null, .Text("日本"), .Texts(["a", "b"]), .Flag(true), .Int(-2), .Id(jade.Aid.of("x@P")),
+            .Acl(jade.Message { performative: .Inform, content: .Text("ok") }),
+        ],
+    }
+    assert jade.jicp.Command.decode(c.encode()?)? == c
+    assert jade.jicp.ok().encode()? == b"\x01\x00"
+}
+
+test "the reply to CREATE_MEDIATOR is read as properties" {
+    let m = jade.jicp.parse_props("platform-id=P#mediator-id=BE-1:x=y#agents=a:a#")
+    assert (m.get_str("platform-id") ?? "") == "P"
+    assert (m.get_str("mediator-id") ?? "") == "BE-1:x=y"
+}

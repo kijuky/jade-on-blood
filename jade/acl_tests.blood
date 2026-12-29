@@ -1,0 +1,74 @@
+/// 期待するバイト列は、本物のJADE 4.6.0と会話できたクライアントが送ったもの。
+namespace jade.acl_tests
+
+priv fn hello() -> jade.Message {
+    jade.Message {
+        performative: .Request,
+        sender: .Some(jade.Aid.of("native@P")),
+        receivers: [jade.Aid.of("echo@P")],
+        conversation_id: .Some("c-1"),
+        content: .Text("hi"),
+    }
+}
+
+priv fn full() -> jade.Message {
+    jade.Message {
+        performative: .Propagate,
+        sender: .Some(jade.Aid {
+            name: "a@P",
+            addresses: ["http://h1/acc", "http://h2/acc"],
+            resolvers: [jade.Aid.of("r1@P"), jade.Aid.of("r2@P")],
+            slots: [jade.Property { key: "k", value: "値" }],
+        }),
+        receivers: [jade.Aid.of("b@P"), jade.Aid.of("c@P")],
+        reply_to: [jade.Aid.of("d@P")],
+        content: .Binary([0, 255, 128]),
+        language: .Some("fipa-sl"),
+        ontology: .Some("o"),
+        encoding: .Some("e"),
+        protocol: .Some("fipa-request"),
+        conversation_id: .Some("c"),
+        in_reply_to: .Some("i"),
+        reply_with: .Some("w"),
+        reply_by: .Some(1_798_000_000_123),
+        properties: [jade.Property { key: "x", value: "y" }],
+    }
+}
+
+test "a request is encoded byte for byte like JADE" {
+    let out = std.bytes.Bytes.new()
+    hello().encode(mut out)?
+    assert out.view_of().eq(b"\x10\x84\x00\x80\x00\x08native@P\x00\x03c-1\x01\x80\x00\x06echo@P\x00\x00\x01\x00\x00\x00\x02hi")
+}
+
+test "messages round trip" {
+    for m in [hello(), full()] {
+        let out = std.bytes.Bytes.new()
+        m.encode(mut out)?
+        let r = std.bytes.Reader.new(out)
+        assert jade.Message.decode(mut r)? == m
+        assert r.is_empty()
+    }
+}
+
+test "every truncation is refused, never a trap" {
+    let out = std.bytes.Bytes.new()
+    full().encode(mut out)?
+    for n in 0..out.len() {
+        let r = std.bytes.Reader.new(out.view_of()[..n])
+        assert (try jade.Message.decode(mut r)) is .Err(_)
+    }
+}
+
+test "a reply goes to the sender and keeps the conversation" {
+    let r = hello().reply(.Inform)
+    assert r.receivers[0].name == "native@P"
+    assert r.conversation_id == .Some("c-1")
+    assert full().reply(.Inform).receivers[0].name == "d@P"
+    assert full().reply(.Inform).in_reply_to == .Some("w")
+}
+
+test "local name is what stands before the last @" {
+    assert jade.local_name("a@b@P") == "a@b"
+    assert jade.local_name("a") == "a"
+}
