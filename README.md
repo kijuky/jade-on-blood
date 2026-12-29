@@ -64,6 +64,18 @@ fn await_change(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, st
 
 ほかのメッセージも受け取るエージェントは、`receive` したものを `news.read` に渡して、知らせかどうかを見分けます。
 
+AMS から頼まれてエージェントを作るには、作れる種類を `Config.classes` に書き、頼まれたものを `next_birth` で受け取って動かします。
+種類の名前は、JADE の `ObjectManager` と同じ書き方です。頼む側が付けた条件が、1 つでも合わなければ断ります。
+
+```blood
+let config = jade.Config { addr, classes: ["example.Echo[version=1.2]"] }
+```
+
+| 頼まれた名前 | 結果 |
+|---|---|
+| `example.Echo`、`example.Echo[version=1.2]`、`example.Echo[runtime=blood]` | 作る。`runtime` は、書かなければ `blood` とみなす |
+| `example.Echo[version=2]`、`example.Echo[runtime=wasm]`、`example.Echo[color=red]` | 断る。合わなかった条件を返す |
+
 見本の [`examples/echo`](examples/echo) は、受け取ったメッセージの頭に `echo:` を付けて返すエージェントです。
 平文でつなぐ [`echo_tcp`](examples/echo_tcp) と、TLS でつなぐ [`echo_tls`](examples/echo_tls) が、同じエージェントを使います。
 
@@ -132,7 +144,8 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | DF へのサービスの登録と検索（`jade.df`） | できます |
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
-| AMS からの、エージェントの作成（`next_birth`）、一時停止と再開 | できます。止まるのは、次に受信するところです |
+| AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
+| AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
 | 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
 | TLS（`jade.tls`） | できます。TLS 1.3 だけです |
 | FrontEnd の証明書を求める JADE への接続 | まだです |

@@ -33,6 +33,8 @@ pub struct Config {
     /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
     pub topics: bool = false
     /// メインコンテナーから頼まれて作れるエージェントの種類。頼まれたら[[Container.next_birth]]で受け取る。
+    /// `example.Echo[version=1.2]`のように、名前のあとに条件を書ける。頼む側が付けた条件が1つでも書いていないか
+    /// 違えば断る。`runtime`は、書かなければ`blood`とみなす。
     pub classes: Vec<str> = []
 }
 

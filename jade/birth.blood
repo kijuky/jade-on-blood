@@ -10,7 +10,7 @@ priv linear struct Birth { agent: Agent, role: Role }
 
 /// 作るように頼まれた種類と、その引数。
 pub struct Role {
-    /// JADEのクラス名にあたるもの。[[Config]]の`classes`のどれか。
+    /// JADEのクラス名にあたるもの。[[Config]]の`classes`のうち、頼まれた種類に合ったもの。
     pub class: str
     pub args: Vec<str>
 }
@@ -23,8 +23,7 @@ pub fn Container.next_birth(c: Container) -> (Agent, Role) fails { Disconnected 
 
 /// 登録まで済ませてから返事をする。頼んだ側は、返事が来たらすぐにメッセージを送ってよい。
 priv fn give_birth(c: Container, params: Vec<jade.internal.jicp.Param>) -> jade.internal.jicp.Command {
-    let class = text_at(params, 1)
-    if !c.classes.any({ known => known == class }) { return jade.internal.jicp.failed(IMTP, "class $class not found") }
+    let class = resolve(c.classes, text_at(params, 1)) catch { jade.acl.Bad { what } => return jade.internal.jicp.failed(IMTP, what) }
     let args: Vec<str> = if params.len() > 2 && params[2] is .Texts(xs) { xs.clone() } else { [] }
     let agent = c.register(text_at(params, 0)) catch {
         Refused { class: why, message } => return jade.internal.jicp.failed(IMTP, "$why $message"),

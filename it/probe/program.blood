@@ -25,7 +25,7 @@ priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails 
         retry_ms: millis("JADE_RETRY_MS", base.retry_ms)?,
         max_disconnection_ms: millis("JADE_MAX_DISCONNECTION_MS", base.max_disconnection_ms)?,
         drop_down_ms: if std.sys.Env.var("JADE_DROP_DOWN_MS") is .Some(ms) { .Some(std.text.parse_u64(ms)?) } else { .None },
-        classes: ["greeter"],
+        classes: ["greeter", "example.Echo[version=1.2]"],
         topics: std.sys.Env.var("JADE_TOPICS") is .Some(_),
         ..base
     }

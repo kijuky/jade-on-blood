@@ -1,0 +1,24 @@
+namespace jade
+
+priv fn pick(asked: str) -> str {
+    let known: Vec<str> = ["plain", "a.Echo[version=1]", "a.Echo[version=2]", "guest[runtime=wasm,sha256=ab12]"]
+    resolve(known, asked) catch { jade.acl.Bad { what } => return what }
+}
+
+test "a class name is matched on every key that was asked for" {
+    assert pick("plain") == "plain"
+    assert pick("plain[runtime=blood]") == "plain"
+    assert pick("a.Echo") == "a.Echo[version=1]"
+    assert pick("a.Echo[runtime=blood,version=2]") == "a.Echo[version=2]"
+    assert pick("guest[sha256=ab12]") == "guest[runtime=wasm,sha256=ab12]"
+}
+
+test "an unknown class, runtime, version or key is refused with the reason" {
+    assert pick("a.Echo2") == "class a.Echo2 not found"
+    assert pick("plain[runtime=wasm]") == "class plain is not available with runtime=wasm"
+    assert pick("a.Echo[version=3]") == "class a.Echo is not available with version=3"
+    assert pick("plain[color=red]") == "class plain is not available with color=red"
+    for text in ["plain[", "plain[]", "plain[runtime]", "plain[runtime=blood]x", "[runtime=blood]"] {
+        assert pick(text) == "malformed class name $text"
+    }
+}

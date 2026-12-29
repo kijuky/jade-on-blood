@@ -56,13 +56,30 @@ class ManagementSuite extends FunSuite {
     })
   }
 
-  test("知らない種類のエージェントは断る") {
+  test("種類の名前に付けた条件が合えば作り、合わなければわけを付けて断る") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(Program.probe(platform.port, "blood"))(_ => {
-        platform.createAgent("newborn", "unknown")
-        val answer = platform.next().getOrElse(fail("返事がありません"))
-        assertEquals(answer.getPerformative, ACLMessage.FAILURE)
-        assert(answer.getContent.contains("unknown"), answer.getContent)
+        def create(kind: String) = {
+          platform.createAgent("newborn", kind)
+          val answer = platform.next().getOrElse(fail("返事がありません"))
+          (answer.getPerformative, answer.getContent)
+        }
+
+        Seq(
+          "unknown" -> "class unknown not found",
+          "example.Echo[runtime=wasm,version=1.2]" -> "not available with runtime=wasm",
+          "example.Echo[version=2]" -> "not available with version=2"
+        ).foreach((kind, reason) => {
+          val (performative, content) = create(kind)
+          assertEquals(performative, ACLMessage.FAILURE)
+          assert(content.contains(reason), content)
+        })
+
+        val (performative, content) =
+          create("example.Echo[runtime=blood,version=1.2]")
+        assertEquals(performative, ACLMessage.INFORM, content)
+        platform.tell("newborn", "hi")
+        assertEquals(platform.nextContent(), Some("hello "))
       })
     })
   }
