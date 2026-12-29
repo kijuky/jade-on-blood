@@ -13,15 +13,22 @@ class RestartSuite extends FunSuite {
 
   test("JADE が落ちて起動し直しても、BackEnd を作り直して登録し直す") {
     val port = JadePlatform.freePort()
-    Using.resource(startJade(port))(first => {
-      first.await("asker is ready")
-      Using.resource(Program.echo(port, "blood"))(echo => {
-        first.await("heard echo:hello from blood")
-        first.crash()
-        Using.resource(startJade(port))(second => {
-          echo.await("BackEnd is gone")
-          echo.await("registering blood again")
-          second.await("heard echo:hello from blood")
+    Using.resource(Relay(port))(relay => {
+      Using.resource(startJade(port))(first => {
+        first.await("asker is ready")
+        Using.resource(Program.echo(relay.port, "blood"))(echo => {
+          first.await("heard echo:hello from blood")
+          // JADE は、AMS を起動する前から BackEnd を作る依頼を受けてしまい、
+          // そのときに依頼が届くと起動に失敗するので、起動が済むまで届けない
+          relay.block()
+          first.crash()
+          Using.resource(startJade(port))(second => {
+            second.await("asker is ready")
+            relay.unblock()
+            echo.await("BackEnd is gone")
+            echo.await("registering blood again")
+            second.await("heard echo:hello from blood")
+          })
         })
       })
     })

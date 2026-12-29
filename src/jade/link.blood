@@ -333,6 +333,6 @@ priv fn Container.perform(c: Container, command: jade.jicp.Command) -> jade.jicp
         },
         jade.jicp.SYNCH => register_again(c),
         jade.jicp.EXIT => jade.jicp.ok(),
-        _ => jade.jicp.failed("jade.core.IMTPException", "not supported by jade-on-blood"),
+        _ => jade.jicp.failed(IMTP, "not supported by jade-on-blood"),
     }
 }

@@ -10,7 +10,9 @@ import java.net.Socket
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -26,6 +28,7 @@ class Relay(target: Int) extends AutoCloseable {
   private val log = ConcurrentLinkedQueue[Passed]()
   private val clock = Clock.systemUTC()
   private val resumeAt = AtomicLong()
+  private val gate = AtomicReference(CountDownLatch(0))
   val port: Int = server.getLocalPort
 
   start(() => {
@@ -41,6 +44,11 @@ class Relay(target: Int) extends AutoCloseable {
     )
   }
 
+  /** [[unblock]] するまで、新しい接続を通しません。 */
+  def block(): Unit = gate.set(CountDownLatch(1))
+
+  def unblock(): Unit = gate.get().countDown()
+
   /** 次の返事を届けずに、その接続を切ります。送った側からは、届いたのかどうか分かりません。 */
   def loseNextResponse(side: Side): Unit = losses.add(side)
 
@@ -49,6 +57,7 @@ class Relay(target: Int) extends AutoCloseable {
 
   override def close(): Unit = {
     server.close()
+    unblock()
     cut(Side.values*)
   }
 
@@ -72,6 +81,7 @@ class Relay(target: Int) extends AutoCloseable {
 
   private def join(front: Socket): Unit =
     Using.resource(front)(_ => {
+      gate.get().await()
       Thread.sleep(0L.max(resumeAt.get - clock.millis()))
       Using.resource(Socket(loopback, target))(back => {
         val first = JICPPacket.readFrom(front.getInputStream)
