@@ -1,0 +1,121 @@
+/// FIPA-SLの式。
+///
+/// Written with reference to JADE 4.6.0 (jade.content.lang.sl.SLCodec, SLParser).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.content
+
+/// 1つの式。型のある値からは[[of]]で作り、[[Term.read]]で型のある値に戻す。
+@derive(std.Eq)
+pub struct Term { priv sl: jade.internal.sl.Term }
+
+/// 値がない。項目に入れると、その項目を書かない。
+pub fn Term.absent() -> Term { Term { sl: .List([]) } }
+
+pub fn Term.is_absent(t: Term) -> bool { is_nothing(t.sl) }
+
+/// 文字列。
+pub fn Term.text(s: str) -> Term { Term { sl: .Word(s.clone()) } }
+
+/// 数や真偽値のように、そのまま書くもの。
+priv fn symbol(s: str) -> Term { Term { sl: .Symbol(s.clone()) } }
+
+/// 変数。`?`は付けない。[[query]]で、知りたいところに置く。
+pub fn Term.variable(name: str) -> Term { symbol("?$name") }
+
+/// 順番のある並び。
+pub fn Term.sequence(xs: Vec<Term>) -> Term { operator("sequence", xs) }
+
+/// 順番のない集まり。
+pub fn Term.set(xs: Vec<Term>) -> Term { operator("set", xs) }
+
+/// `(head x ...)`。項目の名前を書かない。
+priv fn operator(head: str, xs: Vec<Term>) -> Term {
+    let all: Vec<jade.internal.sl.Term> = [.Symbol(head.clone())]
+    for x in xs { all.push(x.sl.clone()) }
+    Term { sl: .List(all) }
+}
+
+/// 項目がまだない、`name`という名前のもの。
+pub fn Term.record(name: str) -> Term { Term { sl: jade.internal.sl.frame(name).term() } }
+
+/// 項目を1つ足すか、差し替えたもの。値のない項目は、覚えておくだけで書かない。
+pub fn Term.with(t: Term, key: str, value: Term) -> Term {
+    let .List(xs) = t.sl else { return t.clone() }
+    let out = xs.clone()
+    let i: u64 = 1
+    while i + 1 < xs.len() && !std.text.eq_ignore_ascii_case(xs[i].text(), ":$key") { i += 2 }
+    if i + 1 < xs.len() { out[i + 1] = value.sl.clone() } else {
+        out.push(.Symbol(":$key"))
+        out.push(value.sl.clone())
+    }
+    Term { sl: .List(out) }
+}
+
+/// 名前。並びや値なら、その語。
+pub fn Term.name(t: Term) -> str { if t.sl is .List(_) { t.sl.at(0).text() } else { t.sl.text() } }
+
+/// 大文字と小文字は区別しない。項目のないものは、括弧がなくてもよい。
+pub fn Term.is_named(t: Term, name: str) -> bool { std.text.eq_ignore_ascii_case(t.name(), name) }
+
+/// `(head x ...)`なら、`x ...`。例えば、`done`や`=`の中身を取り出すのに使う。
+pub fn Term.operands(t: Term, head: str) -> Option<Vec<Term>> {
+    if t.sl is .List(xs) && !xs.is_empty() && t.is_named(head) { .Some(t.sl.items().map({ x => Term { sl: x.clone() } })) } else { .None }
+}
+
+/// 項目の値。名前を書かずに順番に並べた式からは、`at`番目を取り出す。なければ[[Term.absent]]。
+pub fn Term.get(t: Term, at: u64, key: str) -> Term {
+    if t.sl.at(1) is .Symbol(s) && std.text.starts_with(s, ":") { return Term { sl: t.sl.field(key) } }
+    Term { sl: t.sl.at(at + 1) }
+}
+
+/// 項目の名前を外して、順番に並べたもの。`keys`は、項目の順番。
+fn Term.in_order(t: Term, keys: Vec<str>) -> Term fails { jade.acl.Bad } {
+    let xs: Vec<Term> = []
+    let gap: Option<str> = .None
+    for key in keys {
+        let x = Term { sl: t.sl.field(key) }
+        if x.is_absent() { gap = .Some(key.clone()) } else if gap is .Some(g) { fail jade.acl.Bad { what: "slot $key of ${t.name()} follows $g, which has no value" } } else { xs.push(x) }
+    }
+    if xs.is_empty() { return Term.text(t.name()) }
+    let out = operator("", xs)
+    if out.sl is .List(all) {
+        let rest = all.clone()
+        rest[0] = .Word(t.name())
+        out = Term { sl: .List(rest) }
+    }
+    out
+}
+
+/// 項目の名前。書いた順。
+fn Term.keys(t: Term) -> Vec<str> {
+    let out: Vec<str> = []
+    let .List(xs) = t.sl else { return out }
+    let i: u64 = 1
+    while i + 1 < xs.len() {
+        if xs[i] is .Symbol(s) && std.text.starts_with(s, ":") { out.push(s[1..].clone()) }
+        i += 2
+    }
+    out
+}
+
+pub fn Term.write(t: Term) -> str { t.settled().write() }
+
+/// 書くもの。値のない項目を除き、文字列の`true`と`false`は、真偽値と紛れないように引用符で囲む。
+fn Term.settled(t: Term) -> jade.internal.sl.Term { settle(t.sl) }
+
+priv fn settle(t: jade.internal.sl.Term) -> jade.internal.sl.Term {
+    if t is .Word(s) && (std.text.eq_ignore_ascii_case(s, "true") || std.text.eq_ignore_ascii_case(s, "false")) { return .Symbol(jade.internal.sl.quote(s)) }
+    let .List(xs) = t else { return t.clone() }
+    let out: Vec<jade.internal.sl.Term> = []
+    for i in 0..xs.len() {
+        if is_nothing(xs[i]) || xs[i] is .Symbol(s) && std.text.starts_with(s, ":") && i + 1 < xs.len() && is_nothing(xs[i + 1]) { continue }
+        out.push(settle(xs[i]))
+    }
+    .List(out)
+}
+
+priv fn is_nothing(t: jade.internal.sl.Term) -> bool { t is .List(xs) && xs.is_empty() }
+
+/// 1つの式を読む。
+pub fn read(s: str) -> Term fails { jade.acl.Bad } { Term { sl: jade.internal.sl.read(s)? } }

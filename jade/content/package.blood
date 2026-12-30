@@ -1,0 +1,11 @@
+/// `jade.content`: オントロジーの語彙を型で書き、メッセージの中身（FIPA-SL）と行き来するもの。
+///
+/// JADEの`ContentManager`と`SLCodec`で書いた相手と、同じ中身を読み書きできる。
+Package {
+    name: "jade.content"
+    caps: []
+    deps: [
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.internal.sl", caps: [] }
+    ]
+}

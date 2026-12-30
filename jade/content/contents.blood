@@ -1,0 +1,67 @@
+/// メッセージの中身にする。
+///
+/// Written with reference to JADE 4.6.0 (jade.content.ContentManager, jade.content.lang.sl.SLOntology).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.content
+
+pub const LANGUAGE: str = "fipa-sl"
+
+/// 中身と、その書き方と、オントロジーの名前を入れる。
+///
+/// `contents`は、[[predicate]]、[[action]]、[[query]]などで作る。
+pub fn fill(mut m: jade.acl.Message, ontology: str, contents: Vec<Term>) {
+    let xs: Vec<jade.internal.sl.Term> = []
+    for x in contents { xs.push(x.settled()) }
+    m.language = .Some(LANGUAGE)
+    m.ontology = .Some(ontology.clone())
+    m.content = .Text(jade.internal.sl.Term.List(xs).write())
+}
+
+/// 中身の式を、並んだ順に取り出す。
+pub fn extract(m: jade.acl.Message) -> Vec<Term> fails { jade.acl.Bad } {
+    if m.language is .Some(l) && !std.text.starts_with(l.lower(), LANGUAGE) { fail jade.acl.Bad { what: "content is in $l, not in $LANGUAGE" } }
+    let .List(xs) = jade.internal.sl.read(m.text())? else { fail jade.acl.Bad { what: "content is not in parentheses" } }
+    xs.map({ x => Term { sl: x.clone() } })
+}
+
+/// 事実を述べる。項目は、名前を書かずに順番に並べる。値のない項目は、最後にだけ置ける。
+pub fn predicate<T: Concept>(x: T) -> Term fails { jade.acl.Bad } {
+    let t = Concept.write(x)
+    t.in_order(t.keys())?
+}
+
+/// `actor`のすること。
+pub fn action<T: Concept>(actor: jade.acl.Aid, act: T) -> Term { operator("action", [Concept.write(actor), Concept.write(act)]) }
+
+/// `action`が済んだ。
+pub fn done(action: Term) -> Term { operator("done", [action.clone()]) }
+
+/// `action`の結果が`value`だ。
+pub fn result<T: Concept>(action: Term, value: T) -> Term { operator("result", [action.clone(), Concept.write(value)]) }
+
+/// `x`は`y`だ。[[query]]への答えに使う。
+pub fn equals(x: Term, y: Term) -> Term { operator("=", [x.clone(), y.clone()]) }
+
+/// 尋ね方。
+@derive(Copy, std.Eq)
+pub enum Which {
+    /// ただ1つのもの。
+    Iota,
+    Any,
+    All,
+}
+
+/// `fact`が成り立つような`variable`は何か。`fact`は、知りたい項目を[[Term.variable]]にした[[predicate]]。
+///
+///     query(.Iota, "x", predicate(of(Owns { owner, item }).with("item", Term.variable("x")))?)
+pub fn query(which: Which, variable: str, fact: Term) -> Term { operator(match which { .Iota => "iota", .Any => "any", .All => "all" }, [Term.variable(variable), fact.clone()]) }
+
+/// [[action]]の中身。
+pub struct Act<T> { pub actor: jade.acl.Aid, pub act: T }
+
+pub fn Term.act<T: Concept>(t: Term) -> Act<T> fails { jade.acl.Bad } {
+    let xs = t.operands("action") ?? []
+    if xs.len() != 2 { fail jade.acl.Bad { what: "an action was expected, not ${t.name()}" } }
+    Act { actor: Concept.read<jade.acl.Aid>(xs[0])?, act: Concept.read<T>(xs[1])? }
+}

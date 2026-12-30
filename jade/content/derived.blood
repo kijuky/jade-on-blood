@@ -1,0 +1,106 @@
+/// `@derive(jade.content.Concept)`が書くもの。
+namespace jade.content
+
+/// 書き出したコードが呼ぶ。
+pub fn begin(name: str) -> Term { Term.record(name) }
+
+/// 書き出したコードが呼ぶ。項目を1つ足す。
+pub fn add<T: Concept>(t: Term, key: str, x: T) -> Term { t.with(key, Concept.write(x)) }
+
+/// 書き出したコードが呼ぶ。`at`番目の項目を読む。
+pub fn pick<T: Concept>(t: Term, at: u64, key: str) -> T fails { jade.acl.Bad } { Concept.read<T>(t.get(at, key)) catch { e => fail jade.acl.Bad { what: "$key of ${t.name()}: ${e.what}" } } }
+
+/// 書き出したコードが呼ぶ。
+pub fn expect(t: Term, name: str) fails { jade.acl.Bad } { if !t.is_named(name) { fail stranger(t, name) } }
+
+/// 書き出したコードが呼ぶ。
+pub fn stranger(t: Term, wanted: str) -> jade.acl.Bad { jade.acl.Bad { what: "$wanted was expected, not ${t.name()}" } }
+
+/// 書き出すものの、決まったところ。
+@derive(Copy) priv struct Hand { trait_def: std.meta.Def, begin: std.meta.Def, add: std.meta.Def, pick: std.meta.Def, expect: std.meta.Def, stranger: std.meta.Def, text: std.meta.Def, is_named: std.meta.Def }
+
+priv fn use_of(s: std.meta.Schema, name: str) -> std.meta.Def fails { std.meta.Refused } { std.meta.declared_use(s, "jade.content.$name")? }
+
+fn derive_concept(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let h = Hand { trait_def: s.trait_def, begin: use_of(s, "begin")?, add: use_of(s, "add")?, pick: use_of(s, "pick")?, expect: use_of(s, "expect")?, stranger: use_of(s, "stranger")?, text: use_of(s, "Term.text")?, is_named: use_of(s, "Term.is_named")? }
+    let b = std.meta.builder(s)
+    let info = std.meta.def_info(s, s.target)
+    let (write, read) = match info.shape {
+        .Struct { fields, .. } => {
+            let name = named(std.meta.def_attrs(s, s.target), info.name)?
+            let first = check(mut b, h, name)
+            let made = std.meta.quote_record(mut b, s.target, picked(mut b, h, fields)?)
+            (written(mut b, h, name, fields, std.meta.struct_ops(0, fields))?, std.meta.block_tail(mut b, [first], made))
+        },
+        .Enum { variants, .. } => (write_enum(mut b, h, s.target, variants)?, read_enum(mut b, h, s.target, info.name, variants)?),
+        _ => fail std.meta.Refused { field: "", reason: "only a struct or an enum can be a concept" },
+    }
+    std.meta.emit(b, [std.meta.ImplFn { name: "write", overflow: .Default, body: write }, std.meta.ImplFn { name: "read", overflow: .Default, body: read }])
+}
+
+priv fn named(attrs: Vec<std.meta.AttrArg>, usual: str) -> str fails { std.meta.Refused } { std.meta.attr_str(attrs, "name", usual)? }
+
+priv fn call(mut b: std.meta.Builder, f: std.meta.Def, types: Vec<std.meta.Ty>, args: Vec<std.meta.Expr>) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Call { callee: f, type_args: types.clone(), has_member: false, member: "", args: args.map({ x => std.meta.read_arg(x) }) })
+}
+
+priv fn check(mut b: std.meta.Builder, h: Hand, name: str) -> std.meta.Expr {
+    let args: Vec<std.meta.Expr> = [std.meta.param(mut b, 0), std.meta.str_lit(mut b, name)]
+    let e = call(mut b, h.expect, [], args)
+    std.meta.push_expr(mut b, .Propagate { value: e })
+}
+
+/// `add(add(begin(name), key, x), key, y)`。
+priv fn written(mut b: std.meta.Builder, h: Hand, name: str, fields: Vec<std.meta.Field>, values: Vec<std.meta.Operand>) -> std.meta.Expr fails { std.meta.Refused } {
+    let title = std.meta.str_lit(mut b, name)
+    let e = call(mut b, h.begin, [], [title])
+    for i in 0..fields.len() {
+        let args: Vec<std.meta.Expr> = [e, std.meta.str_lit(mut b, named(fields[i].attrs, fields[i].name)?), std.meta.read_op(mut b, values[i])]
+        e = call(mut b, h.add, [fields[i].ty], args)
+    }
+    e
+}
+
+priv fn picked(mut b: std.meta.Builder, h: Hand, fields: Vec<std.meta.Field>) -> Vec<std.meta.FieldInit> fails { std.meta.Refused } {
+    let out: Vec<std.meta.FieldInit> = []
+    for i in 0..fields.len() {
+        let args: Vec<std.meta.Expr> = [std.meta.param(mut b, 0), std.meta.u64_lit(mut b, i), std.meta.str_lit(mut b, named(fields[i].attrs, fields[i].name)?)]
+        let e = call(mut b, h.pick, [fields[i].ty], args)
+        out.push(std.meta.FieldInit { name: fields[i].name.clone(), value: std.meta.push_expr(mut b, .Propagate { value: e }) })
+    }
+    out
+}
+
+priv fn write_enum(mut b: std.meta.Builder, h: Hand, target: std.meta.Def, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let words = variants.all({ v => v.fields.is_empty() })
+    let arms: Vec<std.meta.MatchArm> = []
+    for v in variants {
+        if v.positional && !v.fields.is_empty() { fail std.meta.Refused { field: v.name.clone(), reason: "the slots need names: write ${v.name} { slot: ... }" } }
+        let name = named(v.attrs, v.name)?
+        let pat = std.meta.variant_bind_pat(mut b, target, v.name, "x", v.fields)
+        let title = std.meta.str_lit(mut b, name)
+        let body = if words { call(mut b, h.text, [], [title]) } else { written(mut b, h, name, v.fields, std.meta.local_ops("x", v.fields))? }
+        arms.push(std.meta.arm(mut b, pat, body))
+    }
+    let it = std.meta.param(mut b, 0)
+    std.meta.match_expr(mut b, it, arms)
+}
+
+/// 名前を順に比べる。どれでもなければ断る。
+priv fn read_enum(mut b: std.meta.Builder, h: Hand, target: std.meta.Def, title: str, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let last: Vec<std.meta.Expr> = [std.meta.param(mut b, 0), std.meta.str_lit(mut b, title)]
+    let bad = call(mut b, h.stranger, [], last)
+    let e = std.meta.push_expr(mut b, .Fail { value: bad })
+    for i in 0..variants.len() {
+        let v = variants[variants.len() - 1 - i].clone()
+        let made = if v.fields.is_empty() { std.meta.enum_unit(mut b, target, v.name) } else {
+            let fields = picked(mut b, h, v.fields)?
+            std.meta.push_expr(mut b, .EnumInit { ty: target, type_args: [], variant: v.name.clone(), fields })
+        }
+        let args: Vec<std.meta.Expr> = [std.meta.param(mut b, 0), std.meta.str_lit(mut b, named(v.attrs, v.name)?)]
+        let same = call(mut b, h.is_named, [], args)
+        e = std.meta.if_expr(mut b, same, made, e)
+    }
+    e
+}

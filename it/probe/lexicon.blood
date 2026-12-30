@@ -1,0 +1,53 @@
+/// 結合テストの、JADEの`TradeOntology`と同じ語彙。
+namespace probe
+
+@derive(jade.content.Concept)
+priv struct Item {
+    title: str
+    serial: u64
+    price: Option<f64>
+    tags: Vec<str>
+    fragile: bool
+    made: Option<jade.content.Time>
+    @jade.content.Concept(name: "bar-code") code: Option<jade.content.Bytes>
+}
+
+/// 述べること。
+@derive(jade.content.Concept)
+priv struct Owns { owner: jade.acl.Aid, item: Item }
+
+/// 頼めること。
+@derive(jade.content.Concept)
+priv enum Deal { Sell { item: Item, buyer: jade.acl.Aid }, Inspect { item: Item } }
+
+/// 売る頼みには、済んだことと、買い手の持ち物になったことを答える。調べる頼みには、印を足したものと、それが手元にあることを答える。
+priv fn trade(me: jade.Agent, m: jade.acl.Message) -> jade.acl.Message fails { jade.acl.Bad } {
+    let what = jade.content.extract(m)?
+    let deal = what[0].act<Deal>()?
+    let reply = m.reply(.Inform)
+    let said: Vec<jade.content.Term> = match deal.act {
+        .Sell { item, buyer } => [jade.content.done(what[0]), jade.content.predicate(Owns { owner: buyer.clone(), item: item.clone() })?],
+        .Inspect { item } => {
+            let seen = item.clone()
+            seen.tags.push("seen by ${me.aid.local_name()}")
+            [jade.content.result(what[0], seen), jade.content.predicate(Owns { owner: me.aid.clone(), item: item.clone() })?]
+        },
+    }
+    jade.content.fill(mut reply, "trade", said)
+    reply
+}
+
+/// `owns NAME`で、`NAME`の持ち物をJADEのエージェントに尋ね、題名を答える。
+priv fn inquire(c: jade.Container, mut me: jade.Agent, peer: str) -> str needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let home = me.aid.name[me.aid.local_name().len()..]
+    let blank = Item { title: "", serial: 0, price: .None, tags: [], fragile: false, made: .None, code: .None }
+    let fact = jade.content.of(Owns { owner: jade.acl.Aid.of("$peer$home"), item: blank }).with("item", jade.content.Term.variable("x"))
+    let ask = jade.acl.Message { performative: .QueryRef, receivers: [jade.acl.Aid.of(peer)], protocol: .Some(jade.dialogue.QUERY) }
+    jade.content.fill(mut ask, "trade", [jade.content.query(.Iota, "x", jade.content.predicate(fact)?)])
+    let heard = jade.dialogue.request(c, mut me, ask, .Some(10_000))?.of(.Inform)
+    if heard.is_empty() { return "no answer" }
+    let sides = jade.content.extract(heard[0])?[0].operands("=") ?? []
+    if sides.len() != 2 { return "no value" }
+    let item: Item = sides[1].read()?
+    "${item.title} ${item.serial}"
+}

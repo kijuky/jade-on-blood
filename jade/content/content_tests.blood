@@ -1,0 +1,61 @@
+namespace jade.content
+
+@derive(Concept, std.Eq) priv struct Item { serial: u64, @Concept(name: "unit-price") price: Option<f64>, tags: Vec<str> }
+
+@derive(Concept, Copy, std.Eq) priv enum Size { @Concept(name: "s") Small, Large }
+
+@derive(Concept, std.Eq) priv enum Trade {
+    Sell { item: Item, buyer: jade.acl.Aid },
+    @Concept(name: "ship-it") Ship { size: Size, at: Time, label: Bytes, gift: bool },
+    Stop,
+}
+
+@derive(Concept, std.Eq) priv struct Owns { owner: jade.acl.Aid, item: Option<Item>, since: Option<i64> }
+
+priv fn item() -> Item { Item { serial: 7, price: .Some(3.0), tags: ["a b", "true"] } }
+
+test "values are written as JADE writes them, and read back" {
+    let sell = Trade.Sell { item: item(), buyer: jade.acl.Aid.of("b@p") }
+    assert of(sell).write() == "(Sell :item (Item :serial 7 :unit-price 3.0 :tags (sequence \"a b\" \"true\")) :buyer (agent-identifier :name b@p))"
+    let ship = Trade.Ship { size: .Small, at: Time { ms: 0 }, label: Bytes { bytes: [1, 2] }, gift: true }
+    assert of(ship).write() == "(ship-it :size s :at 19700101T000000000Z :label #4\"AQI= :gift true)"
+    for t in [sell, ship, .Stop] { assert read(of(t).write())?.read<Trade>()? == t }
+    let bare = Item { serial: 1, price: .None, tags: [] }
+    assert read(of(bare).write())?.read<Item>()? == bare
+}
+
+test "predicates are written in order, and actions are taken apart" {
+    let owns = Owns { owner: jade.acl.Aid.of("a@p"), item: .Some(item()), since: .None }
+    let m = jade.acl.Message { performative: .Inform }
+    let act = action(jade.acl.Aid.of("s@p"), Trade.Stop)
+    fill(mut m, "trade", [predicate(owns)?, act, done(act)])
+    let xs = extract(m)?
+    assert m.language == .Some("fipa-sl") && xs.len() == 3 && xs[0].get(9, "owner").is_absent()
+    assert xs[0].read<Owns>()? == owns && xs[1].act<Trade>()?.act == .Stop && xs[2].operands("done") == .Some([xs[1].clone()])
+    // 値のない項目の後ろに、値のある項目は置けない。
+    let gap: Option<Term> = try predicate(Owns { owner: jade.acl.Aid.of("a@p"), item: .None, since: .Some(1) })
+    assert gap is .None
+}
+
+test "a question leaves out what it asks for" {
+    let owns = of(Owns { owner: jade.acl.Aid.of("a@p"), item: .Some(item()), since: .None }).with("item", Term.variable("x"))
+    let q = query(.All, "x", predicate(owns)?)
+    assert q.write() == "(all ?x (Owns (agent-identifier :name a@p) ?x))"
+    let found: Vec<Item> = [item()]
+    let answer = read(equals(q, of(found)).write())?.operands("=") ?? []
+    assert answer[1].read<Vec<Item>>()? == found
+}
+
+test "what does not fit says where" {
+    let texts: Vec<str> = ["(Item :serial x)", "(Item :serial -1)", "(Item)", "(Other :serial 1)", "Item", "3"]
+    for s in texts {
+        let r: Option<Item> = try read(s)?.read<Item>()
+        assert r is .None
+    }
+    let why = ""
+    let _ = read("(Sell :item (Item :serial x :tags (sequence)))")?.read<Trade>() catch { e => {
+        why = e.what.clone()
+        Trade.Stop
+    } }
+    assert why == "item of Sell: serial of Item: a number that is not negative was expected, not x"
+}

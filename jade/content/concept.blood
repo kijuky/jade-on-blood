@@ -1,0 +1,128 @@
+/// 語彙にする型。
+///
+/// Written with reference to JADE 4.6.0 (jade.content.onto.Ontology, jade.content.abs.AbsPrimitive).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.content
+
+/// メッセージの中身に書けるもの。JADEの`Concept`、`Predicate`、`AgentAction`を分けず、1つの型で書く。
+///
+/// `struct`か`enum`に`@derive(jade.content.Concept)`を付ける。`struct`の名前と項目の名前が、そのままスキーマの名前になる。`enum`は、
+/// 名前の違うもののどれか1つ。項目が1つもない`enum`は、決まった語のどれか。`Option`の項目は、なくてもよい。
+/// 相手の名前に合わせるには、型か項目の前に`@jade.content.Concept(name: "...")`を付ける。
+///
+///     @derive(jade.content.Concept) pub struct Item { serial: u64, @jade.content.Concept(name: "unit-price") price: Option<u64> }
+///     @derive(jade.content.Concept) pub enum Trade { Sell { item: Item, buyer: jade.acl.Aid }, Ship { item: Item } }
+@attrs(Naming)
+@uses(jade.content.begin, jade.content.add, jade.content.pick, jade.content.expect, jade.content.stranger, jade.content.Term.text, jade.content.Term.is_named)
+@deriver(jade.content.derive_concept)
+pub trait Concept {
+    fn write(x: Self) -> Term
+    fn read(t: Term) -> Self fails { jade.acl.Bad }
+}
+
+/// `name`は、相手の使う名前。
+pub struct Naming { pub name: str = "" }
+
+/// 型のある値の式。
+pub fn of<T: Concept>(x: T) -> Term { Concept.write(x) }
+
+/// 型のある値にする。
+pub fn Term.read<T: Concept>(t: Term) -> T fails { jade.acl.Bad } { Concept.read<T>(t)? }
+
+/// 日時。1970年からのミリ秒。
+@derive(Copy, std.Eq, std.Ord)
+pub struct Time { pub ms: u64 }
+
+/// バイト列。JADEの`byte[]`と同じく、Base64で書く。
+@derive(std.Eq)
+pub struct Bytes { pub bytes: Vec<u8> }
+
+priv fn wrong(t: Term, wanted: str) -> jade.acl.Bad { jade.acl.Bad { what: if t.is_absent() { "$wanted is missing" } else { "$wanted was expected, not ${t.write()}" } } }
+
+/// 1つの語。
+priv fn atom(t: Term, wanted: str) -> str fails { jade.acl.Bad } {
+    match t.sl {
+        .Word(s) | .Symbol(s) | .Counted(s) => s.clone(),
+        .List(_) => fail wrong(t, wanted),
+    }
+}
+
+impl Concept for Term {
+    fn write(x: Term) -> Term { x.clone() }
+    fn read(t: Term) -> Term fails { jade.acl.Bad } { t.clone() }
+}
+
+impl Concept for str {
+    fn write(x: str) -> Term { Term.text(x) }
+    fn read(t: Term) -> str fails { jade.acl.Bad } { atom(t, "a text")? }
+}
+
+impl Concept for bool {
+    fn write(x: bool) -> Term { symbol(if x { "true" } else { "false" }) }
+    fn read(t: Term) -> bool fails { jade.acl.Bad } { match atom(t, "true or false")?.lower() { "true" => true, "false" => false, _ => fail wrong(t, "true or false") } }
+}
+
+impl Concept for i64 {
+    fn write(x: i64) -> Term { symbol("$x") }
+    fn read(t: Term) -> i64 fails { jade.acl.Bad } { std.text.parse_i64(plain(atom(t, "a number")?)) catch { _ => fail wrong(t, "a number") } }
+}
+
+impl Concept for u64 {
+    fn write(x: u64) -> Term { symbol("$x") }
+    fn read(t: Term) -> u64 fails { jade.acl.Bad } { std.text.parse_u64(plain(atom(t, "a number")?)) catch { _ => fail wrong(t, "a number that is not negative") } }
+}
+
+impl Concept for f64 {
+    fn write(x: f64) -> Term {
+        let s = "$x"
+        // 小数点も指数もないと、JADEは整数として読む。
+        if s.byte(s.len() - 1) >= '0' && s.byte(s.len() - 1) <= '9' && !std.text.contains(s, ".") && !std.text.contains(s, "e") { s.push(".0") }
+        symbol(s)
+    }
+    fn read(t: Term) -> f64 fails { jade.acl.Bad } { std.num.parse_f64(plain(atom(t, "a number")?)) catch { _ => fail wrong(t, "a number") } }
+}
+
+/// `+`と、JADEが型を残すときに付ける`L`と`F`を外す。
+priv fn plain(s: str) -> str {
+    let from: u64 = if std.text.starts_with(s, "+") { 1 } else { 0 }
+    let to = if s.len() > from && (std.text.ends_with(s, "L") || std.text.ends_with(s, "F")) { s.len() - 1 } else { s.len() }
+    s[from..to].clone()
+}
+
+impl Concept for Time {
+    fn write(x: Time) -> Term { symbol(jade.internal.sl.write_date(x.ms)) }
+    fn read(t: Term) -> Time fails { jade.acl.Bad } { if jade.internal.sl.read_date(atom(t, "a date")?) is .Some(ms) { Time { ms } } else { fail wrong(t, "a date") } }
+}
+
+impl Concept for Bytes {
+    fn write(x: Bytes) -> Term { Term { sl: .Counted(std.enc.base64_str(x.bytes, .Standard)) } }
+    fn read(t: Term) -> Bytes fails { jade.acl.Bad } { Bytes { bytes: std.enc.base64_decode_vec(std.bytes.of_str(atom(t, "bytes")?), .Standard) catch { _ => fail wrong(t, "bytes") } } }
+}
+
+impl Concept for jade.acl.Aid {
+    fn write(x: jade.acl.Aid) -> Term { Term { sl: jade.internal.sl.write_aid(x) } }
+    fn read(t: Term) -> jade.acl.Aid fails { jade.acl.Bad } {
+        let a = jade.internal.sl.read_aid(t.sl)
+        if !t.is_named("agent-identifier") || a.name == "" { fail wrong(t, "an agent") }
+        a
+    }
+}
+
+impl<T: Concept> Concept for Option<T> {
+    fn write(x: Option<T>) -> Term { if x is .Some(y) { Concept.write(y) } else { Term.absent() } }
+    fn read(t: Term) -> Option<T> fails { jade.acl.Bad } { if t.is_absent() { .None } else { .Some(Concept.read<T>(t)?) } }
+}
+
+/// 順番のある並びとして書き、`(set ...)`も読む。JADEは、空の並びの項目を書かないので、なければ空とみなす。
+impl<T: Concept> Concept for Vec<T> {
+    fn write(x: Vec<T>) -> Term { Term.sequence(x.map({ y => Concept.write(y) })) }
+    fn read(t: Term) -> Vec<T> fails { jade.acl.Bad } {
+        if t.is_absent() { return [] }
+        if !t.is_named("sequence") && !t.is_named("set") { fail wrong(t, "a sequence or a set") }
+        let xs = t.operands(t.name()) ?? []
+        let out: Vec<T> = []
+        for x in xs { out.push(Concept.read<T>(x)?) }
+        out
+    }
+}
