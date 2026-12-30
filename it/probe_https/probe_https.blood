@@ -21,6 +21,6 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env
     } catch {
         jade.tls.mutual.BadIdentity {} | tls.BadServerName {} => 2,
         std.sys.IoError { .. } => 2,
-        tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } => 2,
+        tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } | tls.Error.Disabled => 2,
     }
 }

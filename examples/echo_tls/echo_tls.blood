@@ -19,7 +19,7 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env
         let trusted = tls.TrustStore.from_pem(read(4)?)?
         provide { std.tasks.PoolTasks, std.Log.Null } {
             if argument(5) == "" {
-                provide { tls.openssl.Sys, tls.openssl.Live, jade.tls.Secure(move name, move trusted) } { echo.run(false) }
+                provide { tls.awslc.Sys, tls.awslc.Live, jade.tls.Secure(move name, move trusted) } { echo.run(false) }
             } else {
                 provide { jade.tls.mutual.Sys } {
                     let me = jade.tls.mutual.Identity.from_pem(read(5)?, read(6)?)?
@@ -31,7 +31,7 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env
         tls.BadServerName {} => complain("SERVER-NAME is not a host name"),
         jade.tls.mutual.BadIdentity {} => complain("MINE.pem and KEY.pem are not a certificate and its key"),
         std.sys.IoError { kind, path } => complain("cannot read $path: $kind"),
-        tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } => complain("CERTIFICATES.pem has no certificate"),
+        tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } | tls.Error.Disabled => complain("CERTIFICATES.pem has no certificate"),
     }
 }
 

@@ -56,7 +56,7 @@ pub layer Live(move id: Identity): tls.Tls, jade.tls.host.Host needs { Sys } {
         tls.Conn.mint(issuer, (raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32())
     }
 
-    fn open_server(now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+    fn open_accepted(now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
         let raw = Sys.visit(own, if id.visitors.is_empty() { 0 } else { 1 }, now.ns / 1_000_000_000)
         if raw == 0 { fail broken(.InternalError, .ClientHello) }
         for der in id.visitors { if Sys.trust(raw, der) != DONE {
@@ -65,6 +65,16 @@ pub layer Live(move id: Identity): tls.Tls, jade.tls.host.Host needs { Sys } {
         } }
         tls.Conn.mint(issuer, (raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32())
     }
+
+    /// 待ち受けには、[[jade.tls.host.Host]]を使う。証明書は、`id`のものを見せる。
+    fn open_server(move config: tls.ServerConfig) -> tls.Server fails { tls.Error, tls.ServerConfigError } {
+        config.wipe()
+        fail tls.Error.Disabled
+    }
+
+    fn accept(_server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } { fail tls.Error.Disabled }
+
+    fn close_server(move server: tls.Server) { tls.Server.abandon(move server) }
 
     fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } {
         let raw = find(issuer, c)?

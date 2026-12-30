@@ -14,7 +14,7 @@ Linux の x86_64 では、平文でつなぐサンプルの実行ファイルは
 Package {
     name: "app"
     entry: "app.main"
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
     deps: [
         Dep { name: "jade", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade" }, caps: [.Net, .Clock, .Scheduler] }
         Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }

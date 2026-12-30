@@ -79,7 +79,7 @@ fn dial(sessions: view Mutex<Vec<Session>>, name: tls.ServerName, roots: std.syn
 fn welcome(sessions: view Mutex<Vec<Session>>, move c: jade.wire.Conn) -> jade.wire.Conn needs { std.sys.Net, std.sys.Clock, jade.tls.host.Host } fails { jade.wire.Broken } {
     let fd = jade.wire.Conn.into_fd(move c)
     errdefer std.sys.Net.close_quiet(move fd)
-    let conn = jade.tls.host.Host.open_server(std.sys.Clock.wall()) catch { e => fail refused(e) }
+    let conn = jade.tls.host.Host.open_accepted(std.sys.Clock.wall()) catch { e => fail refused(e) }
     let session = fresh(move conn)
     let key = session.key
     put(sessions, move session)

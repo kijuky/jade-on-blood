@@ -1,6 +1,6 @@
-/// `echo`を、OpenSSLのTLSでつなぐサンプル。
+/// `echo`を、TLSでつなぐサンプル。
 ///
-/// OpenSSLを呼ぶFFIと、証明書のファイルを読む権限が要るので、`echo`とは分けている。
+/// TLSのライブラリを呼ぶFFIと、証明書のファイルを読む権限が要るので、`echo`とは分けている。
 Package {
     name: "echo_tls"
     entry: "echo_tls.main"
@@ -11,6 +11,6 @@ Package {
         Dep { name: "jade.tls", caps: [.Net, .Clock, .Random, .Fs] }
         Dep { name: "jade.tls.mutual", caps: [.Fs], allow_ffi: true }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
-        Dep { name: "tls.openssl", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
     ]
 }
