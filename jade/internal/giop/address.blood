@@ -9,8 +9,8 @@ namespace jade.internal.giop
 const MTS: str = "IDL:FIPA/MTS:1.0"
 /// `corbaloc`で、省かれたときの口。
 priv const PORT_DEFAULT: u64 = 2809
-/// 住所の長さの上限。
-priv const LENGTH_MAX: u64 = 8000
+/// アドレスの長さの上限。JavaのORBのIORには、クラスパスが丸ごと入ることがある。
+priv const LENGTH_MAX: u64 = 256 * 1024
 
 @derive(std.Eq, std.Show)
 pub struct Address { pub host: str, pub port: u16, pub key: Vec<u8> }
