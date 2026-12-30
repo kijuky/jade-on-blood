@@ -140,8 +140,8 @@ trait TlsTests extends ReconnectTests { this: FunSuite =>
 
   test("起動し直した JADE の証明書を信用できなければ、再接続しない") {
     withRestart(newKeys(), newKeys())(second => {
-      // 拒否した理由は、JADE にも伝わる
-      second.await("unknown_ca", 30)
+      // JADE には unknown_ca が伝わる。JADE がまだ送っている途中なら、接続が切れたことだけが伝わる
+      second.await("reading incoming packet from", 25)
       intercept[AssertionError](second.await("heard echo:hello", 5))
     })
   }
