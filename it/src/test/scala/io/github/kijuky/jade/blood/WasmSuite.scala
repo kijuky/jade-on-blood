@@ -7,6 +7,7 @@ import io.github.kijuky.jade.wasm.common.Limits
 import io.github.kijuky.jade.wasm.common.WasmHost
 import io.github.kijuky.jade.wasm.common.runtime.EndiveRuntime
 import io.github.kijuky.jade.common.model.PlatformName
+import jade.core.AID
 import munit.FunSuite
 import scodec.bits.ByteVector
 
@@ -87,6 +88,30 @@ class WasmSuite extends FunSuite, WasmAgents {
       })
     }
   })
+
+  test("タイマーを使うモジュールは、JADE でも Blood でも、移った先で続ける") {
+    val alarm = Path.of(System.getProperty("blood.build"), "alarm.wasm")
+    between(alarm, "away")("-", "home")((platform, host) => {
+      platform.host("counter", WasmAgent(host, code(alarm)))
+      val (here, there) = (home.agent("counter"), away.agent("counter"))
+      // 着いた通知のあとに、移った先から 2 回続けて届く
+      def continuesAt(at: AID): Unit = {
+        val heard = Iterator.continually(platform.next()).map(_.get)
+        val arrived =
+          heard.dropWhile(_.getContent != "arrived").map(_.getSender.getName)
+        assertEquals(arrived.next(), at.getName)
+        Seq.fill(2)(heard.next()).foreach(beat => {
+          assertEquals(beat.getSender.getName, at.getName)
+          assert(beat.getContent.startsWith("beat "), beat.getContent)
+        })
+      }
+      ask(platform, here, "every 300")
+      platform.tell(asking(here, s"go ${away.agent("wasm-dock")}"))
+      continuesAt(there)
+      platform.tell(asking(there, s"go ${home.agent("wasm-dock")}"))
+      continuesAt(here)
+    })
+  }
 
   test("数 MB のモジュールも運べる") {
     val (_, module) = modules.head

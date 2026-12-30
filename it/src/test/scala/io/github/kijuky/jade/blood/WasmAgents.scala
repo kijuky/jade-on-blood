@@ -32,15 +32,19 @@ trait WasmAgents {
       "Blood" -> Path.of(System.getProperty("blood.build"), "counter.wasm")
     )
 
+  protected def asking(to: AID, content: String): ACLMessage = {
+    val message = ACLMessage(ACLMessage.REQUEST)
+    message.addReceiver(to)
+    message.setContent(content)
+    message
+  }
+
   protected def ask(
       platform: JadePlatform,
       to: AID,
       content: String
   ): (String, String) = {
-    val message = ACLMessage(ACLMessage.REQUEST)
-    message.addReceiver(to)
-    message.setContent(content)
-    platform.tell(message)
+    platform.tell(asking(to, content))
     val answer =
       platform.next().getOrElse(throw AssertionError(s"$content の返事がありません"))
     (answer.getSender.getName, answer.getContent)
