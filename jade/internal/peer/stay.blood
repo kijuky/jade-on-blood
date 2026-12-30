@@ -124,12 +124,14 @@ priv fn Member.settle(m: Member) -> bool needs { jade.wire.Wire, std.sys.Clock, 
             m.choose(addr)
             try {
                 m.report_for_duty()?
-                m.settle_perches()?
+                m.bring_back()?
                 return false
             } catch {
                 jade.wire.Broken { what } => last = what,
                 // まだ、だれの代わりも務めていないバックアップ。
                 Refused { message, .. } if is_excuse(message) => last = "$addr is not leading",
+                // 待ち受け始めたが、まだ準備のできていないメインコンテナー。JADEは、起動の途中でこう答える。
+                Refused { class, message } if class == DISPATCHER && std.text.starts_with(message, NO_SKELETON) => last = "$addr is not ready",
                 _ => ?,
             }
         }
@@ -162,6 +164,8 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     if known.len() > 0 {
         if m.find(MANAGEMENT, known)? is .Some(n) && n.id == m.id() { return }
     }
+    // 起動の途中のJADEは、参加を受け付けても、エージェントの登録は受け付けない。
+    if m.find(MANAGEMENT, MAIN)? is .None { fail jade.wire.Broken { what: "the main container is not ready" } }
     let platform = if m.manage(GET_PLATFORM_NAME, [])? is .Text(s) { s.clone() } else { fail jade.acl.Bad { what: "no platform name" } }
     let name = if known.len() > 0 { known } else if m.settings.name.len() > 0 { m.settings.name.clone() } else { UNNAMED }
     // 名前は、参加の返事を待たずに要る。すぐにコマンドが届くため。
@@ -179,18 +183,26 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     m.move_in(actual)?
 }
 
-/// 決まった名前で、ほかのプラットフォームへの口を届け、エージェントを登録し直す。
+/// 決まった名前で、ほかのプラットフォームへの口を届ける。エージェントは[[Member.bring_back]]で登録し直す。
 fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let mine = m.see { mut s =>
         s.name = name.clone()
+        s.unsettled = true
         let mine = s.own_routes(name)
         for r in mine { s.set_route(r, true) }
         mine
     }
     for r in mine { let _ = m.order_main(Order { service: MESSAGING, name: "6", params: [.Mtp(r.mtp.clone()), .Place { name: name.clone(), host: m.settings.host.clone() }] })? }
     std.Log.info("joined ${m.platform()} as $name")
-    // エージェントとトピックを登録し直してもらう。最初は、まだ何もない。
-    m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH })
+}
+
+/// 参加し直していれば、エージェントとトピックを登録し直す。途中で失敗したら、次に呼ばれたときに、またはじめから行う。
+fn Member.bring_back(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    if m.see({ mut s => s.unsettled }) {
+        if m.ask(jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH }).code != jade.internal.jicp.OK { fail jade.wire.Broken { what: "cannot register the agents again" } }
+        m.see { mut s => s.unsettled = false }
+    }
+    m.settle_perches()?
 }
 
 fn Member.portrait(m: Member, name: str) -> Value {

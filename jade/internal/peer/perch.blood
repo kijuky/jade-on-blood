@@ -14,6 +14,8 @@ struct Perch {
     id: u32
     name: str
     agents: Vec<str> = []
+    /// 参加し直したあと、エージェントをまだ登録し直していないか。
+    unsettled: bool = false
     /// トピックを使うか。
     topical: bool
     /// FrontEndの名乗ったユーザー。
@@ -91,15 +93,22 @@ priv fn Member.portrait_of(m: Member, name: str, id: u32, owner: Option<jade.sec
 /// 代わりのコンテナーを、今のメインコンテナーに知っていてもらう。忘れられていれば参加し直し、エージェントも登録し直す。
 fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     for p in m.see({ mut s => s.perches.clone() }) {
-        if m.find(MANAGEMENT, p.name)? is .Some(n) && n.id == p.id { continue }
-        let name = m.admit_perch(p.id, p.name, p.topical, p.owner)?
-        std.Log.info("container $name joined again")
+        if m.find(MANAGEMENT, p.name)? is .Some(n) && n.id == p.id {
+            if !p.unsettled { continue }
+        } else {
+            let name = m.admit_perch(p.id, p.name, p.topical, p.owner)?
+            m.see { mut s => s.mark_perch(p.id, true) }
+            std.Log.info("container $name joined again")
+        }
         for agent in p.agents {
             m.settle_agent(p.id, agent)?
             if m.see({ mut s => s.asleep.any({ a => a == agent }) }) { m.report("6", agent)? }
         }
+        m.see { mut s => s.mark_perch(p.id, false) }
     }
 }
+
+priv fn State.mark_perch(mut s: State, id: u32, unsettled: bool) { for p in mut s.perches { if p.id == id { p.unsettled = unsettled } } }
 
 priv fn Member.settle_agent(m: Member, seat: u32, agent: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     try { let _ = m.give_name(agent, seat)? } catch {

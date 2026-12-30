@@ -79,7 +79,7 @@ priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.
     }
     let done = try {
         let call = Call.decode(p.data ?? [])?
-        if call.object == m.id() || m.seats(call.object) { m.serve(call)? } else if call.object == 0 && m.is_office() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
+        if call.object == m.id() || m.seats(call.object) { m.serve(call)? } else if call.object == 0 && m.is_office() { m.govern(call) } else { failure(DISPATCHER, "$NO_SKELETON ${call.object}") }
     } catch {
         jade.acl.Bad { what } => {
             std.Log.warn("refused a command: $what")
@@ -89,7 +89,8 @@ priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.
     jade.internal.jicp.Packet { kind: jade.internal.jicp.RESPONSE, data: .Some(done.encode()?) }
 }
 
-priv const DISPATCHER: str = "jade.imtp.leap.DispatcherException"
+const DISPATCHER: str = "jade.imtp.leap.DispatcherException"
+const NO_SKELETON: str = "No skeleton for object-id"
 
 fn failure(class: str, what: str) -> Call { Call { code: ERROR, object: 0, params: [.Text(class.clone()), .Text(what.clone())] } }
 

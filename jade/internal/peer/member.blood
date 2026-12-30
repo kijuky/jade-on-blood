@@ -69,6 +69,8 @@ struct State {
     main: Option<Node> = .None
     /// ここにいるエージェント。
     agents: Vec<str> = []
+    /// 参加し直したあと、ここのエージェントをまだ登録し直していないか。
+    unsettled: bool = false
     /// 分割コンテナーの代わりをする、同じ口のコンテナー。
     perches: Vec<Perch> = []
     /// 代わりのコンテナーのエージェントのうち、一時停止しているもの。

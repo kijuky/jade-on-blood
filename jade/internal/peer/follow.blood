@@ -118,7 +118,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
     for (_label, node) in mates { let _ = m.order(node, hello)? }
     std.Log.info("backing up the main container at $addr")
     m.move_in(name)?
-    m.settle_perches()?
+    m.bring_back()?
 }
 
 /// ほかのメインコンテナーとバックアップを、並びの順に。
