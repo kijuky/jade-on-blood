@@ -7,7 +7,7 @@ package io.github.kijuky.jade.blood
   * `environment` は、両方に渡す環境変数です。`created` なら、AMS から作成されるのを待ちます。
   */
 class Twins(
-    platform: JadePlatform,
+    platform: JadeDesk,
     main: Int,
     environment: Map[String, String] = Map.empty,
     created: Boolean = false

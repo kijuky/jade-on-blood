@@ -6,32 +6,37 @@ import jade.lang.acl.ACLMessage
 
 import scala.util.Using
 
-/** レプリカエージェントを、AMS から作成し、一時停止し、再開します。 */
-class TwinOrderSuite extends DiarySuite {
+/** レプリカエージェントを、オリジナルの JADE の AMS から作成し、一時停止し、再開します。 */
+class TwinOrderSuite extends TwinOrderTests(JadePlatform())
+
+/** 同じことを、Blood のメインコンテナーの AMS から確かめます。 */
+class MainTwinOrderSuite extends TwinOrderTests(BloodPlatform(Joining.Split))
+
+abstract class TwinOrderTests(start: => JadeDesk) extends DiarySuite {
   private val kind = "probe.Diary[version=2]"
 
   private def withTwins(created: Boolean)(
-      body: (JadePlatform, Twins) => Unit
+      body: (JadeDesk, Twins) => Unit
   ): Unit =
-    Using.resource(JadePlatform())(platform => {
+    Using.resource(start)(platform => {
       Using.resource(Twins(platform, platform.port, created = created))(
         body(platform, _)
       )
     })
 
-  private def expect(platform: JadePlatform, performative: Int): Unit =
+  private def expect(platform: JadeDesk, performative: Int): Unit =
     assertEquals(
       platform.next().map(_.getPerformative),
       Some(performative)
     )
 
-  private def setState(platform: JadePlatform, state: String): Unit = {
+  private def setState(platform: JadeDesk, state: String): Unit = {
     platform.setState("blood", state)
     expect(platform, ACLMessage.INFORM)
     assertEquals(platform.stateOf("blood"), Some(state))
   }
 
-  private def assertQuiet(platform: JadePlatform): Unit =
+  private def assertQuiet(platform: JadeDesk): Unit =
     assertEquals(platform.nextContent(seconds = 2), None)
 
   test("一時停止の間に届いたものは、リーダーが落ちても残り、再開すると順に片づける") {

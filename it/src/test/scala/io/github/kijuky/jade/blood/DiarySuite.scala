@@ -10,7 +10,7 @@ trait DiarySuite extends FunSuite {
 
   /** 引き継ぎの間は返事が遅れるので、長めに待ちます。 */
   def assertAnswer(
-      platform: JadePlatform,
+      platform: JadeDesk,
       content: String,
       answer: String
   ): Unit = {
