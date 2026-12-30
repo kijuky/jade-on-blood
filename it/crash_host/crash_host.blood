@@ -1,0 +1,58 @@
+/// 環境変数`WASM_STORE`のディレクトリーに残し、`STICK_BEFORE`回目の書き込みの直前か、`STICK_AFTER`回目の直後で、`stuck`と標準エラーに書いて止まる。
+namespace crash_host
+
+pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
+    provide { std.tasks.PoolTasks, echo.Stderr, jade.wasm.wasmtime.Shim } {
+        try {
+            provide { jade.wasm.wasmtime.Wasmtime, jade.store.disk.Directory(std.sys.Env.var("WASM_STORE") ?? "") } {
+                provide { Sticking(number("STICK_BEFORE"), number("STICK_AFTER")) } { hosting.run() }
+            }
+        } catch {
+            jade.store.Unkept { what } => {
+                std.Log.error(what)
+                1
+            },
+        }
+    }
+}
+
+priv fn number(name: str) -> u64 needs { std.sys.Env } {
+    let n: Option<u64> = try std.text.parse_u64(std.sys.Env.var(name) ?? "")
+    n ?? 0
+}
+
+/// 消すのも、1回と数える。0なら止まらない。
+priv layer Sticking(before: u64, after: u64): jade.store.Store needs { jade.store.Store, std.sys.Clock, std.Log } {
+    let count: std.sync.Shared<Mutex<u64>> = std.sync.Shared.new_mutex(0)
+
+    fn keeps() -> bool { jade.store.Store.keeps() }
+
+    fn read(shelf: str) -> Vec<jade.store.Item> fails { jade.store.Unkept } { jade.store.Store.read(shelf)? }
+
+    fn write(shelf: str, key: str, data: Vec<u8>) fails { jade.store.Unkept } {
+        let n = count.with_mutex { mut c =>
+            c += 1
+            c
+        }
+        stick(n == before)
+        jade.store.Store.write(shelf, key, data)?
+        stick(n == after)
+    }
+
+    fn remove(shelf: str, key: str) fails { jade.store.Unkept } {
+        let n = count.with_mutex { mut c =>
+            c += 1
+            c
+        }
+        stick(n == before)
+        jade.store.Store.remove(shelf, key)?
+        stick(n == after)
+    }
+}
+
+/// 強制終了されるのを待つ。
+priv fn stick(here: bool) needs { std.sys.Clock, std.Log } {
+    if !here { return }
+    std.Log.warn("stuck")
+    while true { std.sys.Clock.sleep(std.time.millis(60_000)) }
+}

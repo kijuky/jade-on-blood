@@ -62,6 +62,13 @@ trait JadeTalker extends AutoCloseable {
     tell(message)
   }
 
+  def tell(to: AID, content: String): Unit = {
+    val message = ACLMessage(ACLMessage.REQUEST)
+    message.addReceiver(to)
+    message.setContent(content)
+    tell(message)
+  }
+
   /** `topic` を購読しているエージェントのすべてに送ります。 */
   def tellTopic(topic: String, content: String): Unit = {
     val message = ACLMessage(ACLMessage.INFORM)

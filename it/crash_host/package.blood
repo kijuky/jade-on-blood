@@ -1,0 +1,14 @@
+/// `wasm_host`を、エージェントを残す途中の、決めた時に止めるもの。結合テストが、そこで強制終了する。
+Package {
+    name: "crash_host"
+    entry: "crash_host.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random, .Fs]
+    deps: [
+        Dep { name: "jade.store", caps: [] }
+        Dep { name: "jade.store.disk", caps: [.Fs] }
+        Dep { name: "jade.wasm.wasmtime", caps: [], allow_ffi: true }
+        Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "hosting", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random, .Fs] }
+    ]
+}

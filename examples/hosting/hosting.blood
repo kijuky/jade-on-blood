@@ -1,0 +1,106 @@
+namespace hosting
+
+/// 引数と環境変数のとおりに、ホストを動かす。書き方は`wasm_host`にある。
+pub fn run() -> u8 needs { jade.wasm.engine.Engine, jade.store.Store, jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks, std.Log } {
+    let (addr, name, module, from) = try {
+        let (addr, name) = echo.target()?
+        let .Some(path) = std.sys.Env.arg(3) else { fail echo.Usage {} }
+        (addr, name, std.sys.Fs.read(path)?, platforms())
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("usage: HOST PORT NAME MODULE [PLATFORM...]")
+            return 2
+        },
+    }
+    try {
+        serve(addr, name, module, from)?
+        0
+    } catch {
+        jade.store.Unkept { what } => failed(what),
+        e => failed("$e"),
+    }
+}
+
+priv fn failed(why: str) -> u8 needs { std.Log } {
+    std.Log.error(why)
+    1
+}
+
+priv fn platforms() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    while std.sys.Env.arg(4 + out.len()) is .Some(p) { out.push(p) }
+    out
+}
+
+priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: Vec<str>) needs { jade.store.Store, jade.wasm.engine.Engine, jade.wire.Wire, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.Log } fails { jade.Ended, jade.store.Unkept } {
+    let allowed: Vec<jade.wasm.Permission> = [jade.wasm.Permission { capability: "send" }, jade.wasm.Permission { capability: "move" }]
+    let needs: Vec<jade.wasm.Need> = []
+    for p in allowed { needs.push(jade.wasm.Need { permission: p.clone() }) }
+    let code = jade.wasm.Code.new("Counter", "", move module, needs)
+    let rules: Vec<jade.wasm.Rule> = []
+    for platform in from { rules.push(jade.wasm.Rule { platform: platform.clone(), sha256: code.kind.sha256.clone(), permissions: allowed.clone() }) }
+    let codes: Vec<jade.wasm.Code> = if name == "" { [] } else { [code.clone()] }
+    let host = if jade.store.Store.keeps() { jade.wasm.Host.keeping(limits(), rules, codes)? } else { jade.wasm.Host.new(limits(), rules, codes) }
+    let c = joining(jade.Config { addr, classes: host.classes() })
+    defer {
+        jade.wasm.Host.close(move host, c)
+        jade.Container.close(move c)
+    }
+    std.Log.info("hosting ${code.kind.text()}")
+    let resumed = host.left()
+    scope {
+        let link = fork { c.run()? }
+        let house = fork { host.run(c) }
+        try {
+            let here = c.name()?
+            open_dock(host, c, std.sys.Env.var("WASM_DOCK") ?? (if here == "" { "wasm-dock" } else { "wasm-dock-$here" }))?
+            // 前のプロセスが残していれば、続きから動く。
+            if name != "-" && name != "" && !resumed.contains(name) { host.start(c, name, code, [])? }
+            std.Log.info("ready on ${c.platform()}")
+        } catch {
+            jade.wasm.engine.Broken { what } => give_up(c, what),
+            jade.acl.Bad { what } => give_up(c, what),
+            jade.Refused { class, message } => give_up(c, "$class $message"),
+            jade.Disconnected {} => give_up(c, "disconnected"),
+        }
+        std.tasks.Task.join_ok(move house)
+        std.tasks.Task.join(move link)?
+    }
+}
+
+/// 環境変数`WASM_ANSWER_MS`に、移動の相手の返事を待つ時間を、`WASM_RESEND_MS`に、送り直す間隔を、`WASM_INSTRUCTIONS`に、1回の呼び出しで動かす命令の数の上限を書ける。
+priv fn limits() -> jade.wasm.Limits needs { std.sys.Env } {
+    let limits = jade.wasm.Limits {}
+    if number("WASM_ANSWER_MS") is .Some(ms) { limits.answer_ms = ms }
+    if number("WASM_RESEND_MS") is .Some(ms) { limits.resend_ms = ms }
+    if number("WASM_INSTRUCTIONS") is .Some(n) { limits.instructions = n }
+    limits
+}
+
+priv fn number(name: str) -> Option<u64> needs { std.sys.Env } { try std.text.parse_u64(std.sys.Env.var(name) ?? "") }
+
+/// 環境変数で選んだ、プラットフォームへの参加のしかた。
+priv fn joining(config: jade.Config) -> jade.Container needs { std.sys.Env } {
+    if std.sys.Env.var("JADE_MAIN") is .Some(name) { return jade.Container.main(jade.Platform { listen: config.addr, name, classes: config.classes.clone(), mobile: true }) }
+    let port: Option<u64> = try std.text.parse_u64(std.sys.Env.var("JADE_LISTEN") ?? "")
+    let .Some(p) = port else { return jade.Container.new(config) }
+    jade.Container.full(config, jade.Door { listen: std.sys.SocketAddr.localhost(p.to_u16()), mobile: true })
+}
+
+/// 落ちて起動し直したときは、落ちたコンテナーがレジストリから外れるまで、同じ名前を使えない。
+priv fn open_dock(host: jade.wasm.Host, c: jade.Container, name: str) needs { jade.wasm.engine.Engine, jade.store.Store, std.tasks.Tasks, std.Log } fails { jade.acl.Bad, jade.Refused, jade.Disconnected } {
+    let tries: i64 = if jade.store.Store.keeps() { 50 } else { 1 }
+    for _ in 1..tries {
+        try { return host.open_dock(c, name)? } catch {
+            jade.Refused { class, .. } => std.Log.info("$name waits: $class"),
+            e => fail e,
+        }
+        std.tasks.sleep(std.time.millis(200)) catch { std.tasks.Cancelled {} => return }
+    }
+    host.open_dock(c, name)?
+}
+
+priv fn give_up(c: jade.Container, why: str) needs { std.Log } {
+    std.Log.error(why)
+    c.stop()
+}

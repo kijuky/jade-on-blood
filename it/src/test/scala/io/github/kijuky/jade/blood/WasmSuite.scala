@@ -106,9 +106,9 @@ class WasmSuite extends FunSuite, WasmAgents {
         })
       }
       ask(platform, here, "every 300")
-      platform.tell(asking(here, s"go ${away.agent("wasm-dock")}"))
+      platform.tell(here, s"go ${away.agent("wasm-dock")}")
       continuesAt(there)
-      platform.tell(asking(there, s"go ${home.agent("wasm-dock")}"))
+      platform.tell(there, s"go ${home.agent("wasm-dock")}")
       continuesAt(here)
     })
   }

@@ -51,6 +51,7 @@ jobs:
           blood build probe_tcp.main -o build/probe
           blood build probe_https.main -o build/probe_https
           blood build wasm_host.main -o build/wasm_host
+          blood build crash_host.main -o build/crash_host
           blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
           blood build alarm --target wasm32-unknown-unknown --emit cdylib -o build/alarm.wasm
       # Java と sbt のバージョンは .tool-versions にある
