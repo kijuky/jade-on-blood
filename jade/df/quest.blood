@@ -1,0 +1,127 @@
+/// DFの検索のうち、1度の返事では済まないもの。
+///
+/// 足りなければ、このDFに登録されているほかのDF（子）にも尋ね、集めてから答える。`iterated-fipa-request`で頼まれたら、
+/// 頼まれるたびに続きを返す。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.df, DFIteratedSearchManagementBehaviour).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+/// 子の返事を待つ長さ。
+priv const PATIENCE_MS: u64 = 300_000
+/// 覚えておく、引き受けた検索の名前の数。
+priv const SERVED: u64 = 256
+/// 同時に続けられる、少しずつの検索の数。超えたら、古いものからやめる。
+priv const CURSORS: u64 = 256
+priv const ITERATED: str = "iterated-fipa-request"
+/// 続きがもうないことの印。
+priv const OVER: str = "iterated-fipa-request-terminated-session"
+
+/// 少しずつ返している検索。
+priv struct Cursor {
+    who: str
+    conversation: Option<str>
+    rest: Vec<jade.internal.sl.Term>
+}
+
+/// 子の返事を待っている検索。
+priv struct Quest {
+    asked: jade.acl.Message
+    plea: jade.internal.sl.Plea
+    found: Vec<jade.internal.sl.Term>
+    limit: u64
+    /// 子に尋ねた会話の名前。
+    id: str
+    waiting: u64
+    until: u64
+}
+
+struct Trail { priv cursors: Vec<Cursor> = [], priv quests: Vec<Quest> = [], priv served: Vec<str> = [], priv count: u64 = 0 }
+
+/// `found`は、このDFで見つかったものすべて。
+fn Trail.search(mut t: Trail, p: jade.internal.sl.Plea, m: jade.acl.Message, found: Vec<jade.internal.sl.Term>, limit: u64, children: Vec<jade.acl.Aid>, now_ms: u64) -> Vec<jade.acl.Message> {
+    if m.protocol == Option.Some(ITERATED) { return [t.proceed(p, m, found, limit)] }
+    let limits = p.body.at(2)
+    let search_id = limits.field("search-id").text()
+    // 子をたどるうちに、戻ってきた。
+    if search_id != "" && t.served.any({ x => x == search_id }) { return [p.fault(m, .Failure, ["internal-error", "search-id already served"])] }
+    t.count += 1
+    let id = "df-search-$now_ms-${t.count}-${name_of(m)}"
+    if search_id == "" { search_id = id.clone() }
+    if t.served.len() >= SERVED { let _ = Vec.try_remove(mut t.served, 0) }
+    t.served.push(search_id.clone())
+    let depth = std.text.parse_u64(limits.field("max-depth").text()) ?? 0
+    let here = first(found, limit)
+    if here.len() >= limit || depth == 0 || children.is_empty() { return [p.found(m, here)] }
+    let until = now_ms + PATIENCE_MS
+    if m.reply_by is .Some(at) && at < until { until = at }
+    let out: Vec<jade.acl.Message> = []
+    for df in children {
+        let ask = searching_at(df, p.body.at(1), limit - here.len(), depth - 1, .Some(search_id.clone()), id)
+        ask.reply_by = .Some(until)
+        out.push(ask)
+    }
+    t.quests.push(Quest { asked: m.clone(), plea: p.clone(), found: here, limit, id, waiting: children.len(), until })
+    out
+}
+
+priv fn first(xs: Vec<jade.internal.sl.Term>, n: u64) -> Vec<jade.internal.sl.Term> {
+    let out: Vec<jade.internal.sl.Term> = []
+    for x in xs { if out.len() < n { out.push(x.clone()) } }
+    out
+}
+
+/// 次の`limit`個を返す。`all`は、最初に頼まれたときだけ使う。
+priv fn Trail.proceed(mut t: Trail, p: jade.internal.sl.Plea, m: jade.acl.Message, all: Vec<jade.internal.sl.Term>, limit: u64) -> jade.acl.Message {
+    let who = name_of(m)
+    let rest = if t.cursors.find({ c => c.who == who && c.conversation == m.conversation_id }) is .Some(c) { c.rest.clone() } else { all.clone() }
+    t.drop_cursor(who, m)
+    let now = first(rest, limit)
+    let reply = p.found(m, now)
+    if now.len() < limit {
+        reply.properties.push(jade.acl.Property { key: OVER, value: "true" })
+        return reply
+    }
+    let later: Vec<jade.internal.sl.Term> = []
+    for i in now.len()..rest.len() { later.push(rest[i].clone()) }
+    if t.cursors.len() >= CURSORS { let _ = Vec.try_remove(mut t.cursors, 0) }
+    t.cursors.push(Cursor { who, conversation: m.conversation_id.clone(), rest: later })
+    reply
+}
+
+fn Trail.drop_cursor(mut t: Trail, who: str, m: jade.acl.Message) { t.cursors.retain({ c => c.who != who || c.conversation != m.conversation_id }) }
+
+/// 子に尋ねたことへの返事か。
+fn Trail.is_asking(t: Trail, m: jade.acl.Message) -> bool { t.quests.any({ q => m.conversation_id == Option.Some(q.id.clone()) }) }
+
+/// 子の返事を加える。揃えば、頼んだ相手への返事を返す。読めない返事や断りは、何も見つからなかったとみなす。
+fn Trail.heard(mut t: Trail, m: jade.acl.Message) -> Vec<jade.acl.Message> {
+    let .Some(at) = t.quests.find_index({ q => m.conversation_id == Option.Some(q.id.clone()) }) else { return [] }
+    let .Some(q) = Vec.try_remove(mut t.quests, at) else { return [] }
+    q.waiting -= 1
+    if m.performative is .Inform {
+        let told: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
+        if told is .Some(x) { for item in x.at(0).at(2).items() { if !q.found.any({ y => agent_of(y) == agent_of(item) }) { q.found.push(item.clone()) } } }
+    }
+    if q.waiting == 0 || q.found.len() >= q.limit { return [q.answer()] }
+    t.quests.push(q)
+    []
+}
+
+priv fn agent_of(x: jade.internal.sl.Term) -> str { std.text.ascii_lower_str(jade.internal.sl.read_aid(x.field("name")).name) }
+
+priv fn Quest.answer(q: Quest) -> jade.acl.Message { q.plea.found(q.asked, first(q.found, q.limit)) }
+
+fn Trail.deadline(t: Trail) -> Option<u64> {
+    let out: Option<u64> = .None
+    for q in t.quests { if out is .None || out is .Some(x) && q.until < x { out = .Some(q.until) } }
+    out
+}
+
+fn Trail.expire(mut t: Trail, now_ms: u64) -> Vec<jade.acl.Message> {
+    let out: Vec<jade.acl.Message> = []
+    for q in t.quests { if q.until <= now_ms { out.push(q.answer()) } }
+    t.quests.retain({ q => q.until > now_ms })
+    out
+}

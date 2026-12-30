@@ -17,7 +17,7 @@ priv fn tell(mut c: Catalog, who: str, m: jade.acl.Message, now: u64) -> Vec<str
 }
 
 test "only watchers of what changed are told" {
-    let c = Catalog.new()
+    let c = Catalog.new(jade.acl.Aid.of("df@p"))
     assert tell(mut c, "w", subscribing(agent("w"), selling("BOOK"), "1"), 0).len() == 0
     assert tell(mut c, "s", registering(agent("s"), selling("book"), "2"), 0) == ["s Inform", "w Inform"]
     assert tell(mut c, "s", registering(agent("s"), selling("book"), "3"), 0) == ["s Failure"]
@@ -32,7 +32,7 @@ test "only watchers of what changed are told" {
 }
 
 test "a registration ends when its lease does" {
-    let c = Catalog.new()
+    let c = Catalog.new(jade.acl.Aid.of("df@p"))
     let m = registering(agent("s"), selling("book"), "1")
     m.content = .Text(std.text.replace(m.text(), "(df-agent-description", "(df-agent-description :lease-time 19700101T000001000Z"))
     assert tell(mut c, "s", m, 0) == ["s Inform"]
@@ -45,7 +45,7 @@ test "a registration ends when its lease does" {
 }
 
 test "a registration needs a name and complete services" {
-    let c = Catalog.new()
+    let c = Catalog.new(jade.acl.Aid.of("df@p"))
     let bare = Description { services: [Service { name: "n" }] }
     assert tell(mut c, "s", registering(agent("s"), bare, "1"), 0) == ["s Refuse"]
 }

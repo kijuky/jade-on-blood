@@ -53,6 +53,24 @@ pub fn search(c: jade.Container, mut me: jade.Agent, template: Description, max:
     found(ask(c, mut me, searching(me.aid, template, max, tag(me)))?)?
 }
 
+/// `template`に合うものを、連合しているDFも`depth`の深さまでたどって探す。
+pub fn search_around(c: jade.Container, mut me: jade.Agent, template: Description, max: u64, depth: u64) -> Vec<Description> needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    found(ask(c, mut me, searching(me.aid, template, max, tag(me), depth))?)?
+}
+
+/// このプラットフォームのDFを、ほかのDF`parent`と連合させる。`parent`で深く探すと、こちらに登録したものも見つかる。
+/// `parent`がほかのプラットフォームにあるなら、互いに届く住所（[[jade.Http]]など）が要る。
+///
+/// 逆に、こちらのDFから`parent`の側も探せるようにするには、`parent`の側から同じことをする。
+pub fn federate(c: jade.Container, mut me: jade.Agent, parent: jade.acl.Aid) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let _ = ask(c, mut me, federating(me.aid, c.addresses(), parent, tag(me)))?
+}
+
+/// [[federate]]をやめる。
+pub fn unfederate(c: jade.Container, mut me: jade.Agent, parent: jade.acl.Aid) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let _ = ask(c, mut me, leaving(me.aid, c.addresses(), parent, tag(me)))?
+}
+
 /// DFに1つ頼み、その返事を待つ。待つ間に届いたほかのメッセージは取り置かれる。
 priv fn ask(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
     c.send(me, m)?

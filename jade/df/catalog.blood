@@ -1,6 +1,6 @@
 /// DFの帳簿。登録と購読を覚え、届いたメッセージへの返事と、購読している相手への知らせを決める。
 ///
-/// 期限（`lease-time`）の過ぎた登録は、ないものとして扱う。ほかのDFとの連合と、少しずつ受け取る検索には対応しない。
+/// 期限（`lease-time`）の過ぎた登録は、ないものとして扱う。検索の続きは、`quest.blood`が受け持つ。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.df, DFMemKB, KBSubscriptionManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -27,9 +27,15 @@ priv struct Watcher {
     template: Description
 }
 
-pub struct Catalog { priv entries: Vec<Entry> = [], priv watchers: Vec<Watcher> = [] }
+pub struct Catalog {
+    /// このDFの名前。
+    priv own: str
+    priv entries: Vec<Entry> = []
+    priv watchers: Vec<Watcher> = []
+    priv trail: Trail = Trail {}
+}
 
-pub fn Catalog.new() -> Catalog { Catalog {} }
+pub fn Catalog.new(own: jade.acl.Aid) -> Catalog { Catalog { own: own.name.clone() } }
 
 /// `m`を片づけ、送るものを返す。`now_ms`は1970年からのミリ秒。
 pub fn Catalog.answer(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<jade.acl.Message> {
@@ -37,12 +43,15 @@ pub fn Catalog.answer(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<j
     match m.performative {
         .Request => c.serve(m, now_ms),
         .Subscribe => c.watch(m),
+        .Inform => c.trail.heard(m),
         .Cancel => {
+            c.trail.drop_cursor(name_of(m), m)
             c.watchers.retain({ w => !(w.asked.conversation_id == m.conversation_id && name_of(w.asked) == name_of(m)) })
             []
         },
-        // 購読していた相手に、届かなかった。
-        .Failure => {
+        .Failure | .Refuse | .NotUnderstood => {
+            if c.trail.is_asking(m) { return c.trail.heard(m) }
+            // 購読していた相手に、届かなかった。
             c.watchers.retain({ w => w.asked.conversation_id != m.conversation_id })
             []
         },
@@ -51,18 +60,16 @@ pub fn Catalog.answer(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<j
     }
 }
 
-priv fn name_of(m: jade.acl.Message) -> str { if m.sender is .Some(a) { std.text.ascii_lower_str(a.name) } else { "" } }
+fn name_of(m: jade.acl.Message) -> str { if m.sender is .Some(a) { std.text.ascii_lower_str(a.name) } else { "" } }
 
 priv fn Catalog.serve(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<jade.acl.Message> {
     let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { what } => return [jade.internal.sl.puzzled(m, ["unrecognised-value", "content", what])] }
-    if m.protocol == Option.Some("iterated-fipa-request") { return [p.fault(m, .Refuse, ["unsupported-value", "protocol"])] }
     let written = p.body.at(1)
     let known = Description.read(written)
     if p.name() == "search" {
-        let limit = jade.internal.sl.limit_of(p.body.at(2), PLENTY)
         let found: Vec<jade.internal.sl.Term> = []
-        for e in c.entries { if found.len() < limit && e.known.fits(known) { found.push(e.written.clone()) } }
-        return [p.found(m, found)]
+        for e in c.entries { if e.known.fits(known) { found.push(e.written.clone()) } }
+        return c.trail.search(p, m, found, jade.internal.sl.limit_of(p.body.at(2), PLENTY), c.children(), now_ms)
     }
     let name = if known.agent is .Some(a) { a.name.clone() } else { "" }
     let key = std.text.ascii_lower_str(name)
@@ -102,6 +109,19 @@ priv fn Catalog.tell(c: Catalog, replies: Vec<jade.acl.Message>, new: Descriptio
     }
     out
 }
+
+/// このDFに登録されている、ほかのDF。
+priv fn Catalog.children(c: Catalog) -> Vec<jade.acl.Aid> {
+    let out: Vec<jade.acl.Aid> = []
+    for e in c.entries { if e.known.services.any({ s => std.text.eq_ignore_ascii_case(s.kind, CHILD) }) && e.known.agent is .Some(a) && !std.text.eq_ignore_ascii_case(a.name, c.own) { out.push(a.clone()) } }
+    out
+}
+
+/// 次に[[Catalog.expire]]を呼ぶ時刻。
+pub fn Catalog.deadline(c: Catalog) -> Option<u64> { c.trail.deadline() }
+
+/// ほかのDFの返事を待つのをやめ、集まった分で答える。
+pub fn Catalog.expire(mut c: Catalog, now_ms: u64) -> Vec<jade.acl.Message> { c.trail.expire(now_ms) }
 
 // 購読 --------------------------------------------------------------------------------------------
 

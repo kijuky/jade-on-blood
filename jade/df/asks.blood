@@ -8,30 +8,55 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.df
 
+/// 連合するDFが、親に登録するサービスの種類。
+const CHILD: str = "fipa-df"
 priv const ONTOLOGY: str = "FIPA-Agent-Management"
 
-pub fn registering(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(me, "register", own(d, me), .None, id) }
+pub fn registering(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(address(me), "register", own(d, me).write(), .None, id) }
 
-pub fn modifying(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(me, "modify", own(d, me), .None, id) }
+pub fn modifying(me: jade.acl.Aid, d: Description, id: str) -> jade.acl.Message { request(address(me), "modify", own(d, me).write(), .None, id) }
 
-pub fn deregistering(me: jade.acl.Aid, id: str) -> jade.acl.Message { request(me, "deregister", own(Description {}, me), .None, id) }
+pub fn deregistering(me: jade.acl.Aid, id: str) -> jade.acl.Message { request(address(me), "deregister", own(Description {}, me).write(), .None, id) }
 
-/// 返事は[[found]]で読む。
-pub fn searching(me: jade.acl.Aid, template: Description, max: u64, id: str) -> jade.acl.Message { request(me, "search", template, .Some(limit("$max")), id) }
+/// 返事は[[found]]で読む。`depth`は、連合しているDFをたどる深さ。0なら、このDFだけで探す。
+pub fn searching(me: jade.acl.Aid, template: Description, max: u64, id: str, depth: u64 = 0) -> jade.acl.Message { searching_at(address(me), template.write(), max, depth, .None, id) }
+
+/// `df`に頼む検索。`search_id`は、たどるうちに同じDFへ戻ったことを見分ける名前。
+fn searching_at(df: jade.acl.Aid, template: jade.internal.sl.Term, max: u64, depth: u64, search_id: Option<str>, id: str) -> jade.acl.Message {
+    let limits = limit("$max")
+    if depth > 0 || search_id is .Some(_) { limits.put("max-depth", .Symbol("$depth")) }
+    if search_id is .Some(x) { limits.put_text("search-id", x) }
+    request(df, "search", template, .Some(limits.term()), id)
+}
+
+/// `me`のプラットフォームのDFを、`parent`の子にする頼み。`addresses`は、`parent`から届く住所。
+pub fn federating(me: jade.acl.Aid, addresses: Vec<str>, parent: jade.acl.Aid, id: str) -> jade.acl.Message {
+    let service = Service { name: "df-service", kind: CHILD, protocols: ["fipa-request"], ontologies: [ONTOLOGY.clone()], languages: ["fipa-sl0"] }
+    request(parent, "register", child(me, addresses, [service]).write(), .None, id)
+}
+
+/// [[federating]]を取り消す頼み。
+pub fn leaving(me: jade.acl.Aid, addresses: Vec<str>, parent: jade.acl.Aid, id: str) -> jade.acl.Message { request(parent, "deregister", child(me, addresses, []).write(), .None, id) }
+
+priv fn child(me: jade.acl.Aid, addresses: Vec<str>, services: Vec<Service>) -> Description {
+    let df = address(me)
+    df.addresses = addresses.clone()
+    Description { agent: .Some(df), services: services.clone(), protocols: ["fipa-request"], ontologies: [ONTOLOGY.clone()], languages: ["fipa-sl0"] }
+}
 
 /// 知らせは[[found]]で読む。JADEが起動し直しても続けるには、[[jade.Container.send_standing]]などで送る。
 pub fn subscribing(me: jade.acl.Aid, template: Description, id: str) -> jade.acl.Message {
     let x = jade.internal.sl.Term.Symbol("?x")
-    let result = jade.internal.sl.Term.List([.Word("result"), action(address(me), "search", template, .Some(limit("-1"))), x.clone()])
+    let result = jade.internal.sl.Term.List([.Word("result"), action(address(me), "search", template.write(), .Some(limit("-1").term())), x.clone()])
     let content = jade.internal.sl.Term.List([.List([.Word("iota"), x, result])])
     // `iota`はSL0にはない。
-    let m = subscription(me, .Subscribe, id)
+    let m = subscription(address(me), .Subscribe, id)
     m.content = .Text(content.write())
     m
 }
 
 /// 購読をやめる。DFは、内容のない取り消しを、会話の名前で見分ける。返事はない。
-pub fn unsubscribing(me: jade.acl.Aid, id: str) -> jade.acl.Message { subscription(me, .Cancel, id) }
+pub fn unsubscribing(me: jade.acl.Aid, id: str) -> jade.acl.Message { subscription(address(me), .Cancel, id) }
 
 /// 検索の結果か、購読の知らせに載っている項目。
 pub fn found(reply: jade.acl.Message) -> Vec<Description> fails { jade.Refused, jade.acl.Bad } {
@@ -42,26 +67,26 @@ pub fn found(reply: jade.acl.Message) -> Vec<Description> fails { jade.Refused, 
     out
 }
 
-priv fn request(me: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>, id: str) -> jade.acl.Message {
-    let content = jade.internal.sl.Term.List([action(address(me), name, d, limits)])
-    let m = said(me, .Request, id)
+priv fn request(df: jade.acl.Aid, name: str, d: jade.internal.sl.Term, limits: Option<jade.internal.sl.Term>, id: str) -> jade.acl.Message {
+    let content = jade.internal.sl.Term.List([action(df, name, d, limits)])
+    let m = said(df, .Request, id)
     m.content = .Text(content.write())
     m.language = .Some(jade.internal.sl.LANGUAGE)
     m.protocol = .Some("fipa-request")
     m
 }
 
-priv fn subscription(me: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
-    let m = said(me, performative, id)
+priv fn subscription(df: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
+    let m = said(df, performative, id)
     m.language = .Some("fipa-sl")
     m.protocol = .Some("fipa-subscribe")
     m
 }
 
-priv fn said(me: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
+priv fn said(df: jade.acl.Aid, performative: jade.acl.Performative, id: str) -> jade.acl.Message {
     jade.acl.Message {
         performative,
-        receivers: [address(me)],
+        receivers: [df.clone()],
         ontology: .Some(ONTOLOGY),
         conversation_id: .Some(id.clone()),
         reply_with: .Some(id.clone()),
@@ -80,15 +105,15 @@ priv fn own(d: Description, me: jade.acl.Aid) -> Description {
     out
 }
 
-priv fn limit(max: str) -> jade.internal.sl.Term {
+priv fn limit(max: str) -> jade.internal.sl.Frame {
     let limits = jade.internal.sl.frame("search-constraints")
     limits.put("max-results", .Symbol(max.clone()))
-    limits.term()
+    limits
 }
 
 /// `(action df (name description constraints))`
-priv fn action(df: jade.acl.Aid, name: str, d: Description, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
-    let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.write()]
+priv fn action(df: jade.acl.Aid, name: str, d: jade.internal.sl.Term, limits: Option<jade.internal.sl.Term>) -> jade.internal.sl.Term {
+    let request: Vec<jade.internal.sl.Term> = [.Word(name.clone()), d.clone()]
     if limits is .Some(x) { request.push(x.clone()) }
     .List([.Word("action"), jade.internal.sl.write_aid(df), .List(request)])
 }

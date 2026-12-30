@@ -1,0 +1,65 @@
+namespace jade.df
+
+priv fn aid(name: str) -> jade.acl.Aid { jade.acl.Aid.of(name) }
+
+priv fn kind(k: str) -> Description { Description { services: [Service { name: "n", kind: k.clone() }] } }
+
+/// `df@p`に、`who`を登録したもの。
+priv fn holding(who: Vec<str>) -> Catalog {
+    let c = Catalog.new(aid("df@p"))
+    for name in who { let _ = c.answer(registering(aid(name), if std.text.starts_with(name, "df@") { kind("fipa-df") } else { kind("book") }, name), 0) }
+    c
+}
+
+priv fn asking(depth: u64, max: u64) -> jade.acl.Message {
+    let m = searching(aid("b@p"), Description { services: [Service { kind: "book" }] }, max, "1", depth)
+    m.sender = .Some(aid("b@p"))
+    m
+}
+
+priv fn names(m: jade.acl.Message) -> Vec<str> fails { jade.Refused, jade.acl.Bad } {
+    let out: Vec<str> = []
+    for d in found(m)? { if d.agent is .Some(a) { out.push(a.name.clone()) } }
+    out
+}
+
+test "a deep search also asks the other directories, and answers once all of them did" {
+    let near = holding(["df@p", "df@q", "a@p"])
+    let far = holding(["a@p", "z@q"])
+    assert names(near.answer(asking(0, 9), 0)[0])? == ["a@p"]
+    let asks = near.answer(asking(2, 9), 0)
+    // 自分には尋ねない。
+    assert asks.len() == 1 && asks[0].receivers[0].name == "df@q"
+    let limits = jade.internal.sl.read_plea(asks[0])?.body.at(2)
+    assert limits.field("max-depth").text() == "1" && limits.field("max-results").text() == "8"
+    let ask = asks[0].clone()
+    ask.sender = .Some(aid("df@p"))
+    let told = far.answer(ask, 0)
+    let done = near.answer(told[0], 0)
+    assert done.len() == 1 && done[0].receivers[0].name == "b@p"
+    assert names(done[0])? == ["a@p", "z@q"]
+    // 同じ検索が戻ってきたら、断る。
+    assert near.answer(ask, 0)[0].performative == .Failure
+}
+
+test "a search ends when the others stay silent" {
+    let near = holding(["df@q", "a@p"])
+    assert near.deadline() is .None
+    let _ = near.answer(asking(1, 9), 1000)
+    assert near.deadline() == .Some(301_000)
+    assert near.expire(300_999).len() == 0
+    assert names(near.expire(301_000)[0])? == ["a@p"]
+    assert near.deadline() is .None
+}
+
+test "an iterated search returns the rest each time" {
+    let c = holding(["a@p", "b@p", "c@p"])
+    let m = asking(0, 2)
+    m.protocol = .Some("iterated-fipa-request")
+    let first = c.answer(m, 0)[0].clone()
+    assert names(first)? == ["a@p", "b@p"] && first.properties.is_empty()
+    let second = c.answer(m, 0)[0].clone()
+    assert names(second)? == ["c@p"] && second.properties.len() == 1
+    // 終わったあとは、また最初から。
+    assert names(c.answer(m, 0)[0])? == ["a@p", "b@p"]
+}

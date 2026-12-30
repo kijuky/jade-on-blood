@@ -47,11 +47,21 @@ priv fn keep_df(c: Container, move me: Agent) needs { std.sys.Clock, std.tasks.T
         release_agent(move me)
         Outbox.release(move out)
     }
-    let book = jade.df.Catalog.new()
+    let book = jade.df.Catalog.new(me.aid)
     scope {
         let post = fork { out.run(c) }
         loop {
-            let m = me.receive() catch { Disconnected {} => break }
+            let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+            // ほかのDFの返事を待っているなら、待つのをやめる時刻まで。
+            let m = if book.deadline() is .Some(at) {
+                me.receive_where(if at > now { at - now } else { 0 }, { _ => true }) catch {
+                    Disconnected {} => break,
+                    NoMessage {} => {
+                        for x in book.expire(at) { out.put(x) }
+                        continue
+                    },
+                }
+            } else { me.receive() catch { Disconnected {} => break } }
             for name in book.watcher_names() { if is_gone(c, c.line.full[0], name) { book.forget(name) } }
             for x in book.answer(m, (std.sys.Clock.wall().ns / 1_000_000).to_u64()) { out.put(x) }
         }

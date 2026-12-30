@@ -75,15 +75,18 @@ trait JadeDesk extends JadeTalker {
     askAms(create)
   }
 
-  /** DF に登録されている、`kind` のサービスを探します。 */
-  def searchDf(kind: String): Seq[DFAgentDescription] = {
+  /** DF に登録されている、`kind` のサービスを探します。連合している DF も、`depth` の深さまで探します。 */
+  def searchDf(kind: String, depth: Int = 0): Seq[DFAgentDescription] = {
     val service = ServiceDescription()
     service.setType(kind)
     val template = DFAgentDescription()
     template.addServices(service)
     val search = Search()
     search.setDescription(template)
-    search.setConstraints(SearchConstraints())
+    val constraints = SearchConstraints()
+    constraints.setMaxResults(-1L)
+    constraints.setMaxDepth(depth.toLong)
+    search.setConstraints(constraints)
     found("df", search).collect({ case entry: DFAgentDescription => entry })
   }
 

@@ -144,9 +144,11 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
                 "register" => jade.df.register(c, mut me, offered)?,
                 "modify" => jade.df.modify(c, mut me, offered)?,
                 "deregister" => jade.df.deregister(c, mut me)?,
-                _ => {
+                // `df federate 名前 住所`
+                "federate" => jade.df.federate(c, mut me, jade.acl.Aid { name: word(words, 2), addresses: [word(words, 3)] })?,
+                kind => {
                     let found: Vec<str> = []
-                    for d in jade.df.search(c, mut me, offered, 10)? { found.push(show(d)) }
+                    for d in jade.df.search_around(c, mut me, offered, 10, if kind == "around" { 3 } else { 0 })? { found.push(show(d)) }
                     return std.text.join(found, " ")
                 },
             }
