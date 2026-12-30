@@ -8,7 +8,7 @@ priv fn read(name: str) -> std.bytes.Bytes needs { std.sys.Env, std.sys.Fs } fai
 pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Stdio, std.sys.Fs } {
     try {
         let trusted = tls.TrustStore.from_pem(read("JADE_HTTPS_TRUSTED")?)?
-        provide { std.tasks.PoolTasks, echo.Stderr, jade.tls.mutual.Sys } {
+        provide { std.tasks.PoolTasks, echo.Stderr, jade.store.Nowhere, jade.tls.mutual.Sys } {
             let me = jade.tls.mutual.Identity.from_pem(read("JADE_HTTPS_OWN")?, read("JADE_HTTPS_KEY")?)?
             if std.sys.Env.var("JADE_HTTPS_ONLY") is .Some(_) { me = me.only(trusted) }
             if std.sys.Env.var("JADE_TLS_NAME") is .Some(text) {

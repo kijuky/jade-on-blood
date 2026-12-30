@@ -6,11 +6,11 @@
 namespace jade.internal.peer
 
 /// コンテナーのエンドポイント。
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, bind.Pack)
 pub struct Spot { pub host: str, pub port: u16 }
 
 /// コンテナーを指すもの。`id`は、そのエンドポイントでコンテナーを見分ける番号。
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, bind.Pack)
 struct Node {
     name: str
     id: u32

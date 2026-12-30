@@ -50,12 +50,15 @@ object JadeOptions {
       s"${Files.createTempDirectory("jade")}/"
     ) ++ outside.fold(Seq("-nomtp"))(_.options)
 
+  /** 落ちたメインコンテナーが起動し直したときに、コンテナーとエージェントを登録し直すサービスです。 */
+  private val Recovery = "jade.core.faultRecovery.FaultRecoveryService"
+
   /** `port` のメインコンテナーに参加する、通常のコンテナーの起動の引数です。`badge` は、`ユーザー名:パスワード` の形の、名乗るユーザーです。 */
   def guest(port: Int, badge: Option[String] = None): Seq[String] =
     Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
       Seq("-local-host", "127.0.0.1", "-services") ++
       Seq(
-        (services +: badge.map(_ => classOf[BadgeService].getName).toSeq)
-          .mkString(";")
+        (Seq(services, Recovery) ++
+          badge.map(_ => classOf[BadgeService].getName)).mkString(";")
       ) ++ badge.toSeq.flatMap(Seq("-owner", _))
 }

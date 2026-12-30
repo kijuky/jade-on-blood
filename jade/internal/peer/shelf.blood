@@ -1,0 +1,39 @@
+/// 落ちても残すものを、[[jade.store.Store]]に書く仕事への頼み方。
+namespace jade.internal.peer
+
+/// 残すことの頼み。`data`がなければ、消す。`key`もなければ、棚のすべてを消す。
+linear struct Save { shelf: str, key: str, data: Option<Vec<u8>>, done: std.sync.Sink<()> }
+
+fn drop_save(move s: Save) {
+    let Save { done, .. } = move s
+    std.sync.Sink.release(move done)
+}
+
+/// 残し終えるまで待つ。残せなくても、続ける。
+pub fn Member.put_away(m: Member, shelf: str, key: str, data: Option<Vec<u8>>) {
+    if !m.see({ mut s => s.kept }) { return }
+    let done = std.sync.Channel.new<()>(1)
+    defer std.sync.Channel.release(move done)
+    match m.saves.send(move Save { shelf: shelf.clone(), key: key.clone(), data: data.clone(), done: done.sink() }) {
+        .Ok(_) => (),
+        .Err(e) => match move e { .Full { item } | .Closed { item } => drop_save(move item) },
+    }
+    done.recv() catch { std.sync.ChannelClosed {} => return }
+}
+
+/// もう、残すことを頼まない。残りを書き終えると、[[Member.write_down]]が戻る。
+pub fn Member.close_shelves(m: Member) { m.saves.close() }
+
+/// 頼まれたことを、順に残す。
+pub fn Member.write_down(m: Member) needs { jade.store.Store, std.Log } {
+    loop {
+        let one = m.saves.recv() catch { std.sync.ChannelClosed {} => break }
+        try {
+            if one.data is .Some(d) { jade.store.Store.write(one.shelf, one.key, d)? } else if one.key != "" { jade.store.Store.remove(one.shelf, one.key)? } else { empty(one.shelf)? }
+        } catch { jade.store.Unkept { what } => std.Log.warn("cannot keep ${one.shelf} ${one.key}: $what") }
+        let _ = one.done.send(())
+        drop_save(move one)
+    }
+}
+
+priv fn empty(shelf: str) needs { jade.store.Store } fails { jade.store.Unkept } { for x in jade.store.Store.read(shelf)? { jade.store.Store.remove(shelf, x.key)? } }

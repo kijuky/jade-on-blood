@@ -79,7 +79,7 @@ priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std
 
 /// 引数のつなぎ先に登録したエージェントで、`agent`を動かす。`agent`が戻ったら接続を終える。戻り値は終了コードで、
 /// `agent`が失敗せずに戻り、接続も頼んだとおりに終わったら0。
-priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agent }) -> u8 needs { jade.wire.Wire, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Random, std.tasks.Tasks, std.Log } {
+priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agent }) -> u8 needs { jade.store.Store, jade.wire.Wire, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Random, std.tasks.Tasks, std.Log } {
     let known: Option<(jade.Config, str)> = try config()
     let .Some((settings, who)) = known else {
         std.Log.error("usage: HOST PORT NAME")
@@ -94,7 +94,7 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     defer jade.Container.close(move c)
     try {
         let done = scope {
-            let link = fork { c.run()? }
+            let link = fork { if jade.store.Store.keeps() { c.run_kept()? } else { c.run()? } }
             let done = attend(c, who, { c, mut me => agent(c, mut me) }) is .Some(_)
             c.stop()
             std.tasks.Task.join(move link)?
@@ -103,6 +103,10 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
         if !done { std.Log.warn("the agent has ended") }
         if done { 0 } else { 1 }
     } catch {
+        jade.Ended.Unkept { what } => {
+            complain(what)
+            1
+        },
         jade.Ended.Unreachable { what } => {
             complain("the main container is unreachable: $what")
             1

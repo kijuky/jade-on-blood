@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "probe", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random] }
         Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.store", caps: [] }
         Dep { name: "jade.tls", caps: [.Net, .Clock, .Random, .Fs] }
         Dep { name: "jade.tls.mutual", caps: [.Fs], allow_ffi: true }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

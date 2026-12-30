@@ -9,6 +9,7 @@ Package {
         Dep { name: "jade.java", caps: [] }
         Dep { name: "jade.replica", caps: [.Net, .Clock, .Scheduler, .Random] }
         Dep { name: "jade.security", caps: [] }
+        Dep { name: "jade.store", caps: [] }
         Dep { name: "jade.wire", caps: [.Net] }
     ]
 }

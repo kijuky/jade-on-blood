@@ -22,6 +22,7 @@ fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } 
             },
             .Follow(addr) => try {
                 m.enlist(addr)?
+                m.renounce()
                 m.joined.notify_all()
                 m.shadow()
             } catch {
@@ -87,6 +88,7 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
     for g in guests {
         // JADEのバックアップは、並びの通知で気付く。
         if g.serves(REPLICATION) { continue }
+        m.keep_node(g.node)
         let told: Option<Call> = try m.reach(g.node, Call { code: MANAGER_DEAD, object: g.node.id, params: [.Text(dead.clone()), .Text(m.url())] })
         if told is .None { std.Log.warn("cannot tell ${g.node.name} about the new main container") }
     }
@@ -102,6 +104,7 @@ priv fn Member.descend(m: Member) needs { std.Log } {
         s.ring = Ring {}
     }
     let _ = m.ask(jade.internal.jicp.Command { code: CLOSE_OFFICES })
+    m.renounce()
 }
 
 /// 務めている間、バックアップと、連絡の取れなくなったバックアップが、代わりを務めていないかを確かめ続ける。

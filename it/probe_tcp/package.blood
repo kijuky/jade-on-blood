@@ -2,10 +2,12 @@
 Package {
     name: "probe_tcp"
     entry: "probe_tcp.main"
-    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random]
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random, .Fs]
     deps: [
-        Dep { name: "probe", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random] }
-        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.store", caps: [] }
+        Dep { name: "jade.store.disk", caps: [.Fs] }
         Dep { name: "jade.wire", caps: [.Net] }
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "probe", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random] }
     ]
 }

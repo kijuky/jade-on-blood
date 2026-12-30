@@ -1,0 +1,120 @@
+/// 落ちて起動し直したメインコンテナーに、残っているコンテナーを呼び戻す。
+///
+/// 参加しているコンテナーを残しておき、起動し直したら、それぞれに伝える。JADEのコンテナーは、`FaultRecoveryService`が
+/// あれば、自分とエージェントを登録し直す。このパッケージのコンテナーは、いつでも登録し直す。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.faultRecovery.FaultRecoveryService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+priv const MAIN_SHELF: str = "main"
+priv const NODES: str = "nodes"
+/// DFの登録と購読の棚。
+pub const YELLOW_PAGES: str = "df"
+/// 残す順と、名前の順を合わせるために、番号に足す数。
+priv const BASE: u64 = 1_000_000_000
+priv const PLATFORM_KEY: str = "platform"
+
+/// 前のメインコンテナーの、プラットフォームの名前とアドレス。
+@derive(std.Eq, bind.Pack)
+struct Past { platform: str, url: str }
+
+/// 残してあるコンテナー。`key`は、参加した順に並ぶ。
+struct Kin { key: str, node: Node }
+
+/// 前のプロセスが残したもの。
+struct Legacy { past: Option<Past> = .None, kin: Vec<Kin> = [], yellow: Vec<Vec<u8>> = [], count: u64 = 0 }
+
+/// 前のプロセスが残したものを読む。プラットフォームの名前が違えば、消す。
+pub fn Member.recall(m: Member) needs { jade.store.Store, std.Log } fails { jade.store.Unkept } {
+    let legacy = Legacy {}
+    let platform = m.settings.platform ?? ""
+    for x in jade.store.Store.read(MAIN_SHELF)? { if x.key == PLATFORM_KEY { legacy.past = try jade.internal.bytes.unpack(x.data) } }
+    if legacy.past is .Some(p) && p.platform != platform {
+        std.Log.info("forgetting what was kept for ${p.platform}")
+        for shelf in [MAIN_SHELF, NODES, YELLOW_PAGES] { empty(shelf)? }
+        legacy.past = .None
+    }
+    for x in jade.store.Store.read(NODES)? {
+        let node: Option<Node> = try jade.internal.bytes.unpack(x.data)
+        if node is .Some(n) { legacy.kin.push(Kin { key: x.key.clone(), node: n.clone() }) }
+        let count: Option<u64> = try std.text.parse_u64(x.key)
+        if (count ?? 0) > legacy.count + BASE { legacy.count = (count ?? 0) - BASE }
+    }
+    for x in jade.store.Store.read(YELLOW_PAGES)? { legacy.yellow.push(x.data.clone()) }
+    m.see { mut s =>
+        s.kept = true
+        s.legacy = legacy.clone()
+    }
+}
+
+/// 前のDFが残したもの。1度だけ取り出せる。
+pub fn Member.take_yellow(m: Member) -> Vec<Vec<u8>> {
+    m.see { mut s => std.mem.take(mut s.legacy.yellow) }
+}
+
+/// 終わるので、もうだれも呼び戻さない。DFの登録と購読は、残しておく。
+fn Member.retire(m: Member) {
+    m.see { mut s => s.legacy.kin = [] }
+    m.put_away(NODES, "", .None)
+}
+
+/// ほかのメインコンテナーのバックアップになったので、残していたものは、もう正しくない。
+fn Member.renounce(m: Member) {
+    m.retire()
+    m.see { mut s =>
+        s.legacy.past = .None
+        s.legacy.yellow = []
+    }
+    m.put_away(YELLOW_PAGES, "", .None)
+}
+
+/// 参加したコンテナーを残す。登録し直したものは、前の順のまま。
+fn Member.keep_node(m: Member, node: Node) {
+    if !m.see({ mut s => s.kept }) { return }
+    let key = m.see { mut s =>
+        if s.legacy.kin.find_index({ k => k.node.same(node) }) is .Some(at) {
+            s.legacy.kin[at].node = node.clone()
+            return s.legacy.kin[at].key.clone()
+        }
+        s.legacy.count += 1
+        let key = "${BASE + s.legacy.count}"
+        s.legacy.kin.push(Kin { key: key.clone(), node: node.clone() })
+        key
+    }
+    m.put_away(NODES, key, .Some(jade.internal.bytes.pack(node)))
+}
+
+fn Member.drop_node(m: Member, node: Node) {
+    let gone = m.see { mut s =>
+        let gone = s.legacy.kin.filter({ k => k.node.same(node) })
+        s.legacy.kin.retain({ k => !k.node.same(node) })
+        gone
+    }
+    for k in gone { m.put_away(NODES, k.key, .None) }
+}
+
+/// 同じエンドポイントの、同じ番号か。名前は、登録し直すと変わることがある。
+priv fn Node.same(a: Node, b: Node) -> bool { a.id == b.id && a.spots == b.spots }
+
+/// 務め始めたことを残し、前のプロセスのときに参加していたコンテナーを、参加した順に呼び戻す。
+fn Member.recover(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let (past, kin) = m.see { mut s =>
+        let past = s.legacy.past.clone()
+        s.legacy.past = .None
+        let kin: Vec<Kin> = if past is .Some(_) { s.legacy.kin.clone() } else { [] }
+        (past, kin)
+    }
+    m.put_away(MAIN_SHELF, PLATFORM_KEY, .Some(jade.internal.bytes.pack(Past { platform: m.platform(), url: m.url() })))
+    let .Some(p) = past else { return }
+    for k in kin {
+        let told: Option<Call> = try m.reach(k.node, Call { code: MANAGER_DEAD, object: k.node.id, params: [.Text(p.url.clone()), .Text(m.url())] })
+        if told is .Some(c) && c.code == OK {
+            std.Log.info("called ${k.node.name} back")
+            continue
+        }
+        std.Log.info("${k.node.name} is gone")
+        m.drop_node(k.node)
+    }
+}

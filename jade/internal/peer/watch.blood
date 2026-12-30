@@ -26,6 +26,7 @@ fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.
             watches.push_linear(fork { m.watch(shares) })
         }
         watches.push_linear(fork { m.suspect() })
+        watches.push_linear(fork { m.recover() })
         let next: Turn = loop {
             let s = m.signals.recv() catch { std.sync.ChannelClosed {} => break .Leave }
             match s {
@@ -38,6 +39,7 @@ fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.
         next
     }
     if next is .Leave {
+        m.retire()
         m.dismiss_all()
         m.gone.notify_all()
     }

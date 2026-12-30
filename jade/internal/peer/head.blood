@@ -105,6 +105,7 @@ priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.
         }
         if settled { [] } else { [(others, [arrival(guest)])] }
     }
+    if !guest.serves(REPLICATION) { m.keep_node(guest.node) }
     std.Log.info("container ${guest.node.name} joined")
     if !settled || chief { m.acquaint(guest) }
     ok(.Text(guest.node.name))
@@ -140,6 +141,7 @@ fn Member.part(m: Member, node: Node) needs { jade.wire.Wire, std.tasks.Tasks, s
     }
     let .Some(gone) = left else { return }
     std.Log.info("container ${node.name} left")
+    m.drop_node(node)
     for name in gone { m.unsubscribe(name) }
     for r in m.see({ mut s => s.routes.filter({ r => r.container == node.name }) }) { m.redirect(r, false) }
 }
