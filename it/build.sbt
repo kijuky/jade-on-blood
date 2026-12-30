@@ -21,6 +21,8 @@ lazy val `jade-wasm` =
       )
     )
 
+Global / concurrentRestrictions += Tags.limit(Tags.ForkedTestGroup, 4)
+
 lazy val it =
   (project in file("."))
     .dependsOn(`jade-wasm` % Test)
@@ -32,9 +34,15 @@ lazy val it =
         jade % Test,
         "org.scalameta" %% "munit" % "1.3.7" % Test
       ),
-      // JADE は JVM ごとの状態を持つので、sbt とは別の JVM で、1 つずつ動かす
+      // JADE は JVM ごとの状態を持つので、スイートごとに別の JVM で動かす。同時に動かす数は、下の concurrentRestrictions
       Test / fork := true,
       Test / testForkedParallel := false,
+      Test / testGrouping := Def.uncached {
+        val options = (Test / forkOptions).value
+        (Test / definedTests).value.map(suite => {
+          Tests.Group(suite.name, Seq(suite), Tests.SubProcess(options))
+        })
+      },
       Test / javaOptions += {
         // 別の JVM で jade.Boot を動かすテストのため
         val converter = fileConverter.value
