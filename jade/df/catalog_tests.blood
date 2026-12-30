@@ -49,3 +49,27 @@ test "a registration needs a name and complete services" {
     let bare = Description { services: [Service { name: "n" }] }
     assert tell(mut c, "s", registering(agent("s"), bare, "1"), 0) == ["s Refuse"]
 }
+
+test "what was kept brings the registrations and the subscriptions back" {
+    let c = Catalog.new(jade.acl.Aid.of("df@p"))
+    let kept: Vec<(str, Vec<u8>)> = []
+    assert tell(mut c, "w", subscribing(agent("w"), selling("book"), "1"), 0).len() == 0
+    assert tell(mut c, "v", subscribing(agent("v"), selling("book"), "1"), 0).len() == 0
+    assert tell(mut c, "s", registering(agent("s"), selling("cd"), "2"), 0) == ["s Inform"]
+    assert tell(mut c, "s", modifying(agent("s"), selling("book"), "3"), 0) == ["s Inform", "w Inform", "v Inform"]
+    assert tell(mut c, "t", registering(agent("t"), selling("book"), "4"), 0) == ["t Inform", "w Inform", "v Inform"]
+    assert tell(mut c, "t", deregistering(agent("t"), "5"), 0) == ["t Inform", "w Inform", "v Inform"]
+    assert tell(mut c, "v", unsubscribing(agent("v"), "1"), 0).len() == 0
+    for (key, data) in c.take_changes() {
+        kept.retain({ x => x.0 != key })
+        if data is .Some(d) { kept.push((key.clone(), d.clone())) }
+    }
+    let pages = kept.map({ x => x.1.clone() })
+    assert pages.len() == 2
+    let next = Catalog.new(jade.acl.Aid.of("df@p"))
+    next.restore(pages)
+    assert next.take_changes().len() == 0
+    assert found(next.answer(searching(agent("b"), selling("book"), 9, "6"), 1)[0])?.len() == 1
+    assert tell(mut next, "s", registering(agent("s"), selling("book"), "7"), 1) == ["s Failure"]
+    assert tell(mut next, "s", deregistering(agent("s"), "8"), 1) == ["s Inform", "w Inform"]
+}

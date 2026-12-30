@@ -187,8 +187,8 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
 /// [[Container.run]]と同じだが、[[jade.store.Store]]に残しながら続ける。プロセスが落ちても、同じ置き場所で起動し直せば、
 /// 続きから始まる。
 ///
-/// メインコンテナーは、参加しているコンテナーを残し、起動し直すと呼び戻す。JADEのコンテナーが戻るには、JADEの側で
-/// `jade.core.faultRecovery.FaultRecoveryService`が動いていること。ふつうに終われば、呼び戻すものは残さない。
+/// メインコンテナーは、DFの登録と購読、参加しているコンテナーを残す。起動し直すと、そのコンテナーを呼び戻す。JADEのコンテナーが戻るには、JADEの側で
+/// `jade.core.faultRecovery.FaultRecoveryService`が動いていること。ふつうに終わると、DFの分だけが残る。
 pub fn Container.run_kept(c: Container) needs { jade.store.Store, jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Ended } {
     if !jade.store.Store.keeps() { fail Ended.Unkept { what: "no place to keep anything" } }
     if !c.line.is_full() { return c.run()? }

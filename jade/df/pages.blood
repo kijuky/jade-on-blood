@@ -1,0 +1,57 @@
+/// 帳簿を、落ちても残すための形にする。
+namespace jade.df
+
+/// 残す1つ。
+@derive(bind.Pack)
+priv enum Page {
+    /// 登録を、届いたままの式と、期限で。
+    Entry { written: str, until: Option<u64> },
+    Watcher { asked: jade.acl.Message },
+}
+
+/// 前のプロセスが残したものを、書き込む。読めないものは捨てる。
+pub fn Catalog.restore(mut c: Catalog, pages: Vec<Vec<u8>>) {
+    for bytes in pages {
+        let page: Option<Page> = try jade.internal.bytes.unpack_within(bytes, bytes.len() * 2)
+        match page {
+            .Some(.Entry { written, until }) => {
+                let term: Option<jade.internal.sl.Term> = try jade.internal.sl.read("($written)")
+                let .Some(t) = term else { continue }
+                let known = Description.read(t.at(0))
+                let .Some(who) = known.agent else { continue }
+                c.entries.push(Entry { key: std.text.ascii_lower_str(who.name), known, written: t.at(0), until })
+            },
+            .Some(.Watcher { asked }) => if read_watcher(asked) is .Some(w) { c.watchers.push(w) },
+            .None => {},
+        }
+    }
+}
+
+/// 残していない変更を、名前と中身で取り出す。中身がなければ、消えたもの。
+pub fn Catalog.take_changes(mut c: Catalog) -> Vec<(str, Option<Vec<u8>>)> { std.mem.take(mut c.changes) }
+
+priv fn entry_key(key: str) -> str { jade.store.key_of("entry $key") }
+
+priv fn watcher_key(w: Watcher) -> str { jade.store.key_of("watcher ${name_of(w.asked)} ${w.asked.conversation_id ?? ""}") }
+
+/// 登録を加えるか、置き換える。
+fn Catalog.enter(mut c: Catalog, e: Entry) {
+    c.changes.push((entry_key(e.key), .Some(jade.internal.bytes.pack(Page.Entry { written: e.written.write(), until: e.until }))))
+    if c.entries.find_index({ x => x.key == e.key }) is .Some(i) { c.entries[i] = e.clone() } else { c.entries.push(e.clone()) }
+}
+
+fn Catalog.strike(mut c: Catalog, key: str) {
+    c.changes.push((entry_key(key), .None))
+    c.entries.retain({ e => e.key != key })
+}
+
+fn Catalog.attend(mut c: Catalog, w: Watcher) {
+    c.changes.push((watcher_key(w), .Some(jade.internal.bytes.pack(Page.Watcher { asked: w.asked.clone() }))))
+    c.watchers.push(w.clone())
+}
+
+/// `over`に合う購読を消す。
+fn Catalog.dismiss(mut c: Catalog, over: Watcher -> bool) {
+    for w in c.watchers.filter({ w => over(w) }) { c.changes.push((watcher_key(w), .None)) }
+    c.watchers.retain({ w => !over(w) })
+}

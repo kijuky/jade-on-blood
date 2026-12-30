@@ -40,6 +40,9 @@ priv fn seat(c: Container, to: std.sync.Channel<Agent>, name: str) { if to.send(
 
 fn vacate(move seats: std.sync.Channel<Agent>) { std.sync.Channel.close_drain(move seats) { move a => release_agent(move a) } }
 
+/// 起動し直したあと、購読していたエージェントが戻るのを待つ長さ。
+priv const RETURN_MS: u64 = 60_000
+
 /// DFとして、席がなくなるまで応え続ける。
 priv fn keep_df(c: Container, move me: Agent) needs { std.sys.Clock, std.tasks.Tasks, std.Log } {
     let out = Outbox.new(me.aid)
@@ -48,6 +51,9 @@ priv fn keep_df(c: Container, move me: Agent) needs { std.sys.Clock, std.tasks.T
         Outbox.release(move out)
     }
     let book = jade.df.Catalog.new(me.aid)
+    let pages = c.line.full[0].take_yellow()
+    book.restore(pages)
+    let settled = if pages.is_empty() { 0 } else { (std.sys.Clock.wall().ns / 1_000_000).to_u64() + RETURN_MS }
     scope {
         let post = fork { out.run(c) }
         loop {
@@ -62,8 +68,11 @@ priv fn keep_df(c: Container, move me: Agent) needs { std.sys.Clock, std.tasks.T
                     },
                 }
             } else { me.receive() catch { Disconnected {} => break } }
-            for name in book.watcher_names() { if is_gone(c, c.line.full[0], name) { book.forget(name) } }
-            for x in book.answer(m, (std.sys.Clock.wall().ns / 1_000_000).to_u64()) { out.put(x) }
+            if now >= settled { for name in book.watcher_names() { if is_gone(c, c.line.full[0], name) { book.forget(name) } } }
+            let replies = book.answer(m, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+            // 登録できたと答える前に、残す。
+            for (key, data) in book.take_changes() { c.line.full[0].put_away(jade.internal.peer.YELLOW_PAGES, key, data) }
+            for x in replies { out.put(x) }
         }
         out.close()
         std.tasks.Task.join_ok(move post)

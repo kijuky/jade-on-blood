@@ -42,6 +42,27 @@ class RecoverySuite extends FunSuite {
     })
   }
 
+  test("DF の登録と購読が続く") {
+    val lead = Lead()
+    Using.resource(lead.start())(first => {
+      Using.resource(JadeGuest(lead.port))(guest => {
+        val (seller, buyer) = (Yellow(), Yellow())
+        guest.host("seller", seller)
+        guest.host("buyer", buyer)
+        buyer.subscribe("book")
+        assertEquals(seller.register("book"), Right(()))
+        assertEquals(buyer.news(), Some(("seller", true)))
+        first.crash()
+        Using.resource(lead.start())(second => {
+          second.await("called Container-1 back")
+          assertEquals(buyer.search("book"), Right(Seq(("seller", "2"))))
+          assertEquals(seller.deregister(), Right(()))
+          assertEquals(buyer.news(), Some(("seller", false)))
+        })
+      })
+    })
+  }
+
   Joining.values.foreach(joining => {
     test(s"Blood のコンテナーも、待たせずに戻る ($joining)") {
       val lead = Lead()

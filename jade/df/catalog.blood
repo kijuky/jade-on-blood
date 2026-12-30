@@ -33,26 +33,29 @@ pub struct Catalog {
     priv entries: Vec<Entry> = []
     priv watchers: Vec<Watcher> = []
     priv trail: Trail = Trail {}
+    /// まだ残していない変更。
+    priv changes: Vec<(str, Option<Vec<u8>>)> = []
 }
 
 pub fn Catalog.new(own: jade.acl.Aid) -> Catalog { Catalog { own: own.name.clone() } }
 
 /// `m`を片づけ、送るものを返す。`now_ms`は1970年からのミリ秒。
 pub fn Catalog.answer(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<jade.acl.Message> {
-    c.entries.retain({ e => match e.until { .Some(t) => t > now_ms, .None => true } })
+    let over = c.entries.filter({ e => match e.until { .Some(t) => t <= now_ms, .None => false } })
+    for e in over { c.strike(e.key) }
     match m.performative {
         .Request => c.serve(m, now_ms),
         .Subscribe => c.watch(m),
         .Inform => c.trail.heard(m),
         .Cancel => {
             c.trail.drop_cursor(name_of(m), m)
-            c.watchers.retain({ w => !(w.asked.conversation_id == m.conversation_id && name_of(w.asked) == name_of(m)) })
+            c.dismiss({ w => w.asked.conversation_id == m.conversation_id && name_of(w.asked) == name_of(m) })
             []
         },
         .Failure | .Refuse | .NotUnderstood => {
             if c.trail.is_asking(m) { return c.trail.heard(m) }
             // 購読していた相手に、届かなかった。
-            c.watchers.retain({ w => w.asked.conversation_id != m.conversation_id })
+            c.dismiss({ w => w.asked.conversation_id == m.conversation_id })
             []
         },
         .QueryRef | .QueryIf | .Cfp | .Propose => [jade.internal.sl.puzzled(m, ["unsupported-act"])],
@@ -81,18 +84,18 @@ priv fn Catalog.serve(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<j
             if lacking.len() > 0 { return [p.fault(m, .Refuse, ["missing-parameter", lacking[0].clone(), lacking[1].clone()])] }
             if p.name() == "register" {
                 if at is .Some(_) { return [p.fault(m, .Failure, ["already-registered"])] }
-                c.entries.push(entry)
+                c.enter(entry)
                 return c.tell([p.done(m)], known, .None)
             }
             let .Some(i) = at else { return [p.fault(m, .Failure, ["not-registered"])] }
             let old = c.entries[i].known.clone()
-            c.entries[i] = entry
+            c.enter(entry)
             c.tell([p.done(m)], known, .Some(old))
         },
         "deregister" => {
             let .Some(i) = at else { return [p.fault(m, .Failure, ["not-registered"])] }
             let old = c.entries[i].known.clone()
-            let _ = Vec.try_remove(mut c.entries, i)
+            c.strike(key)
             // サービスのない項目が、消えた通知になる。
             c.tell([p.done(m)], Description { agent: old.agent.clone() }, .Some(old))
         },
@@ -127,17 +130,21 @@ pub fn Catalog.expire(mut c: Catalog, now_ms: u64) -> Vec<jade.acl.Message> { c.
 
 /// `((iota ?x (result (action df (search 条件 制限)) ?x)))`
 priv fn Catalog.watch(mut c: Catalog, m: jade.acl.Message) -> Vec<jade.acl.Message> {
-    let content: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
-    let iota = if content is .Some(t) { t.at(0) } else { jade.internal.sl.Term.List([]) }
-    let search = iota.at(2).at(1).at(2)
-    if iota.at(0).text().lower() != "iota" || search.at(0).text().lower() != "search" { return [jade.internal.sl.puzzled(m, ["unrecognised-value", "content"])] }
-    let w = Watcher { asked: m.clone(), iota, template: Description.read(search.at(1)) }
+    let .Some(w) = read_watcher(m) else { return [jade.internal.sl.puzzled(m, ["unrecognised-value", "content"])] }
     // 同じ会話で頼み直されたら、置き換える。
-    c.watchers.retain({ x => !(x.asked.conversation_id == m.conversation_id && name_of(x.asked) == name_of(m)) })
-    c.watchers.push(w.clone())
+    c.dismiss({ x => x.asked.conversation_id == m.conversation_id && name_of(x.asked) == name_of(m) })
+    c.attend(w)
     let found: Vec<jade.internal.sl.Term> = []
     for e in c.entries { if found.len() < PLENTY && e.known.fits(w.template) { found.push(e.written.clone()) } }
     if found.len() > 0 { [w.notice(found)] } else { [] }
+}
+
+priv fn read_watcher(m: jade.acl.Message) -> Option<Watcher> {
+    let content: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
+    let iota = if content is .Some(t) { t.at(0) } else { return .None }
+    let search = iota.at(2).at(1).at(2)
+    if iota.at(0).text().lower() != "iota" || search.at(0).text().lower() != "search" { return .None }
+    .Some(Watcher { asked: m.clone(), iota, template: Description.read(search.at(1)) })
 }
 
 priv fn Watcher.notice(w: Watcher, found: Vec<jade.internal.sl.Term>) -> jade.acl.Message {
@@ -156,4 +163,4 @@ pub fn Catalog.watcher_names(c: Catalog) -> Vec<str> {
 }
 
 /// いなくなった相手の購読を、消す。
-pub fn Catalog.forget(mut c: Catalog, name: str) { c.watchers.retain({ w => if w.asked.sender is .Some(a) { a.name != name } else { false } }) }
+pub fn Catalog.forget(mut c: Catalog, name: str) { c.dismiss({ w => if w.asked.sender is .Some(a) { a.name == name } else { true } }) }
