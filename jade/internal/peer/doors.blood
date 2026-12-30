@@ -9,13 +9,12 @@ namespace jade.internal.peer
 priv const GLANCE_MS: i64 = 50
 /// 頼まれて開ける口の、受け取る長さの上限。
 priv const BYTES_MAX: u64 = 10_485_760
+const IIOP_CLASS: str = "jade.mtp.iiop.MessageTransportProtocol"
 priv const HTTP_CLASS: str = "jade.mtp.http.MessageTransportProtocol"
 
 /// 口の種類。
 @derive(Copy, std.Eq)
-pub enum Way { Http, Https }
-
-fn Way.scheme(w: Way) -> str { match w { .Http => "http", .Https => "https" } }
+pub enum Way { Http, Https, Iiop }
 
 @derive(std.Eq)
 pub struct Gate {
@@ -37,8 +36,13 @@ fn drop_doorway(move d: Doorway) {
 
 /// JADEのものと同じ種類を名乗る。
 priv fn Gate.mtp(g: Gate) -> Mtp {
+    if g.way == .Iiop {
+        // `corbaname`は、名前サービスを使えないので、扱わない。
+        let address = jade.internal.giop.Address { host: g.host.clone(), port: g.listen.port(), key: broker_key() }.write()
+        return Mtp { name: "fipa.mts.mtp.iiop.std", class: IIOP_CLASS, addresses: [address], protocols: ["IOR", "corbaloc"] }
+    }
+    let scheme = if g.way == .Https { "https" } else { "http" }
     let host = if std.text.contains(g.host, ":") { "[${g.host}]" } else { g.host.clone() }
-    let scheme = g.way.scheme()
     Mtp { name: "fipa.mts.mtp.http.std", class: HTTP_CLASS, addresses: ["$scheme://$host:${g.listen.port()}/acc"], protocols: [scheme] }
 }
 
@@ -85,6 +89,7 @@ priv fn Member.mind_door(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.t
         let _ = m.shut_doors.send(())
     }
     m.see { mut s => s.gates.push(gate.clone()) }
+    std.Log.info("opened ${gate.mtp().addresses[0]}")
     let _ = answer.send("")
     race {
         { m.receive_all(conn, .Some(gate.clone())) },
@@ -92,20 +97,34 @@ priv fn Member.mind_door(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.t
     }
 }
 
+/// 開ける口の種類と住所。IIOPでは、住所の鍵は使わない。
+priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fails { jade.acl.Bad } {
+    match class {
+        s if s == HTTP_CLASS => {
+            if address == "" { return (.Http, m.settings.host.clone(), 7778) }
+            let a = jade.internal.mtp.Address.read(address)?
+            (if a.secure { .Https } else { .Http }, a.host.clone(), a.port)
+        },
+        s if s == IIOP_CLASS => {
+            if address == "" { return (.Iiop, m.settings.host.clone(), 7779) }
+            let a = jade.internal.giop.Address.read(address)?
+            (.Iiop, a.host.clone(), a.port)
+        },
+        _ => fail jade.acl.Bad { what: "$class is not supported by jade-on-blood" },
+    }
+}
+
 /// `class`の種類の口を開けて、メインコンテナーに知らせる。`address`が空なら、既定の住所にする。
 fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
-    if class != HTTP_CLASS { return undelivered("$class is not supported by jade-on-blood")? }
-    let where = if address == "" { "http://${m.settings.host}:7778/acc" } else { address }
     try {
-        let a = jade.internal.mtp.Address.read(where)?
-        let g = Gate { way: if a.secure { .Https } else { .Http }, listen: locate(a.host, a.port)?, host: a.host }
+        let (way, host, port) = m.placed(address, class)?
+        let g = Gate { way, listen: locate(host, port)?, host }
         m.open_gate(g)?
         let mtp = g.mtp()
         m.tell_route("6", mtp)?
-        std.Log.info("opened ${mtp.addresses[0]}")
         .Mtp(mtp)
     } catch {
-        jade.wire.Broken { what } => undelivered("cannot open $where: $what")?,
+        jade.wire.Broken { what } => undelivered("cannot open $address: $what")?,
         Refused { message, .. } => undelivered(message)?,
         jade.acl.Bad { what } => undelivered(what)?,
     }

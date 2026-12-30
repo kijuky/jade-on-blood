@@ -46,7 +46,7 @@ fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) ne
 priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowded: bool, outside: Option<Gate>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let conn = knocks.recv() catch { std.sync.ChannelClosed {} => return }
     defer jade.wire.Wire.close(move conn)
-    if outside is .Some(g) { return m.attend_outsider(conn, g) }
+    if outside is .Some(g) { return if g.way == .Iiop { m.attend_orb(conn, g) } else { m.attend_outsider(conn, g) } }
     let buf = std.bytes.Bytes.new()
     try {
         loop {

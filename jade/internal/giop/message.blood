@@ -1,0 +1,153 @@
+/// GIOP 1.0の要求と応答。
+///
+/// こちらの住所はIIOP 1.0を名乗るので、相手も1.0で話す。1.0には、分割も文字の種類の取り決めもない。
+///
+/// Written with reference to CORBA 2.3 (formal/98-12-01, 15.4 GIOP Message Formats).
+/// Copyright (C) 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.giop
+
+/// 見出しの長さ。
+priv const HEAD: u64 = 12
+
+/// メッセージの種類。
+priv const REQUEST: u8 = 0
+priv const REPLY: u8 = 1
+priv const CANCEL: u8 = 2
+priv const LOCATE: u8 = 3
+priv const LOCATED: u8 = 4
+priv const CLOSE: u8 = 5
+priv const ERROR: u8 = 6
+
+/// 届いたもの。
+pub enum Incoming {
+    /// `body`は、引数の並び。
+    Call { id: u32, answer: bool, key: Vec<u8>, operation: str, body: Arguments },
+    /// 居場所を尋ねられた。
+    Locate { id: u32, key: Vec<u8> },
+    /// 返事。断られていれば、`trouble`がそのわけ。
+    Reply { id: u32, trouble: Option<str> },
+    /// 答えなくてよいもの。
+    Nothing,
+    /// 相手が終わる。
+    Bye,
+}
+
+/// まだ読んでいない引数。
+pub struct Arguments { rest: Cdr }
+
+/// `buf`の先頭の1つを読み、読んだ分を除く。まだ終わりまで届いていなければ`.None`。`max_bytes`は、受け取る長さの上限。
+pub fn take_message(mut buf: std.bytes.Bytes, max_bytes: u64) -> Option<Incoming> fails { jade.acl.Bad } {
+    if buf.len() < HEAD { return .None }
+    let head = buf.view_range(0, HEAD).to_vec()
+    if !std.bytes.starts_with(head, b"GIOP") { fail jade.acl.Bad { what: "not GIOP" } }
+    if head[4] != 1 || head[5] != 0 { fail jade.acl.Bad { what: "GIOP ${head[4]}.${head[5]} is not supported" } }
+    let little = head[6] & 1 == 1
+    let start = Cdr { bytes: head.clone(), at: 8, little }
+    let size = start.u32()?.to_u64()
+    if size > max_bytes { fail jade.acl.Bad { what: "the message is longer than $max_bytes bytes" } }
+    if buf.len() < HEAD + size { return .None }
+    let c = Cdr { bytes: buf.view_range(HEAD, HEAD + size).to_vec(), little }
+    buf.consume(HEAD + size)
+    .Some(match head[7] {
+        t if t == REQUEST => {
+            c.skip_contexts()?
+            let (id, answer) = (c.u32()?, c.u8()? != 0)
+            let key = c.octets()?
+            let operation = c.string()?
+            // だれの頼みか。使わない。
+            let _ = c.octets()?
+            .Call { id, answer, key, operation, body: Arguments { rest: c } }
+        },
+        t if t == REPLY => {
+            c.skip_contexts()?
+            let id = c.u32()?
+            .Reply { id, trouble: c.trouble()? }
+        },
+        t if t == LOCATE => .Locate { id: c.u32()?, key: c.octets()? },
+        t if t == LOCATED => {
+            let id = c.u32()?
+            .Reply { id, trouble: if c.u32()? == 1 { .None } else { .Some("no such object") } }
+        },
+        t if t == CANCEL => .Nothing,
+        t if t == CLOSE => .Bye,
+        t if t == ERROR => fail jade.acl.Bad { what: "the peer could not read GIOP" },
+        t => fail jade.acl.Bad { what: "unknown GIOP message $t" },
+    })
+}
+
+priv fn Cdr.skip_contexts(mut c: Cdr) fails { jade.acl.Bad } {
+    let count = c.u32()?
+    for _ in 0..count {
+        let _ = c.u32()?
+        let _ = c.octets()?
+    }
+}
+
+/// 返事の種類が、うまくいったもの（0）でなければ、そのわけ。
+priv fn Cdr.trouble(mut c: Cdr) -> Option<str> fails { jade.acl.Bad } {
+    let status = c.u32()?
+    if status == 0 { return .None }
+    // 3は、ほかの場所への案内。
+    if status == 3 { return .Some("the object has moved") }
+    .Some(c.string()?)
+}
+
+priv fn sealed(kind: u8, body: std.bytes.Bytes) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"GIOP\x01\x00\x00")
+    out.push_byte(kind)
+    out.push_u32_be(body.len().to_u32())
+    out.push_bytes(body.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 頼む。返事をもらう。`body`は引数の並びで、4バイトの数で始まるか、空。
+pub fn write_call(id: u32, key: Vec<u8>, operation: str, body: std.bytes.Bytes) -> Vec<u8> fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    put_u32(mut out, 0)
+    put_u32(mut out, id)
+    out.push_byte(1)
+    put_octets(mut out, key)
+    put_string(mut out, operation)?
+    put_octets(mut out, b"")
+    if body.len() > 0 { align(mut out, 4) }
+    out.push_bytes(body.view_of())
+    sealed(REQUEST, out)
+}
+
+/// うまくいった返事。`result`は、真偽の値を返すときの値。
+pub fn write_reply(id: u32, result: Option<bool>) -> Vec<u8> {
+    let out = reply_head(id, 0)
+    if result is .Some(b) { out.push_byte(if b { 1 } else { 0 }) }
+    sealed(REPLY, out)
+}
+
+/// 断る返事。`what`は、CORBAの決まった例外の名前。
+pub fn write_trouble(id: u32, what: str) -> Vec<u8> fails { jade.acl.Bad } {
+    let out = reply_head(id, 2)
+    put_string(mut out, "IDL:omg.org/CORBA/$what:1.0")?
+    put_u32(mut out, 0)
+    // 何もしなかった。
+    put_u32(mut out, 1)
+    sealed(REPLY, out)
+}
+
+priv fn reply_head(id: u32, status: u32) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    put_u32(mut out, 0)
+    put_u32(mut out, id)
+    put_u32(mut out, status)
+    out
+}
+
+/// 尋ねられたものが、ここにあるか。
+pub fn write_located(id: u32, here: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    put_u32(mut out, id)
+    put_u32(mut out, if here { 1 } else { 0 })
+    sealed(LOCATED, out)
+}
+
+/// 読めなかったことを伝える。
+pub fn write_error() -> Vec<u8> { sealed(ERROR, std.bytes.Bytes.new()) }

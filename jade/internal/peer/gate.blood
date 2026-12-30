@@ -6,7 +6,7 @@
 namespace jade.internal.peer
 
 /// 1つの要求が届き終わるまで待つ長さ。前の要求のあとに、次を待つ長さでもある。
-priv const PATIENCE_MS: i64 = 60_000
+const PATIENCE_MS: i64 = 60_000
 /// 1通の宛先の上限。
 priv const RECEIVERS_MAX: u64 = 100
 
@@ -30,7 +30,7 @@ fn Member.attend_outsider(m: Member, conn: jade.wire.Conn, g: Gate) needs { jade
             let before = rest.clone()
             let (head, body, after) = with_timeout(std.time.millis(PATIENCE_MS)) { read_letter(conn, before, g.max_bytes)? }
             rest = after
-            m.accept_letter(head.boundary, body) catch { jade.acl.Bad { what } => fail jade.internal.mtp.Declined { code: 406, what } }
+            m.accept_body(head.boundary, body) catch { jade.acl.Bad { what } => fail jade.internal.mtp.Declined { code: 406, what } }
             jade.wire.Wire.send(conn, jade.internal.mtp.write_response(200, "OK", head.keep).view_of())?
             if !head.keep { return }
         }
@@ -56,19 +56,23 @@ priv fn read_letter(conn: jade.wire.Conn, before: Vec<u8>, max_bytes: u64) -> (j
     (head, std.bytes.Bytes.into_vec(move body), std.bytes.Bytes.into_vec(move buf))
 }
 
-priv fn more(conn: jade.wire.Conn, mut buf: std.bytes.Bytes) needs { jade.wire.Wire } fails { jade.wire.Broken } {
+fn more(conn: jade.wire.Conn, mut buf: std.bytes.Bytes) needs { jade.wire.Wire } fails { jade.wire.Broken } {
     if jade.wire.Wire.recv(conn, mut buf)? == 0 { fail jade.wire.Broken { what: "closed by the peer" } }
+}
+
+priv fn Member.accept_body(m: Member, boundary: str, body: Vec<u8>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    let (letter, payload) = jade.internal.mtp.split_parts(boundary, body)?
+    let (envelope, receivers) = jade.internal.mtp.read_envelope(letter)?
+    m.accept_letter(envelope, receivers, payload)?
 }
 
 /// 封筒の宛先に届ける。届かなければ、送り主に知らせる。
 ///
 /// ほかのプラットフォームへは取り次がない。また、このプラットフォームのエージェントを名乗るものは断る。AMSは、送り主が
 /// ここにいるかどうかで、頼みを聞くかを決めるため。
-priv fn Member.accept_letter(m: Member, boundary: str, body: Vec<u8>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.accept_letter(m: Member, envelope: jade.internal.mtp.Envelope, receivers: Vec<jade.acl.Aid>, payload: Vec<u8>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if m.platform().len() == 0 { fail jade.acl.Bad { what: "not ready yet" } }
-    let (letter, payload) = jade.internal.mtp.split_parts(boundary, body)?
-    let (envelope, receivers) = jade.internal.mtp.read_envelope(letter)?
-    let x = Parcel { payload, envelope: .Some(envelope) }.open()?
+    let x = Parcel { payload: payload.clone(), envelope: .Some(envelope.clone()) }.open()?
     let .Some(from) = x.sender else { fail jade.acl.Bad { what: "no sender" } }
     if m.is_ours(from.name) { fail jade.acl.Bad { what: "${from.name} is not outside" } }
     if receivers.len() == 0 || receivers.len() > RECEIVERS_MAX { fail jade.acl.Bad { what: "${receivers.len()} receivers" } }
@@ -81,6 +85,7 @@ priv fn Member.accept_letter(m: Member, boundary: str, body: Vec<u8>) needs { ja
 
 /// `address`へ1通送り、受け取られたことを確かめる。
 fn Member.post(m: Member, address: str, e: jade.internal.mtp.Envelope, to: jade.acl.Aid, payload: Vec<u8>) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken } {
+    if !std.text.starts_with(std.text.ascii_lower_str(address), "http") { return m.call_out(address, e, to, payload)? }
     let a = jade.internal.mtp.Address.read(address) catch { jade.acl.Bad { what } => fail jade.wire.Broken { what } }
     let boundary = jade.internal.mtp.boundary_for(payload)
     let request = std.bytes.Bytes.into_vec(move a.write_request(boundary, jade.internal.mtp.join_parts(boundary, e.write(to), payload)))

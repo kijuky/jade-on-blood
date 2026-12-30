@@ -55,4 +55,5 @@ class Doors(desk: JadeDesk, container: String) {
 
 object Doors {
   val Http = "jade.mtp.http.MessageTransportProtocol"
+  val Iiop = "jade.mtp.iiop.MessageTransportProtocol"
 }
