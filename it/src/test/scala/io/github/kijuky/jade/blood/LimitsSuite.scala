@@ -52,8 +52,8 @@ class LimitsSuite extends FunSuite, WasmAgents {
             module.toString
           )
         )(blood => {
-          blood.await("ready on home")
           if (runs) {
+            blood.await("ready on home")
             Thread.sleep(500)
             Seq("jade", "blood").foreach(name => {
               assertEquals(platform.stateOf(name), Some("active"))
