@@ -146,11 +146,7 @@ object Program {
 
   /** 別の JVM の、JADE の通常のコンテナーです。[[asker]] と同じエージェントが動きます。 */
   def peer(port: Int, to: String, content: String): Program =
-    boot(
-      Nil,
-      Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
-        Seq("-local-host", "127.0.0.1") ++ agents(to, content)
-    )
+    boot(Nil, JadeOptions.guest(port) ++ agents(to, content))
 
   private val replication =
     Seq("Main", "Address").zip(Seq("Replication", "Notification")).map(

@@ -1,0 +1,45 @@
+/// バイト列から、コンテナーを指すものを読む。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.DeliverableDataInputStream).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+fn get_spot(mut r: std.bytes.Reader) -> Spot fails { jade.acl.Bad } {
+    let _ = get_text(mut r)?
+    let host = get_text(mut r)?
+    let port = std.text.parse_u64(get_text(mut r)?) catch { _ => fail jade.acl.Bad { what: "bad port" } }
+    if port > 65535 { fail jade.acl.Bad { what: "bad port" } }
+    for _i in 0..2 { let _ = get_text(mut r)? }
+    Spot { host, port: port.to_u16() }
+}
+
+fn get_node(mut r: std.bytes.Reader, depth: u64) -> Node fails { jade.acl.Bad } {
+    let name = get_text(mut r)?
+    let _ = jade.internal.bytes.get_bool(mut r)?
+    let _ = jade.internal.bytes.get_utf(mut r)?
+    let id = jade.internal.bytes.get_u32(mut r)?
+    let platform = get_text(mut r)?
+    let spots: Vec<Spot> = []
+    for x in get_values(mut r, depth + 1)? { if x is .Spot(s) { spots.push(s.clone()) } }
+    Node { name, id, platform, spots }
+}
+
+fn get_some_node(mut r: std.bytes.Reader, depth: u64) -> Option<Node> fails { jade.acl.Bad } {
+    if jade.internal.bytes.get_bool(mut r)? { .Some(get_node(mut r, depth)?) } else { .None }
+}
+
+fn get_newcomer(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
+    let node = get_node(mut r, depth)?
+    let host = ""
+    if jade.internal.bytes.get_bool(mut r)? {
+        let _ = jade.internal.bytes.get_utf(mut r)?
+        host = jade.internal.bytes.get_utf(mut r)?
+    }
+    // 親のコンテナーと、利用者の名前。
+    let _ = get_some_node(mut r, depth)?
+    let _ = get_text(mut r)?
+    // 合言葉、役、持ち主、その証明。JADEと同じく、確かめる仕組みがなければ見ない。
+    for _i in 0..4 { let _ = get_value(mut r, depth + 1)? }
+    .Newcomer { node, host }
+}

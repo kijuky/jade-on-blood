@@ -61,19 +61,19 @@ priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.
     }
     let done = try {
         let call = Call.decode(p.data ?? [])?
-        if call.object == m.id() { m.serve(call)? } else { failure("No skeleton for object-id ${call.object}") }
+        if call.object == m.id() { m.serve(call)? } else if call.object == 0 && m.is_main() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
     } catch {
         jade.acl.Bad { what } => {
             std.Log.warn("refused a command: $what")
-            failure(what)
+            failure(DISPATCHER, what)
         },
     }
     jade.internal.jicp.Packet { kind: jade.internal.jicp.RESPONSE, data: .Some(done.encode()?) }
 }
 
-priv fn failure(what: str) -> Call {
-    Call { code: ERROR, object: 0, params: [.Text("jade.imtp.leap.DispatcherException"), .Text(what.clone())] }
-}
+priv const DISPATCHER: str = "jade.imtp.leap.DispatcherException"
+
+fn failure(class: str, what: str) -> Call { Call { code: ERROR, object: 0, params: [.Text(class.clone()), .Text(what.clone())] } }
 
 priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match call.code {
@@ -93,6 +93,6 @@ priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.
             if call.params.len() >= 2 && call.params[0] is .Text(dead) && call.params[1] is .Text(now) { let _ = m.signals.send(.Succeeded { dead: dead.clone(), now: now.clone() }) }
             ok(.Null)
         },
-        code => failure("unknown command $code"),
+        code => failure(DISPATCHER, "unknown command $code"),
     }
 }

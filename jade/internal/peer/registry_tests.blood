@@ -1,0 +1,30 @@
+namespace jade.internal.peer
+
+priv fn guest(name: str, id: u32) -> Guest { Guest { node: Node { name: name.clone(), id, platform: "P", spots: [] }, host: "h", services: [TOPICS.clone()] } }
+
+test "a container keeps the name it wants unless it is taken" {
+    let r = Registry.new()
+    assert r.admit(guest(UNNAMED, 1)) == "Container-1"
+    assert r.admit(guest("box", 2)) == "box"
+    assert r.admit(guest("box", 3)) == "Container-2"
+    // メインコンテナーは名乗れない。番号は、名乗られたものを飛ばす。
+    assert r.admit(guest("Container-3", 4)) == "Container-3"
+    assert r.admit(guest(MAIN_NAME, 5)) == "Container-4"
+    let _ = r.dismiss("Container-1", 1)
+    assert r.admit(guest(UNNAMED, 6)) == "Container-5"
+    assert r.serving(TOPICS).len() == 5 && r.serving("other").len() == 0
+}
+
+test "an agent name belongs to one container at a time" {
+    let r = Registry.new()
+    let _ = r.admit(guest("box", 1))
+    assert r.settle("Echo", "box") && !r.settle("echo", MAIN_NAME)
+    r.suspend("ECHO", true)
+    assert r.resident("echo") == .Some(Resident { name: "Echo", container: "box", suspended: true })
+    // 番号の違う、同じ名前のコンテナーでは外れない。
+    assert r.dismiss("box", 9) is .None
+    assert r.dismiss("box", 1) == .Some(["Echo"])
+    assert r.settle("echo", MAIN_NAME)
+    r.forget("Echo")
+    assert r.resident("echo") is .None
+}

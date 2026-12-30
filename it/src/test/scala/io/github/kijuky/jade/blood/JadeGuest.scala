@@ -1,0 +1,27 @@
+package io.github.kijuky.jade.blood
+
+import jade.Boot
+import jade.core.ProfileImpl
+import jade.core.Runtime
+import jade.wrapper.AgentContainer
+
+/** この JVM で動かす、本物の JADE の通常のコンテナーと、テストの話し相手のエージェント。`port` のメインコンテナーに参加します。 */
+class JadeGuest(port: Int) extends JadeTalker {
+  override protected val container: AgentContainer =
+    Runtime
+      .instance()
+      .createAgentContainer(
+        ProfileImpl(
+          Boot.parseCmdLineArgs(
+            (JadeOptions.guest(port) ++
+              Seq("-local-port", JadePlatform.freePort().toString)).toArray
+          )
+        )
+      )
+  begin()
+
+  /** メインコンテナーの決めた、コンテナーの名前です。 */
+  def name: String = container.getContainerName
+
+  override protected def stop(): Unit = container.kill()
+}

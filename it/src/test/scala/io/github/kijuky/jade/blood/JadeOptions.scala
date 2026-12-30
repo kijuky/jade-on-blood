@@ -4,6 +4,8 @@ import java.nio.file.Files
 
 /** JADE の起動の引数です。 */
 object JadeOptions {
+  private val services =
+    "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService"
 
   /** `BEManagementService` の引数です。 */
   def restful(port: Int): Seq[String] = {
@@ -34,8 +36,13 @@ object JadeOptions {
       "-local-host",
       "127.0.0.1",
       "-services",
-      "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService;jade.imtp.leap.nio.BEManagementService",
+      s"$services;jade.imtp.leap.nio.BEManagementService",
       "-file-dir",
       s"${Files.createTempDirectory("jade")}/"
     ) ++ outside.fold(Seq("-nomtp"))(_.options)
+
+  /** `port` のメインコンテナーに参加する、通常のコンテナーの起動の引数です。 */
+  def guest(port: Int): Seq[String] =
+    Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
+      Seq("-local-host", "127.0.0.1", "-services", services)
 }

@@ -8,7 +8,6 @@ import jade.content.onto.Ontology
 import jade.content.onto.basic.Action
 import jade.content.onto.basic.Result
 import jade.core.AID
-import jade.core.Agent
 import jade.core.ContainerID
 import jade.core.ProfileImpl
 import jade.core.Runtime
@@ -24,16 +23,12 @@ import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.KillAgent
 import jade.domain.JADEAgentManagement.KillContainer
 import jade.domain.JADEAgentManagement.ShutdownPlatform
-import jade.imtp.leap.Listening
 import jade.lang.acl.ACLMessage
 import jade.wrapper.AgentContainer
 
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import scala.annotation.tailrec
 import scala.util.Using
 
@@ -43,7 +38,7 @@ class JadePlatform(
     keys: Option[KeyStore] = None,
     outside: Option[Outside] = None,
     joining: Joining = Joining.Split
-) extends AutoCloseable {
+) extends JadeTalker {
 
   val port: Int = JadePlatform.freePort()
 
@@ -53,8 +48,7 @@ class JadePlatform(
   keys.foreach(
     _.properties.foreach((name, value) => System.setProperty(name, value))
   )
-  private val heard = LinkedBlockingQueue[ACLMessage]()
-  private val main: AgentContainer =
+  override protected val container: AgentContainer =
     Runtime
       .instance()
       .createMainContainer(
@@ -66,43 +60,7 @@ class JadePlatform(
           )
         )
       )
-  private val correspondent =
-    main.createNewAgent(
-      "tester",
-      classOf[Correspondent].getName,
-      Array[AnyRef](heard)
-    )
-  correspondent.start()
-
-  /** この JVM で作ったエージェントを動かします。 */
-  def host(name: String, agent: Agent): Unit =
-    main.acceptNewAgent(name, agent).start()
-
-  // 最後の BackEnd まで終わると開く
-  private val ended = CountDownLatch(1)
-  Runtime.instance().invokeOnTermination(() => ended.countDown())
-
-  /** 話し相手から送ります。 */
-  def tell(message: ACLMessage): Unit =
-    correspondent.putO2AObject(message, false)
-
-  def tell(
-      name: String,
-      content: String,
-      performative: Int = ACLMessage.REQUEST
-  ): Unit = {
-    val message = ACLMessage(performative)
-    message.addReceiver(AID(name, AID.ISLOCALNAME))
-    message.setContent(content)
-    tell(message)
-  }
-
-  /** 話し相手に次に届くメッセージです。 */
-  def next(seconds: Long = 20): Option[ACLMessage] =
-    Option(heard.poll(seconds, TimeUnit.SECONDS))
-
-  def nextContent(seconds: Long = 20): Option[String] =
-    next(seconds).map(_.getContent)
+  begin()
 
   /** AMS に頼んで、エージェントを消します。 */
   def killAgent(name: String): Unit = {
@@ -132,6 +90,8 @@ class JadePlatform(
 
   /** AMS に頼んで、プラットフォームごと終わらせます。 */
   def shutdown(): Unit = askAms(ShutdownPlatform())
+
+  override protected def stop(): Unit = shutdown()
 
   /** DF に登録されている、`kind` のサービスを探します。 */
   def searchDf(kind: String): Seq[DFAgentDescription] = {
@@ -206,21 +166,6 @@ class JadePlatform(
     manager.fillContent(request, Action(to, action))
     tell(request)
     manager
-  }
-
-  /** 終わり切るのを待ちます。JADE は JVM ごとの状態を持つので、待たないと、次のテストのプラットフォームが起動に失敗します。
-    *
-    * 口も閉じるまで待ちます。JADE は、終わってから 1 秒後に命令の受け口を外すので、その前に次を起動すると、次のプラットフォームの受け口が外れます。
-    */
-  override def close(): Unit = {
-    if (ended.getCount > 0) {
-      shutdown()
-    }
-    if (!ended.await(20, TimeUnit.SECONDS)) {
-      throw AssertionError("JADE が終わりません")
-    }
-    Iterator.continually(Listening.continues).take(100).takeWhile(identity)
-      .foreach(_ => Thread.sleep(50))
   }
 }
 

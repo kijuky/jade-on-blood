@@ -88,8 +88,11 @@ const ERROR: u32 = 2
 const GET_PLATFORM_NAME: u32 = 1
 const ADD_NODE: u32 = 2
 const REMOVE_NODE: u32 = 3
+const ADD_SLICE: u32 = 4
+const REMOVE_SLICE: u32 = 5
 const FIND_SLICE: u32 = 8
 const FIND_ALL_SLICES: u32 = 9
+const PING_MANAGER: u32 = 11
 /// コンテナーへの命令の番号。
 const ACCEPT: u32 = 8
 const PING_BLOCKING: u32 = 9
@@ -103,6 +106,8 @@ const MESSAGING: str = "jade.core.messaging.Messaging"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
 /// メインコンテナーの分を指す名前。
 const MAIN: str = "$$$$$$Main-Slice$$$$$$"
+/// メインコンテナーの名前。
+const MAIN_NAME: str = "Main-Container"
 /// まだ名前のないコンテナーが名乗る名前。
 const UNNAMED: str = "No-Name"
 

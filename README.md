@@ -1,7 +1,7 @@
 # jade-on-blood
 
 [Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) のコンテナーです。分割コンテナー（split container）の FrontEnd としても、通常のコンテナーとしても参加できます。
-端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。
+端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。メインコンテナーになり、本物の JADE のコンテナーを受け入れることもできます（作りかけです）。
 Linux の x86_64 では、平文でつなぐ見本の実行ファイルは約 1.1MB で、libc のほかに要るものはありません。
 
 試作の段階です。
@@ -113,6 +113,28 @@ let c = jade.Container.full(jade.Config { addr }, jade.Door { listen, host: "age
 - つないできた相手を確かめる仕組みは、JADE と同じく、ありません。`listen` に届くだれもがエージェントを作ったり消したりできるので、信用できるネットワークだけで待ち受けてください
 - 送信は、宛先のコンテナーに届くまで戻りません。同時に進めるのは 8 つまでです
 - エージェントの移動（JADE の `AgentMobilityService`）には対応していません。Java のクラスを運ぶ仕組みのためです
+
+## メインコンテナーになる
+
+`Container.main` で作ると、JVM なしでプラットフォームを受け持ちます。本物の JADE の通常のコンテナーと、`Container.full` のコンテナーが参加できます。自分のエージェントの書き方は変わりません。
+
+```blood
+let c = jade.Container.main(jade.Platform { listen, name: "home" })
+```
+
+```shell
+java -cp ... jade.Boot -container -host 127.0.0.1 -port 1099 -agents "alice:example.Alice"
+```
+
+- どのコンテナーにだれがいるかを受け持ち、メッセージは宛先のコンテナーへ直接届きます。名前の重なる登録は断ります
+- コンテナーが落ちると、約 1 秒で名簿から外し、そこにいたエージェントの名前を空けます
+- 起動し直すと名簿は空になります。`Container.full` のコンテナーは、自分で参加し直します。本物の JADE のコンテナーは参加し直さないので、起動し直してください
+- トピックは、JADE の側でも `TopicManagementService` を動かすと、コンテナーをまたいで届きます
+- AMS と DF は、まだありません。どちらかに頼むもの（エージェントの作成、検索、サービスの登録）には、送り主に失敗が返ります
+- 分割コンテナー（`Container.new` など）と、予備のメインコンテナーは受け入れません
+- つないできた相手は確かめません。信用できるネットワークだけで待ち受けてください
+
+1 台の中で 250 個の `Container.full` を参加させたところ、メインコンテナーは約 30 スレッドと 5MB で動きました。
 
 ## Java のオブジェクト
 
@@ -320,7 +342,8 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
 | 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
 | WebAssembly のエージェントと、その移動（`jade.wasm`） | できます。約束がまだ案なので、変わることがあります |
-| 通常のコンテナーとしての参加（`Container.full`） | できます。メインコンテナーにはなれません |
+| 通常のコンテナーとしての参加（`Container.full`） | できます |
+| メインコンテナー（`Container.main`） | 参加、名簿、トピックまでできます。AMS と DF はまだです |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -349,7 +372,7 @@ FrontEnd の側からは避けられません。
 | [`jade.wasm`](jade/wasm) | WebAssembly のエージェントのホストと、移動 | 会話の ID を作るのに、乱数の権限が要る |
 | [`jade.wasm.engine`](jade/wasm/engine)、[`jade.wasm.wasmtime`](jade/wasm/wasmtime) | WASM の実行環境の形と、Wasmtime の層 | Wasmtime の FFI を、使う人にだけ求めるように |
 | [`jade.wasm.agent`](jade/wasm/agent) | エージェントを WebAssembly のモジュールとして書くもの | モジュールの中だけで使う |
-| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、通常のコンテナーとしての参加、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
+| [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、通常のコンテナーとしての参加、メインコンテナーの名簿、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
 | [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
 | [`jade.internal.kind`](jade/internal/kind)、[`jade.internal.sl`](jade/internal/sl) | 種類の名前と、SL の読み書き | 権限の要らないパッケージからも使うため |
 | [`counter`](examples/counter)、[`wasm_host`](examples/wasm_host) | WebAssembly の見本 | Wasmtime が、見本にだけ要る |

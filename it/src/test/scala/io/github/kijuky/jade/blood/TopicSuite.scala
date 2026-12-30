@@ -1,7 +1,5 @@
 package io.github.kijuky.jade.blood
 
-import jade.core.messaging.TopicUtility
-import jade.lang.acl.ACLMessage
 import munit.FunSuite
 
 import scala.util.Using
@@ -39,24 +37,17 @@ class FullTopicSuite extends TopicTests(Joining.Full)
 abstract class TopicTests(joining: Joining) extends FunSuite {
   protected val topics: Map[String, String] = Map("JADE_TOPICS" -> "1")
 
-  private def tellTopic(platform: JadePlatform, content: String): Unit = {
-    val message = ACLMessage(ACLMessage.INFORM)
-    message.addReceiver(TopicUtility.createTopic("news"))
-    message.setContent(content)
-    platform.tell(message)
-  }
-
   test("購読している間だけ、トピックのメッセージが届く") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(joining.probe(platform.port, "blood", topics))(_ => {
         platform.tell("blood", "topic subscribe news")
         assertEquals(platform.nextContent(), Some("done"))
-        tellTopic(platform, "first")
+        platform.tellTopic("news", "first")
         assertEquals(platform.nextContent(), Some("heard:first"))
 
         platform.tell("blood", "topic unsubscribe news")
         assertEquals(platform.nextContent(), Some("done"))
-        tellTopic(platform, "second")
+        platform.tellTopic("news", "second")
         assertEquals(platform.nextContent(seconds = 2), None)
       })
     })

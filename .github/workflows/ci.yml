@@ -3,7 +3,8 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    # main に入れる前に確かめるものは、ci/ で始まる枝に置く
+    branches: [main, "ci/**"]
 
 permissions:
   contents: read

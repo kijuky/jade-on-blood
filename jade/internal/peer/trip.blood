@@ -16,10 +16,27 @@ fn Member.exchange(m: Member, addr: std.sys.SocketAddr, call: Call) -> Call need
         _ => ?,
     }
     if back.kind != jade.internal.jicp.RESPONSE { fail jade.wire.Broken { what: back.text() } }
-    let answer = Call.decode(back.data ?? [])?
-    if answer.code == OK { return answer }
+    done(Call.decode(back.data ?? [])?)?
+}
+
+/// 断られたら[[Refused]]。
+priv fn done(answer: Call) -> Call fails { Refused } {
+    if answer.code == OK { return answer.clone() }
     let message = if answer.params.len() > 1 && answer.params[1] is .Text(s) { s.clone() } else { "" }
     fail Refused { class: if answer.first() is .Text(s) { s.clone() } else { "" }, message }
+}
+
+/// `node`の住所を順に試す。つながったあとの失敗は、届いているかもしれないので、繰り返さない。
+fn Member.reach(m: Member, node: Node, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let last = "${node.name} has no address"
+    for s in node.spots {
+        let addr = locate(s.host, s.port) catch { jade.wire.Broken { what } => {
+            last = what
+            continue
+        } }
+        return m.exchange(addr, call)?
+    }
+    fail jade.wire.Broken { what: last }
 }
 
 priv fn round(addr: std.sys.SocketAddr, limit: u64, body: Vec<u8>) -> jade.internal.jicp.Packet needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
@@ -35,33 +52,26 @@ fn locate(host: str, port: u16) -> std.sys.SocketAddr from {} needs { jade.wire.
 }
 
 /// 今のメインコンテナーに、プラットフォームの管理を頼む。
-fn Member.manage(m: Member, code: u32, params: Vec<Value>) -> Value needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.manage(m: Member, code: u32, params: Vec<Value>) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let call = Call { code, object: 0, params: params.clone() }
+    if m.is_main() { return done(m.govern(call))?.first() }
     let main = m.see { mut s => s.mains[0] }
-    m.exchange(main, Call { code, object: 0, params: params.clone() })?.first()
+    m.exchange(main, call)?.first()
 }
 
 /// `container`の、`service`の口。なければ`.None`。
-fn Member.find(m: Member, service: str, container: str) -> Option<Node> needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.find(m: Member, service: str, container: str) -> Option<Node> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if m.manage(FIND_SLICE, [.Text(service.clone()), .Text(container.clone())])? is .Slice { node, .. } { node.clone() } else { .None }
 }
 
 /// `node`のサービスに命令する。断られたら[[Refused]]。
 fn Member.order(m: Member, node: Node, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    let call = Call { code: ACCEPT, object: node.id, params: [.Order(o.clone())] }
-    let last = "${node.name} has no address"
-    for s in node.spots {
-        // つながらなければ、次の住所を試す。送ったあとの失敗は、届いているかもしれないので、繰り返さない。
-        let addr = locate(s.host, s.port) catch { jade.wire.Broken { what } => {
-            last = what
-            continue
-        } }
-        return accepted(m.exchange(addr, call)?.first())?
-    }
-    fail jade.wire.Broken { what: last }
+    accepted(m.reach(node, Call { code: ACCEPT, object: node.id, params: [.Order(o.clone())] })?.first())?
 }
 
 /// メインコンテナーのサービスに命令する。
-fn Member.order_main(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.order_main(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    if m.is_main() { return accepted(m.rule(o)? ?? .Null)? }
     let (main, kept) = m.see { mut s => (s.mains[0], s.main.clone()) }
     let node = match kept {
         .Some(n) => n.clone(),

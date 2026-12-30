@@ -2,6 +2,7 @@
 ///
 /// [[Container.new]]は、分割コンテナーの端末側（FrontEnd）を作る。本物のJADEのメインコンテナーへ2本の接続を張り、
 /// OUTはこちらからのコマンド、INPはあちらからのコマンドを運ぶ。[[Container.full]]は、通常のコンテナーを作る。
+/// [[Container.main]]は、メインコンテナーになって、ほかのコンテナーを受け入れる。
 ///
 /// [[Container.run]]が接続を受け持つ間だけ、エージェントは登録、送信、受信できる。
 /// エージェントは、使う側が自分の`scope`で`fork`する。
@@ -110,12 +111,12 @@ pub fn Ended.of(e: jade.internal.jicp.Ended) -> Ended {
     }
 }
 
-pub fn Container.new(config: Config) -> Container { assemble(config, move Line.of_split(jade.internal.jicp.Link.new(config.settings()))) }
+pub fn Container.new(config: Config) -> Container { assemble(config.classes, move Line.of_split(jade.internal.jicp.Link.new(config.settings()))) }
 
-fn assemble(config: Config, move line: Line) -> Container {
+fn assemble(classes: Vec<str>, move line: Line) -> Container {
     Container {
         line: move line,
-        classes: config.classes.clone(),
+        classes: classes.clone(),
         inboxes: Mutex.new(Vec.new_linear<Inbox>()),
         births: std.sync.Channel.new<Birth>(0),
     }

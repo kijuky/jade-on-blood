@@ -27,7 +27,7 @@ priv fn unable(o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
     not_found("${o.service} ${o.name} is not supported by jade-on-blood")?
 }
 
-priv fn id_at(o: Order, i: u64) -> str {
+fn id_at(o: Order, i: u64) -> str {
     if i < o.params.len() && o.params[i] is .Id(a) { a.local_name() } else { "" }
 }
 
@@ -40,6 +40,7 @@ priv fn Member.request(m: Member, code: u8, params: Vec<jade.internal.jicp.Param
 
 priv fn Member.manage_agent(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
+    if m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
         "1" => {
             let class = if o.params.len() > 1 && o.params[1] is .Text(s) { s.clone() } else { "" }
@@ -68,7 +69,8 @@ priv fn Member.manage_agent(m: Member, o: Order) -> Value needs { jade.wire.Wire
     }
 }
 
-priv fn Member.pass_on(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+priv fn Member.pass_on(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    if m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
         "1" => {
             let parcels: Vec<Parcel> = if o.params.len() < 2 { [] } else { match o.params[1] { .Parcel(p) => [p.clone()], .Parcels(ps) => ps.clone(), _ => [] } }

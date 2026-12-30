@@ -40,7 +40,9 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     }
     if std.sys.Env.var("JADE_TWIN") is .Some(ports) { return run_twin(settings, who, ports) }
     let listen: Option<std.sys.SocketAddr> = try door()
-    let c = if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at }) } else { jade.Container.new(settings) }
+    let c = if std.sys.Env.var("JADE_MAIN") is .Some(name) {
+        jade.Container.main(jade.Platform { listen: settings.addr, name, classes: settings.classes })
+    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {
         let done = scope {

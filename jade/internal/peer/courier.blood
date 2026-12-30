@@ -60,7 +60,7 @@ priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
     m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(name.clone())] })
 }
 
-priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
     let order = Order { service: MESSAGING, name: "1", params: [.Id(from), .Parcel(wrap(x)?), .Id(to.clone())] }
     let before = m.see { mut s => if (try s.known.get(to.name)) is .Ok(n) { Option.Some(n.clone()) } else { Option<Node>.None } }
@@ -88,7 +88,7 @@ priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs {
 }
 
 /// よそのプラットフォームへは、その住所を扱えるMTPを持つコンテナーに頼む。
-priv fn Member.route(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.route(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if to.addresses.len() == 0 { fail jade.wire.Broken { what: "no address in the receiver" } }
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
     if from.addresses.len() == 0 { from.addresses = m.addresses() }

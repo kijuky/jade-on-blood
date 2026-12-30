@@ -10,6 +10,9 @@ namespace jade.internal.peer
 /// 命令の相手がいない、またはできない。
 fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception("jade.core.NotFoundException", 0x709f9291ef854647, what)? }
 
+/// 同じ名前のエージェントがいる。JADEは、このクラスのときだけ、前からいるほうを残す。
+fn name_clash(what: str) -> Value fails { jade.acl.Bad } { exception("jade.core.NameClashException", 0xb023ad25f3637918, what)? }
+
 priv fn exception(class: str, version: u64, message: str) -> Value fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"\xac\xed\x00\x05\x73")

@@ -53,7 +53,7 @@ priv fn Member.perform(m: Member, command: jade.internal.jicp.Command) -> jade.i
 fn Member.aid(m: Member, name: str) -> jade.acl.Aid { jade.acl.Aid { name: "$name@${m.platform()}", addresses: m.addresses() } }
 
 /// 名前の`%C`は、コンテナーの名前に置き換える。
-priv fn Member.give_name(m: Member, asked: str) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.give_name(m: Member, asked: str) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let place = m.see { mut s => s.name.clone() }
     let name = std.text.replace(asked, "%C", place)
     let _ = m.order_main(Order { service: MANAGEMENT, name: "4", params: [.Id(m.aid(name)), .Place { name: place, host: m.settings.host.clone() }] })?
@@ -62,7 +62,7 @@ priv fn Member.give_name(m: Member, asked: str) -> jade.internal.jicp.Command ne
 }
 
 /// 消えたことを1度だけ知らせる。2度知らせると、同じ名前で作り直された、よそのエージェントを消してしまう。
-fn Member.bury(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.bury(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let lived = m.see { mut s =>
         let before = s.agents.len()
         s.agents.retain({ a => a != name })
@@ -71,7 +71,7 @@ fn Member.bury(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks } f
     if lived { m.report("5", name)? }
 }
 
-priv fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let _ = m.order_main(Order { service: MANAGEMENT, name: verb.clone(), params: [.Id(m.aid(name))] })?
 }
 

@@ -32,3 +32,14 @@ enum Joining {
   def startProbe(port: Int, name: String): Program =
     Program.startProbe(port, name, environment)
 }
+
+object Joining {
+
+  /** Blood のメインコンテナーを `port` で動かします。プラットフォームの名前は `net` です。エージェント `name` もそこに居ます。 */
+  def lead(
+      port: Int,
+      name: String,
+      more: Map[String, String] = Map.empty
+  ): Program =
+    Program.probe(port, name, more + ("JADE_MAIN" -> "net"))
+}

@@ -1,0 +1,54 @@
+/// メインコンテナーであり続けることと、参加したコンテナーの見張り。
+///
+/// JADEのメインコンテナーは、相手が終わるまで返らない問い合わせを1つ置く。ここでは、すぐに返る問い合わせを繰り返す。
+/// 相手の端末ごと消えても、接続が切れるのを待たずに気付ける。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.nodeMonitoring.BlockingNodeFailureMonitor).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 問い合わせの間隔。
+priv const PULSE_MS: i64 = 500
+/// 見張りの数。コンテナーを分け合うので、参加した数だけスレッドが増えることはない。
+priv const WATCHERS: u64 = 8
+
+/// 終わりを頼まれるまで、メインコンテナーを続ける。
+fn Member.reign(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    std.Log.info("leading ${m.platform()}")
+    m.joined.notify_all()
+    let shares = std.sync.Channel.new<u64>(WATCHERS)
+    defer std.sync.Channel.release(move shares)
+    scope {
+        let watches = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for i in 0..WATCHERS {
+            let _ = shares.send(i)
+            watches.push_linear(fork { m.watch(shares) })
+        }
+        loop {
+            let s = m.signals.recv() catch { std.sync.ChannelClosed {} => break }
+            if s == .Stop { break }
+        }
+        Vec.drain_with(move watches) { move t => std.tasks.Task.cancel(move t) }
+    }
+    m.gone.notify_all()
+}
+
+/// `shares`で受け取った番号の分を見張り、終わるか答えなくなったコンテナーを、名簿から外す。
+priv fn Member.watch(m: Member, shares: std.sync.Channel<u64>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let mine = shares.recv() catch { std.sync.ChannelClosed {} => return }
+    loop {
+        std.tasks.sleep(std.time.millis(PULSE_MS)) catch { std.tasks.Cancelled {} => return }
+        let guests = m.see { mut s => s.registry.guests.clone() }
+        for i in 0..guests.len() {
+            let g = guests[i]
+            // 1度の失敗は、たまたまかもしれない。
+            if i % WATCHERS == mine && !m.answers(g.node) && !m.answers(g.node) { m.part(g.node) }
+        }
+    }
+}
+
+priv fn Member.answers(m: Member, node: Node) -> bool needs { jade.wire.Wire, std.tasks.Tasks } {
+    let back: Option<Call> = try m.reach(node, Call { code: PING, object: node.id, params: [.Flag(false)] })
+    if back is .Some(c) { c.first() != .Flag(true) } else { false }
+}

@@ -1,0 +1,28 @@
+/// メインコンテナー。
+namespace jade
+
+/// 受け持つプラットフォーム。
+pub struct Platform {
+    /// 待ち受ける住所。ポートに0は使えない。ほかのコンテナーに教えるため。JADEの既定のポートは1099。
+    pub listen: std.sys.SocketAddr
+    /// ほかのコンテナーから届く、この端末の名前か住所。省くと`listen`の住所。
+    pub host: str = ""
+    /// プラットフォームの名前。エージェントの名前の`@`のあとに付く。省くと、JADEと同じく`ホスト:ポート/JADE`。
+    pub name: str = ""
+    /// 1つの返事を待つ長さ。
+    pub response_ms: u64 = 30_000
+    /// ほかのコンテナーから頼まれて作れるエージェントの種類。書き方は[[Config]]の`classes`と同じ。
+    pub classes: Vec<str> = []
+}
+
+/// メインコンテナーを作る。JADEの通常のコンテナーと、[[Container.full]]のコンテナーが参加できる。
+///
+/// だれがつないできたかは確かめないので、信用できるネットワークだけで待ち受けること。分割コンテナー
+/// （[[Container.new]]）と、予備のメインコンテナーは受け入れない。
+pub fn Container.main(p: Platform) -> Container {
+    let host = if p.host.len() > 0 { p.host.clone() } else { "${p.listen.ip()}" }
+    let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
+    let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name) }
+    assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
+}
