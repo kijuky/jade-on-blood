@@ -1,6 +1,6 @@
 [submodule "it/jade"]
 	path = it/jade
-	url = https://github.com/kijuky/jade.git
+	url = git@github.com:kijuky/jade.git
 [submodule "wiki"]
 	path = wiki
 	url = git@github.com:kijuky/jade-on-blood.wiki.git
