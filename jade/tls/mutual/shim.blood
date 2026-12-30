@@ -1,0 +1,22 @@
+/// `identity.c`と`conn.c`の関数。
+namespace jade.tls.mutual
+
+/// 中身は、C側のポインター。使うのは、このパッケージの中だけ。
+pub shareable extern service Sys {
+    priv fn identity(chain: [u8], key: [u8]) -> u64 = "jade_tls_identity"
+    priv fn identity_free(id: u64) = "jade_tls_identity_free"
+    priv fn conn(id: u64, name: [u8], address: u32, now: i64) -> u64 = "jade_tls_conn"
+    priv fn conn_free(c: u64) = "jade_tls_conn_free"
+    priv fn trust(c: u64, der: [u8]) -> i32 = "jade_tls_trust"
+    priv fn feed(c: u64, data: [u8]) -> i32 = "jade_tls_feed"
+    priv fn step(c: u64) -> i32 = "jade_tls_step"
+    priv fn read(c: u64, mut to: [u8], mut length: u64) -> i32 = "jade_tls_read"
+    priv fn write(c: u64, data: [u8]) -> i32 = "jade_tls_write"
+    priv fn shutdown(c: u64) -> i32 = "jade_tls_shutdown"
+    priv fn rekey(c: u64, both: u32) -> i32 = "jade_tls_rekey"
+    priv fn pending(c: u64) -> u64 = "jade_tls_pending"
+    priv fn take(c: u64, mut to: [u8]) -> i32 = "jade_tls_take"
+    priv fn fault(c: u64, mut code: u32) -> u32 = "jade_tls_fault"
+    priv fn chain(c: u64, index: u32, mut to: [u8]) -> u64 = "jade_tls_chain"
+    priv fn agreed(c: u64, mut suite: u16, mut group: u16, mut scheme: u16) = "jade_tls_agreed"
+}

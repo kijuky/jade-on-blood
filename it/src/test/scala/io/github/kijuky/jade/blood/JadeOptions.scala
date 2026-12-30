@@ -7,14 +7,17 @@ object JadeOptions {
   private val services =
     "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService"
 
-  /** `BEManagementService` の引数です。 */
-  def restful(port: Int): Seq[String] = {
+  /** `BEManagementService` の引数です。`needsVisitor` なら、TLS で待ち受けて、相手の証明書を求めます。 */
+  def restful(port: Int, needsVisitor: Boolean): Seq[String] = {
     val service = "jade_imtp_leap_nio_BEManagementService"
-    Seq(
-      s"-${service}_local-port",
-      port.toString,
-      s"-${service}_local-host",
-      "127.0.0.1",
+    val door =
+      if (needsVisitor)
+        Seq(s"-${service}_accept", s"ssl($port)") ++
+          Seq(s"-${service}_ssl_local-host", "127.0.0.1")
+      else
+        Seq(s"-${service}_local-port", port.toString) ++
+          Seq(s"-${service}_local-host", "127.0.0.1")
+    door ++ Seq(
       s"-${service}_serversstartwait",
       "0",
       s"-${service}_ticktime",

@@ -33,8 +33,8 @@ priv fn answer_all(c: jade.Container, name: str) needs { std.sys.Stdio } fails {
 }
 
 /// 頼まれて終わったら`true`。接続の張り方は、呼ぶ側が`provide`した[[jade.wire.Wire]]に任せる。
-priv fn join(addr: std.sys.SocketAddr, name: str) -> bool needs { jade.wire.Wire, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { jade.Ended } {
-    let c = jade.Container.new(jade.Config { addr })
+priv fn join(addr: std.sys.SocketAddr, name: str, managed: bool) -> bool needs { jade.wire.Wire, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+    let c = jade.Container.new(jade.Config { addr, managed })
     defer jade.Container.close(move c)
     scope {
         let link = fork { c.run()? }
@@ -45,14 +45,14 @@ priv fn join(addr: std.sys.SocketAddr, name: str) -> bool needs { jade.wire.Wire
     }
 }
 
-/// `HOST PORT NAME`の引数を読んで動かし、終了コードを返す。
-pub fn run() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, std.Log } {
+/// `HOST PORT NAME`の引数を読んで動かし、終了コードを返す。`managed`は[[jade.Config]]のもの。
+pub fn run(managed: bool) -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, std.Log } {
     let read: Option<(std.sys.SocketAddr, str)> = try target()
     let .Some((addr, name)) = read else {
         std.sys.Stdio.eprintln("usage: HOST PORT NAME")
         return 2
     }
-    let ok = join(addr, name) catch {
+    let ok = join(addr, name, managed) catch {
         e => {
             std.sys.Stdio.eprintln("$e")
             false

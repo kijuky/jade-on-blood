@@ -5,5 +5,5 @@ namespace echo_tcp
 
 /// [[jade.wire.Wire]]の層を選ばなければ、[[jade.wire.Tcp]]になる。
 pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
-    provide { std.tasks.PoolTasks, std.Log.Null } { echo.run() }
+    provide { std.tasks.PoolTasks, std.Log.Null } { echo.run(false) }
 }

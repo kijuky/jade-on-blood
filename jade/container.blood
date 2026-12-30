@@ -30,9 +30,11 @@ pub struct Config {
     /// つなぎ直す。休む間に届いたメッセージは、つなぎ直すまで受け取れない。返事を待つ間にも休むので、相手の返事に
     /// かかる時間より長くすること。
     ///
-    /// 設定するときは、つなぎ先を、メインコンテナーの`jade.imtp.leap.nio.BEManagementService`の口（既定のポートは
-    /// 2099）にすること。既定の口のBackEndは、休むことを受け付けない。
+    /// 設定するときは、`managed`の口につなぐこと。既定の口のBackEndは、休むことを受け付けない。
     pub drop_down_ms: Option<u64> = .None
+    /// つなぎ先が、`jade.imtp.leap.nio.BEManagementService`の口（既定のポートは2099）か。`drop_down_ms`を設定すれば、いつも
+    /// そうみなす。
+    pub managed: bool = false
     /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
     pub topics: bool = false
     /// メインコンテナーから頼まれて作れるエージェントの種類。頼まれたら[[Container.next_birth]]で受け取る。
@@ -98,6 +100,7 @@ pub fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
         max_disconnection_ms: config.max_disconnection_ms,
         response_ms: config.response_ms,
         drop_down_ms: config.drop_down_ms,
+        managed: config.managed || config.drop_down_ms is .Some(_),
         services: if config.topics { jade.internal.jicp.TOPIC_SERVICE } else { "" },
     }
 }

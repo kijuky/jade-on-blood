@@ -16,6 +16,8 @@ pub struct Settings {
     pub services: str
     /// 何も流れないまま、これだけ過ぎたら休む。
     pub drop_down_ms: Option<u64>
+    /// つなぎ先が`BEManagementService`の口か。
+    pub managed: bool
 }
 
 /// 接続が終わっていて、もう送れない。

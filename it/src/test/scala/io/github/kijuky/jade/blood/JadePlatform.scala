@@ -34,7 +34,10 @@ class JadePlatform(
         ProfileImpl(
           Boot.parseCmdLineArgs(
             (JadeOptions.main(port, outside) ++
-              JadeOptions.restful(restfulPort) ++
+              JadeOptions.restful(
+                restfulPort,
+                keys.exists(_.needsVisitor)
+              ) ++
               keys.fold(Nil)(_ => JadeOptions.secure(port))).toArray
           )
         )

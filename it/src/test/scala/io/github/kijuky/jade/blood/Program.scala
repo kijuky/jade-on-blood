@@ -129,7 +129,7 @@ object Program {
   def asker(port: Int, to: String, content: String): Program =
     asker(port, to, content, Nil, Nil)
 
-  /** [[asker]] と同じ JADE に、`keys` の鍵を持たせ、TLS で待ち受けさせます。 */
+  /** [[asker]] と同じ JADE に、`keys` の鍵を持たせ、`port` に TLS で待ち受けさせます。`keys` が相手の証明書を求めるなら、`BEManagementService` の口になります。 */
   def secureAsker(
       port: Int,
       to: String,
@@ -137,11 +137,12 @@ object Program {
       keys: KeyStore
   ): Program =
     asker(
-      port,
+      if (keys.needsVisitor) JadePlatform.freePort() else port,
       to,
       content,
       keys.properties.map((name, value) => s"-D$name=$value").toSeq,
-      JadeOptions.secure(port)
+      if (keys.needsVisitor) JadeOptions.restful(port, needsVisitor = true)
+      else JadeOptions.secure(port)
     )
 
   /** 別の JVM の、JADE の通常のコンテナーです。[[asker]] と同じエージェントが動きます。 */

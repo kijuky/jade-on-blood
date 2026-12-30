@@ -358,7 +358,33 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 ```
 
 - つなぐ側は、証明書の発行元と名前（SAN）を確かめ、合わなければつなぎません。切れてつなぎ直すときも、毎回確かめます
-- `JICPSPeer` は、つないでくる側の証明書を求めません。つなげる相手を限るなら、ほかの方法と組み合わせてください
+
+### こちらの証明書を見せる
+
+証明書を見せた相手だけを受け入れる JADE にも、つなげます。`tls.openssl` の代わりに `jade.tls.mutual` を渡し、`Config.managed` を `true` にしてください。
+
+```blood
+provide { jade.tls.mutual.Sys } {
+    let me = jade.tls.mutual.Identity.from_pem(certificate_pem, key_pem)?
+    provide { jade.tls.mutual.Live(move me), jade.tls.Secure(move name, move trusted) } {
+        // jade.Config { addr, managed: true } で Container.new して run する
+    }
+}
+```
+
+- JADE で証明書を求められるのは、`BEManagementService` の `ssl` の口だけです。`JICPSPeer` は求めません
+- 受け入れる証明書は、JADE の `javax.net.ssl.trustStore` に入れます。鍵も、信用する証明書も、JKS の形だけです
+- 証明書の PEM は、自分のものを先頭に、途中の発行元を並べます。鍵は、暗号化していない PEM です
+- 鍵が証明書と合わなければ `BadIdentity` で、つなぐ前に失敗します。JADE に断られると、`Ended.Unreachable` に、TLS の警告の番号（証明書がなければ 116、信用されなければ 46 など）が入ります
+
+```shell
+java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
+  -Djavax.net.ssl.trustStore=friends.jks -Djavax.net.ssl.trustStorePassword=... -cp ... \
+  jade.Boot -port 1099 -services "jade.core.event.NotificationService;jade.imtp.leap.nio.BEManagementService" \
+  -jade_imtp_leap_nio_BEManagementService_accept "ssl(2099)"
+
+build/echo_tls 127.0.0.1 2099 blood jade.example.com server.pem blood.pem blood.key
+```
 - 鍵を持たせない `JICPSPeer` は、今の Java が使わせない古い暗号だけで待ち受けるので、つながりません
 
 ## できること
@@ -384,7 +410,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
 | 複数の住所を持つメインコンテナー | できます。JADE と同じく、移るのは BackEnd を作るときだけです |
 | TLS（`jade.tls`） | できます。TLS 1.3 だけです |
-| FrontEnd の証明書を求める JADE への接続 | まだです |
+| FrontEnd の証明書を求める JADE への接続（`jade.tls.mutual`） | できます |
 | 接続の一時休止（`drop_down_ms`） | できます。つなぎ先は `BEManagementService` の口です |
 | 圧縮したパケット | 作っていません。JADE 4.6.0 は、送るときも受けるときも圧縮を使わないためです。届いたら、接続を保ったまま断ります |
 
@@ -401,6 +427,7 @@ FrontEnd の側からは避けられません。
 | [`jade.acl`](jade/acl) | AID と ACL メッセージ | API にも内部にも出てくる型。権限は要らない |
 | [`jade.wire`](jade/wire) | 1 本の接続と待ち受け、既定の TCP | 差し替える層が、`jade` の全体に依存しないように |
 | [`jade.tls`](jade/tls) | 接続を TLS で包む層 | 平文で使う人に、`tls` への依存と権限を求めないように |
+| [`jade.tls.mutual`](jade/tls/mutual) | こちらの証明書も見せる、OpenSSL の `tls.Tls` の層 | OpenSSL の FFI を、証明書を見せる人にだけ求めるように |
 | [`jade.java`](jade/java) | Java の直列化の読み書き | Java の相手と話さない人には要らない。権限も要らない |
 | [`jade.replica`](jade/replica) | 控えのあるエージェント | 控えとの接続の鍵を作るのに、乱数の権限が要る |
 | [`jade.acl.text`](jade/acl/text) | ACL メッセージと AID の、文字列の形 | WASM のモジュールの中でも使うので、権限を求めないように |

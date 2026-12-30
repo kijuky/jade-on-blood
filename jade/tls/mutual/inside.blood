@@ -1,0 +1,109 @@
+/// 接続の中身と、[[tls]]の値の間。
+namespace jade.tls.mutual
+
+/// C側の答え。
+const MORE: i32 = 0
+const DONE: i32 = 1
+const CLOSED: i32 = 2
+/// 1つの記録に入る、いちばん長い中身。
+const ROOM: u64 = 16384
+
+fn broken(rule: tls.Rule, at: tls.Phase) -> tls.Error { tls.Error.Protocol { rule, at } }
+
+/// `c`の中身はC側のポインター。`tls.Conn`は写せず、2つの仕事で分け合えないので、閉じたあとや同時には使われない。
+fn find(issuer: tls.Conn.Issuer, c: tls.Conn) -> u64 fails { tls.Error } {
+    let .Some((low, high)) = c.parts(issuer) else { fail broken(.InternalError, .Connected) }
+    join(low, high)
+}
+
+/// 閉じるための中身。この層の作ったものでなければ0。
+fn give_up(issuer: tls.Conn.Issuer, move c: tls.Conn) -> u64 {
+    match c.into_parts(issuer) {
+        .Ok((low, high)) => join(low, high),
+        .Err(foreign) => {
+            tls.Conn.abandon(move foreign)
+            0
+        },
+    }
+}
+
+priv fn join(low: u32, high: u32) -> u64 { high.to_u64() << 32 | low.to_u64() }
+
+/// IPの住所なら1と、そのバイト列。
+fn name_bytes(name: tls.ServerName) -> (u32, Vec<u8>) {
+    let out = std.bytes.Bytes.new()
+    match name {
+        .Dns { name: host } => return (0, std.bytes.of_str(host)),
+        .Ip4 { addr } => out.push_u32_be(addr),
+        .Ip6 { hi, lo } => {
+            out.push_u64_be(hi)
+            out.push_u64_be(lo)
+        },
+    }
+    (1, std.bytes.Bytes.into_vec(move out))
+}
+
+/// OSが「信用しない」とした証明書の一覧があれば、確かめられないので断る。
+fn trust_all(raw: u64, store: tls.TrustStore) -> bool needs { Sys } {
+    if store.has_denied() { return false }
+    for a in store.anchors() { if Sys.trust(raw, a.der) != DONE { return false } }
+    true
+}
+
+fn swallow(raw: u64, mut rx: Vec<u8>) needs { Sys } fails { tls.Error } {
+    if Sys.feed(raw, rx) != DONE { fail broken(.InternalError, .Connected) }
+    rx.clear()
+}
+
+fn flush(raw: u64, mut tx: Vec<u8>) needs { Sys } fails { tls.Error } {
+    let n = Sys.pending(raw)
+    if n == 0 { return }
+    let from = tx.len()
+    tx.resize_u8(from + n, 0)
+    if Sys.take(raw, mut tx.slice_mut(from, from + n)) != DONE { fail broken(.InternalError, .Connected) }
+}
+
+fn why(raw: u64, at: tls.Phase) -> tls.Error needs { Sys } {
+    let code: u32 = 0
+    match Sys.fault(raw, mut code) {
+        1 => .Cert { fault: fault_of(code), depth: 0 },
+        2 => .Alert { code: code.to_u8(), at },
+        _ => broken(.InternalError, at),
+    }
+}
+
+/// `X509_V_ERR_*`の番号。
+priv fn fault_of(code: u32) -> tls.CertError {
+    match code {
+        2 | 18 | 19 | 20 | 21 => .UnknownIssuer,
+        7 => .BadSignature,
+        9 => .NotYetValid,
+        10 => .Expired,
+        22 => .ChainTooDeep,
+        24 | 79 => .NotCa,
+        25 => .PathLenExceeded,
+        26 => .ExtendedKeyUsage,
+        32 => .KeyUsage,
+        34 => .UnknownCriticalExtension,
+        47 | 48 => .NameConstraints,
+        62 | 64 => .NameMismatch,
+        66 | 67 => .UnsupportedKey,
+        68 => .UnsupportedSignature,
+        _ => .BadEncoding,
+    }
+}
+
+/// つながった相手のこと。
+fn describe(raw: u64) -> tls.PeerInfo needs { Sys } fails { tls.Error } {
+    let (suite, group, scheme): (u16, u16, u16) = (0, 0, 0)
+    Sys.agreed(raw, mut suite, mut group, mut scheme)
+    let (.Some(suite), .Some(group), .Some(scheme)) = (tls.CipherSuite.from_code(suite), tls.Group.from_code(group), tls.SigScheme.from_code(scheme)) else { fail broken(.InternalError, .Finished) }
+    let none: Vec<u8> = []
+    let leaf = Vec.filled(Sys.chain(raw, 0, mut none), 0u8)
+    let _ = Sys.chain(raw, 0, mut leaf)
+    let cert = tls.Cert.parse(leaf) catch { _ => fail broken(.Decode, .Certificate) }
+    // 最後の1枚は、信用する証明書そのもの。
+    let length: u8 = 1
+    while Sys.chain(raw, length.to_u32() + 1, mut none) > 0 && length < 255 { length += 1 }
+    tls.PeerInfo { suite, group, scheme, alpn: .None, chain_len: length, not_after: cert.not_after }
+}

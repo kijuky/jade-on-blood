@@ -1,27 +1,35 @@
 /// `echo`と同じエージェントを、TLSで包んだ接続で動かす。違うのは`provide`する層だけ。
 ///
-///     echo_tls HOST PORT NAME SERVER-NAME CERTIFICATES.pem
+///     echo_tls HOST PORT NAME SERVER-NAME CERTIFICATES.pem [MINE.pem KEY.pem]
 ///
 /// `SERVER-NAME`は、JADEの証明書のSAN（別名）に載っている名前。`CERTIFICATES.pem`は信用する証明書。
+/// `MINE.pem`と`KEY.pem`は、こちらの証明書とその鍵。
+/// 渡すのは、証明書を求める、JADEの`BEManagementService`の口につなぐとき。
 namespace echo_tls
 
 priv const PEM_MAX: u64 = 1024 * 1024
 
 priv fn argument(i: u64) -> str needs { std.sys.Env } { std.sys.Env.arg(i) ?? "" }
 
+priv fn read(i: u64) -> std.bytes.Bytes needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read_regular_bounded(argument(i), PEM_MAX)? }
+
 pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random } {
     try {
         let name = tls.ServerName.parse(argument(3))?
-        let trusted = tls.TrustStore.from_pem(std.sys.Fs.read_regular_bounded(argument(4), PEM_MAX)?.view_of())?
-        provide {
-            std.tasks.PoolTasks,
-            std.Log.Null,
-            tls.openssl.Sys,
-            tls.openssl.Live,
-            jade.tls.Secure(move name, move trusted),
-        } { echo.run() }
+        let trusted = tls.TrustStore.from_pem(read(4)?)?
+        provide { std.tasks.PoolTasks, std.Log.Null } {
+            if argument(5) == "" {
+                provide { tls.openssl.Sys, tls.openssl.Live, jade.tls.Secure(move name, move trusted) } { echo.run(false) }
+            } else {
+                provide { jade.tls.mutual.Sys } {
+                    let me = jade.tls.mutual.Identity.from_pem(read(5)?, read(6)?)?
+                    provide { jade.tls.mutual.Live(move me), jade.tls.Secure(move name, move trusted) } { echo.run(true) }
+                }
+            }
+        }
     } catch {
         tls.BadServerName {} => complain("SERVER-NAME is not a host name"),
+        jade.tls.mutual.BadIdentity {} => complain("MINE.pem and KEY.pem are not a certificate and its key"),
         std.sys.IoError { kind, path } => complain("cannot read $path: $kind"),
         tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } => complain("CERTIFICATES.pem has no certificate"),
     }

@@ -1,0 +1,109 @@
+/// こちらの証明書も見せる、[[tls.Tls]]の層。
+///
+/// ```
+/// provide { jade.tls.mutual.Sys } {
+///     let me = jade.tls.mutual.Identity.from_pem(certificates, key)?
+///     provide { jade.tls.mutual.Live(move me), jade.tls.Secure(move name, move trusted) } { .. }
+/// }
+/// ```
+namespace jade.tls.mutual
+
+/// 見せる証明書と鍵。
+pub struct Identity {
+    priv chain: Vec<u8>
+    priv key: Vec<u8>
+}
+
+/// 証明書か鍵が読めないか、2つが合わない。
+@derive(std.Eq, std.Show, Copy)
+pub struct BadIdentity {}
+
+/// `chain`は、自分の証明書を先頭に、途中の発行元を並べたもの。`key`は、暗号化していないPEMの鍵。
+pub fn Identity.from_pem(chain: [u8], key: [u8]) -> Identity needs { Sys } fails { BadIdentity } {
+    let raw = Sys.identity(chain, key)
+    if raw == 0 { fail BadIdentity {} }
+    Sys.identity_free(raw)
+    Identity { chain: std.slice.to_vec(chain), key: std.slice.to_vec(key) }
+}
+
+/// 使えるのはTLS 1.3だけ。相手が証明書を求めなければ、見せずにつなぐ。
+///
+/// `alpn`と`sig_schemes`は選べない。何か渡されたら断る。
+pub layer Live(move id: Identity): tls.Tls needs { Sys } {
+    let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
+    let own: u64 = hold(id)
+    defer release(own)
+
+    fn open_client(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, alpn: [str], sig_schemes: [tls.SigScheme], _seed: [u8; 32], now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+        if alpn.len > 0 || sig_schemes.len > 0 { fail broken(.IllegalParameter, .ClientHello) }
+        let (address, bytes) = name_bytes(name)
+        let raw = Sys.conn(own, bytes, address, now.ns / 1_000_000_000)
+        if raw == 0 { fail broken(.IllegalParameter, .ClientHello) }
+        // 断る証明書の一覧は、ここでは確かめられない。
+        if !std.sync.Shared.with(roots, { store => trust_all(raw, store) }) {
+            Sys.conn_free(raw)
+            fail broken(.InternalError, .ClientHello)
+        }
+        tls.Conn.mint(issuer, (raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32())
+    }
+
+    fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } {
+        let raw = find(issuer, c)?
+        swallow(raw, mut rx)?
+        let done = Sys.step(raw)
+        flush(raw, mut tx)?
+        if done == MORE { return .NeedMore }
+        if done != DONE { fail why(raw, .Certificate) }
+        .Established { peer: describe(raw)? }
+    }
+
+    fn open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>) -> tls.Opened fails { tls.Error } {
+        let raw = find(issuer, c)?
+        swallow(raw, mut rx)?
+        let from = plain.len()
+        plain.resize_u8(from + ROOM, 0)
+        let got: u64 = 0
+        let done = Sys.read(raw, mut plain.slice_mut(from, from + ROOM), mut got)
+        plain.truncate_zeroize(from + if done == DONE { got } else { 0 })
+        flush(raw, mut tx)?
+        match done {
+            DONE => .Data,
+            MORE => .NeedMore,
+            CLOSED => .PeerClosed,
+            _ => fail why(raw, .Connected),
+        }
+    }
+
+    fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } {
+        let raw = find(issuer, c)?
+        if Sys.write(raw, head) != DONE || Sys.write(raw, body) != DONE { fail why(raw, .Connected) }
+        flush(raw, mut tx)?
+    }
+
+    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut tx: Vec<u8>) fails { tls.Error } {
+        let raw = find(issuer, c)?
+        if Sys.rekey(raw, if request is .Requested { 1 } else { 0 }) != DONE { fail why(raw, .Connected) }
+        flush(raw, mut tx)?
+    }
+
+    fn is_alive(c: tls.Conn) -> bool { c.parts(issuer) is .Some(_) }
+
+    fn peer_closed(_c: tls.Conn) -> bool { false }
+
+    fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool {
+        let raw = give_up(issuer, move c)
+        if raw == 0 { return false }
+        let told: Option<()> = if Sys.shutdown(raw) == DONE { try flush(raw, mut tx) } else { .None }
+        Sys.conn_free(raw)
+        told is .Some(_)
+    }
+
+    fn close(move c: tls.Conn) {
+        let raw = give_up(issuer, move c)
+        if raw != 0 { Sys.conn_free(raw) }
+    }
+}
+
+priv fn hold(id: Identity) -> u64 needs { Sys } { Sys.identity(id.chain, id.key) }
+
+priv fn release(own: u64) needs { Sys } { Sys.identity_free(own) }

@@ -111,8 +111,8 @@ priv fn Link.create_anywhere(l: Link, session: u8) -> jade.wire.Conn needs { jad
 priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
     let max = l.settings.max_disconnection_ms
     let alive = l.settings.keep_alive_ms
-    // 休むことを受け付けるのは、`BEManagementService`の動かすBackEndだけ。
-    let class = if l.settings.drop_down_ms is .Some(_) { "jade.imtp.leap.nio.NIOBEDispatcher" } else { "jade.imtp.leap.JICP.BIBEDispatcher" }
+    // 口によって、動かせるBackEndが違う。
+    let class = if l.settings.managed { "jade.imtp.leap.nio.NIOBEDispatcher" } else { "jade.imtp.leap.JICP.BIBEDispatcher" }
     let props = "mediator-class=$class#max-disconnection-time=$max#keep-alive-time=$alive#"
     if l.settings.services.len() > 0 { props.push("be-required-services=${l.settings.services}#") }
     l.session.with { mut s =>
