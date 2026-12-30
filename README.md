@@ -20,7 +20,7 @@ Package {
         Dep { name: "jade.acl", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/acl" }, caps: [] }
         Dep { name: "jade.wire", source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", branch: "main", path: "jade/wire" }, caps: [.Net] }
     ]
-    grants: [Grant { via: ["jade", "jade.internal"], caps: [.Net, .Clock, .Scheduler] }]
+    grants: [Grant { via: ["jade", "jade.internal"], source: .Git { url: "https://github.com/kijuky/jade-on-blood.git", path: "jade/internal" }, caps: [.Net, .Clock, .Scheduler] }]
 }
 ```
 
