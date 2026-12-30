@@ -1,0 +1,42 @@
+/// 予備のメインコンテナーに名簿を写すときの、値の並び。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.DeliverableDataOutputStream).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+fn put_ids(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+    out.push_u32_be(xs.len().to_u32())
+    for x in xs {
+        jade.internal.bytes.put_bool(mut out, true)
+        jade.internal.jicp.put_aid(x, mut out)?
+    }
+}
+
+fn put_places(mut out: std.bytes.Bytes, xs: Vec<(str, str)>) fails { jade.acl.Bad } {
+    out.push_u32_be(xs.len().to_u32())
+    for (name, host) in xs {
+        jade.internal.bytes.put_bool(mut out, true)
+        put_pair(mut out, name, host)?
+    }
+}
+
+/// 2つの並びは、同じ番号のものどうしが組になる。だから、ないものも、空の名前で残す。
+fn get_ids(mut r: std.bytes.Reader) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
+    let out: Vec<jade.acl.Aid> = []
+    for _i in 0..get_count(mut r)? { out.push(if jade.internal.bytes.get_bool(mut r)? { jade.internal.jicp.get_aid(mut r)? } else { jade.acl.Aid.of("") }) }
+    out
+}
+
+fn get_places(mut r: std.bytes.Reader) -> Vec<(str, str)> fails { jade.acl.Bad } {
+    let out: Vec<(str, str)> = []
+    for _i in 0..get_count(mut r)? {
+        if !jade.internal.bytes.get_bool(mut r)? {
+            out.push(("", ""))
+            continue
+        }
+        let name = jade.internal.bytes.get_utf(mut r)?
+        out.push((name, jade.internal.bytes.get_utf(mut r)?))
+    }
+    out
+}

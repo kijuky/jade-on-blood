@@ -8,12 +8,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 予備のメインコンテナーが名乗るサービス。
-priv const REPLICATION: str = "jade.core.replication.MainReplication"
-priv const SERVICE_EXCEPTION: str = "jade.core.ServiceException"
-
-/// 自分の動かすサービス。
-priv fn is_mine(service: str) -> bool { service == MANAGEMENT || service == MESSAGING || service == TOPICS || service == MOBILITY }
+const SERVICE_EXCEPTION: str = "jade.core.ServiceException"
 
 priv fn slice(service: str, node: Node) -> Value { .Slice { proxy: "${service}Proxy", node: .Some(node.clone()) } }
 
@@ -29,6 +24,7 @@ priv fn Member.tell_all(m: Member, guests: Vec<Guest>, o: Order) needs { jade.wi
 
 /// プラットフォームの管理への命令。
 fn Member.govern(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    if !m.is_main() { return m.copy_platform(call) }
     let first = text_of(call.params, 0)
     let second = text_of(call.params, 1)
     match call.code {
@@ -38,69 +34,108 @@ fn Member.govern(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.task
             if call.first() is .Newcomer { node, .. } { m.part(node) }
             ok(.Null)
         },
-        ADD_SLICE => {
-            if call.params.len() > 1 && call.params[0] is .Service { name } && call.params[1] is .Newcomer { node, .. } { m.offer(node.name, name, true) }
+        ADD_SLICE | REMOVE_SLICE => {
+            m.change_slice(call)
             ok(.Null)
         },
-        REMOVE_SLICE => {
-            m.offer(second, first, false)
+        ADD_REPLICA => {
+            if call.params.len() > 1 && call.params[1] == .Flag(true) { return ok(.Null) }
+            let addr = address_of(first) catch { jade.wire.Broken { what } => return failure(SERVICE_EXCEPTION, "bad address of a backup: $what") }
+            m.enroll(Replica { url: first, addr })
             ok(.Null)
         },
         FIND_SLICE => {
-            if second == MAIN || second == MAIN_NAME { return ok(if is_mine(first) { slice(first, m.node(MAIN_NAME)) } else { .Null }) }
+            let own = m.name()
+            if second == MAIN || second == own { return ok(if is_mine(first) { slice(first, m.node(own)) } else { .Null }) }
             let found = m.see { mut s => s.registry.serving(first).filter({ g => g.node.name == second }) }
             ok(if found.len() > 0 { slice(first, found[0].node) } else { .Null })
         },
         FIND_ALL_SLICES => {
-            let out: Vec<Value> = if is_mine(first) { [slice(first, m.node(MAIN_NAME))] } else { [] }
+            let out: Vec<Value> = if is_mine(first) { [slice(first, m.node(m.name()))] } else { [] }
             for g in m.see({ mut s => s.registry.serving(first) }) { out.push(slice(first, g.node)) }
             ok(.Many(out))
         },
-        PING_MANAGER => ok(.Null),
+        // 代わったあとに、JADEのコンテナーが、こちらの見張りを頼んでくる。
+        ADOPT | PING_MANAGER | REMOVE_REPLICA => ok(.Null),
         code => failure(SERVICE_EXCEPTION, "platform command $code is not supported by jade-on-blood"),
     }
 }
 
-priv fn Member.offer(m: Member, container: str, service: str, on: bool) {
-    m.see { mut s =>
+/// コンテナーの動かすサービスの増減。
+fn Member.change_slice(m: Member, call: Call) {
+    let on = call.code == ADD_SLICE
+    let (service, container) = if on {
+        if call.params.len() < 2 { return }
+        let .Service { name } = call.params[0] else { return }
+        let .Newcomer { node, .. } = call.params[1] else { return }
+        (name.clone(), node.name.clone())
+    } else { (text_of(call.params, 0), text_of(call.params, 1)) }
+    let params = call.params.clone()
+    if params.len() > 2 { params[2] = .Flag(true) }
+    m.announce { mut s =>
         for g in mut s.registry.guests {
             if g.node.name != container { continue }
             g.services.retain({ x => x != service })
             if on { g.services.push(service.clone()) }
         }
+        [.Manager { code: call.code, params: params.clone() }]
     }
 }
 
 /// コンテナーを加える。返事をする前に、ほかのプラットフォームへの口と、トピックの購読を教える。
 priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     if params.len() < 2 { return failure(SERVICE_EXCEPTION, "no container to add") }
-    let .Newcomer { node, host } = params[0] else { return failure(SERVICE_EXCEPTION, "no container to add") }
-    let services: Vec<str> = []
-    if params[1] is .Many(xs) { for x in xs { if x is .Service { name } { services.push(name.clone()) } } }
-    if services.any({ s => s == REPLICATION }) { return failure(SERVICE_EXCEPTION, "backup main containers are not supported by jade-on-blood") }
-    let guest = Guest { node: node.clone(), host: host.clone(), services }
-    let (name, routes, subscriptions) = m.see { mut s => (s.registry.admit(guest), s.routes.clone(), s.subscriptions.clone()) }
-    guest.node.name = name.clone()
-    std.Log.info("container $name joined")
-    for r in routes { m.tell_all([guest.clone()], Order { service: MESSAGING, name: "8", params: [.Mtp(r.mtp.clone()), .Text(r.container.clone())] }) }
-    if guest.services.any({ s => s == TOPICS }) {
-        for x in subscriptions { m.tell_all([guest.clone()], topic_order("R", x)) }
+    let .Newcomer { node, host, chief } = params[0] else { return failure(SERVICE_EXCEPTION, "no container to add") }
+    // JADEの予備に参加したコンテナーと、その予備自身は、もう名前が決まっている。
+    let settled = params.len() > 2 && params[2] == .Flag(true)
+    let guest = Guest { node: node.clone(), host: host.clone(), services: services_of(params) }
+    m.tell_ring { mut s =>
+        if settled { s.registry.keep(guest) } else { guest.node.name = s.registry.admit(guest, s.name) }
+        let others: Vec<Replica> = []
+        for r in mut s.ring.behind {
+            if guest.serves(REPLICATION) && guest.node.spots.any({ x => url_of(x) == r.url }) {
+                r.node = .Some(guest.node.clone())
+                r.chief = chief
+            } else { others.push(r.clone()) }
+        }
+        if settled { [] } else { [(others, [arrival(guest)])] }
     }
-    ok(.Text(name))
+    std.Log.info("container ${guest.node.name} joined")
+    if !settled || chief { m.acquaint(guest) }
+    ok(.Text(guest.node.name))
+}
+
+/// 新しいコンテナーに、ほかのプラットフォームへの口と、トピックの購読を教える。
+priv fn Member.acquaint(m: Member, guest: Guest) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let (routes, subscriptions) = m.see { mut s => (s.routes.clone(), s.subscriptions.clone()) }
+    for r in routes { m.tell_all([guest.clone()], Order { service: MESSAGING, name: "8", params: [.Mtp(r.mtp.clone()), .Text(r.container.clone())] }) }
+    if guest.serves(TOPICS) { for x in subscriptions { m.tell_all([guest.clone()], topic_order("R", x)) } }
 }
 
 priv fn topic_order(verb: str, x: Subscription) -> Order { Order { service: TOPICS, name: verb.clone(), params: [.Id(x.agent.clone()), .Id(jade.acl.Aid.of("${x.topic}@TOPIC_"))] } }
 
 /// コンテナーを外し、そこにいたエージェントと、そこにあった口を片づける。
 fn Member.part(m: Member, node: Node) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
-    let .Some(gone) = m.see({ mut s => s.registry.dismiss(node.name, node.id) }) else { return }
+    let found: Option<Replica> = m.see { mut s => s.ring.behind.find({ r => if r.node is .Some(n) { n.id == node.id && n.name == node.name } else { false } }) }
+    if found is .Some(r) { m.strike(r.url) }
+    let left: Option<Vec<str>> = .None
+    m.announce { mut s =>
+        let .Some(guest) = s.registry.guest(node.name) else { return [] }
+        let .Some(gone) = s.registry.dismiss(node.name, node.id) else { return [] }
+        let notices: Vec<Notice> = []
+        for x in gone { notices.push(m.death(s, x)) }
+        notices.push(departure(guest))
+        left = .Some(gone)
+        notices
+    }
+    let .Some(gone) = left else { return }
     std.Log.info("container ${node.name} left")
     for name in gone { m.unsubscribe(name) }
     for r in m.see({ mut s => s.routes.filter({ r => r.container == node.name }) }) { m.redirect(r, false) }
 }
 
 /// 終わったエージェントの購読は、JADEと同じく、メインコンテナーが全部のコンテナーから消す。
-priv fn Member.unsubscribe(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.unsubscribe(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let (old, guests) = m.see { mut s =>
         let old = s.subscriptions.filter({ x => x.agent.local_name() == name })
         s.subscriptions.retain({ x => x.agent.local_name() != name })
@@ -110,12 +145,12 @@ priv fn Member.unsubscribe(m: Member, name: str) needs { jade.wire.Wire, std.tas
 }
 
 /// ほかのプラットフォームへの口の増減を、ほかのコンテナーに知らせる。
-priv fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
-    let guests = m.see { mut s =>
-        s.routes.retain({ r => r != route })
-        if on { s.routes.push(route.clone()) }
-        s.registry.guests.filter({ g => g.node.name != route.container })
+fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    m.announce { mut s =>
+        s.set_route(route, on)
+        [m.opening(s, route, on)]
     }
+    let guests = m.see { mut s => s.registry.guests.filter({ g => g.node.name != route.container }) }
     m.tell_all(guests, Order { service: MESSAGING, name: if on { "8" } else { "9" }, params: [.Mtp(route.mtp.clone()), .Text(route.container.clone())] })
 }
 
@@ -134,12 +169,18 @@ priv fn Member.rule_agent(m: Member, o: Order, name: str, place: str) -> Option<
     match o.name {
         "4" => .Some(m.house(name, place)?),
         "5" => {
-            m.see { mut s => s.registry.forget(name) }
+            m.announce { mut s =>
+                s.registry.forget(name)
+                [m.death(s, name)]
+            }
             m.unsubscribe(name)
             .Some(.Null)
         },
         "6" | "7" => {
-            m.see { mut s => s.registry.suspend(name, o.name == "6") }
+            m.announce { mut s =>
+                s.registry.suspend(name, o.name == "6")
+                [m.rest(s, name, o.name == "6")]
+            }
             .Some(.Null)
         },
         _ => .None,

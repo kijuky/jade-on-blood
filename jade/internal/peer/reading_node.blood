@@ -14,15 +14,18 @@ fn get_spot(mut r: std.bytes.Reader) -> Spot fails { jade.acl.Bad } {
     Spot { host, port: port.to_u16() }
 }
 
-fn get_node(mut r: std.bytes.Reader, depth: u64) -> Node fails { jade.acl.Bad } {
+fn get_node(mut r: std.bytes.Reader, depth: u64) -> Node fails { jade.acl.Bad } { get_node_as(mut r, depth)?.0 }
+
+/// 2つ目は、プラットフォームの管理も兼ねるか。
+priv fn get_node_as(mut r: std.bytes.Reader, depth: u64) -> (Node, bool) fails { jade.acl.Bad } {
     let name = get_text(mut r)?
-    let _ = jade.internal.bytes.get_bool(mut r)?
+    let chief = jade.internal.bytes.get_bool(mut r)?
     let _ = jade.internal.bytes.get_utf(mut r)?
     let id = jade.internal.bytes.get_u32(mut r)?
     let platform = get_text(mut r)?
     let spots: Vec<Spot> = []
     for x in get_values(mut r, depth + 1)? { if x is .Spot(s) { spots.push(s.clone()) } }
-    Node { name, id, platform, spots }
+    (Node { name, id, platform, spots }, chief)
 }
 
 fn get_some_node(mut r: std.bytes.Reader, depth: u64) -> Option<Node> fails { jade.acl.Bad } {
@@ -30,7 +33,7 @@ fn get_some_node(mut r: std.bytes.Reader, depth: u64) -> Option<Node> fails { ja
 }
 
 fn get_newcomer(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad } {
-    let node = get_node(mut r, depth)?
+    let (node, chief) = get_node_as(mut r, depth)?
     let host = ""
     if jade.internal.bytes.get_bool(mut r)? {
         let _ = jade.internal.bytes.get_utf(mut r)?
@@ -41,5 +44,5 @@ fn get_newcomer(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.B
     let _ = get_text(mut r)?
     // 合言葉、役、持ち主、その証明。JADEと同じく、確かめる仕組みがなければ見ない。
     for _i in 0..4 { let _ = get_value(mut r, depth + 1)? }
-    .Newcomer { node, host }
+    .Newcomer { node, host, chief }
 }

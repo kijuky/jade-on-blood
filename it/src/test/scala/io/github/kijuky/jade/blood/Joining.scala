@@ -41,5 +41,10 @@ object Joining {
       name: String,
       more: Map[String, String] = Map.empty
   ): Program =
-    Program.probe(port, name, more + ("JADE_MAIN" -> "net"))
+    Program.probe(port, name, main(more))
+
+  def startLead(port: Int, name: String, more: Map[String, String]): Program =
+    Program.startProbe(port, name, main(more))
+
+  private def main(more: Map[String, String]) = more + ("JADE_MAIN" -> "net")
 }

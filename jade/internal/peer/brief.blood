@@ -1,0 +1,80 @@
+/// メインコンテナーが、予備に伝えること。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationSlice, jade.core.PlatformManagerImpl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// このコンテナーの動かすサービス。
+priv const MINE: [str; 5] = [MANAGEMENT, MESSAGING, TOPICS, MOBILITY, REPLICATION]
+
+fn is_mine(service: str) -> bool { MINE.any({ s => s == service }) }
+
+/// 自分自身を、参加しているコンテナーとして表したもの。
+fn Member.self_portrait(m: Member, s: State) -> Guest {
+    let services: Vec<str> = []
+    for x in MINE { services.push(x.clone()) }
+    Guest { node: m.node_as(s.name, s.id, s.platform), host: m.settings.host.clone(), services }
+}
+
+/// ほかのコンテナーから見た、`name`のいる端末。
+priv fn Member.place(m: Member, s: State, name: str) -> (str, str) {
+    (name.clone(), if s.registry.guest(name) is .Some(g) { g.host } else { m.settings.host.clone() })
+}
+
+fn Member.at(m: Member, s: State, name: str) -> Value {
+    let (at, host) = m.place(s, name)
+    .Place { name: at, host }
+}
+
+/// コンテナーの参加。
+fn arrival(g: Guest) -> Notice {
+    let services: Vec<Value> = []
+    for x in g.services { services.push(.Service { name: x.clone() }) }
+    .Manager { code: ADD_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false }, .Many(services), .Flag(true)] }
+}
+
+fn departure(g: Guest) -> Notice {
+    .Manager { code: REMOVE_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false }, .Flag(true)] }
+}
+
+fn Member.birth(m: Member, s: State, name: str, container: str) -> Notice { .Copy { name: "6", params: [.Id(s.aid(name)), m.at(s, container)] } }
+
+fn Member.death(m: Member, s: State, name: str) -> Notice { .Copy { name: "7", params: [.Id(s.aid(name))] } }
+
+fn Member.rest(m: Member, s: State, name: str, on: bool) -> Notice { .Copy { name: if on { "8" } else { "9" }, params: [.Id(s.aid(name))] } }
+
+fn Member.opening(m: Member, s: State, r: Route, on: bool) -> Notice { .Copy { name: if on { "10" } else { "11" }, params: [.Mtp(r.mtp.clone()), m.at(s, r.container)] } }
+
+/// 加わる予備に、これまでのコンテナーと、ほかの予備を教える。ほかの予備にも、加わることを教える。
+fn Member.enroll(m: Member, r: Replica) needs { std.Log } {
+    // 起動し直した予備は、同じ住所で加わり直す。
+    m.strike(r.url)
+    m.tell_ring { mut s =>
+        let others = s.ring.behind.clone()
+        s.ring.behind.push(r.clone())
+        let past: Vec<Notice> = [arrival(m.self_portrait(s))]
+        for g in s.registry.guests { past.push(arrival(g)) }
+        for x in others { past.push(.Manager { code: ADD_REPLICA, params: [.Text(x.url.clone()), .Flag(true)] }) }
+        [([r.clone()], past), (others, [.Manager { code: ADD_REPLICA, params: [.Text(r.url.clone()), .Flag(true)] }])]
+    }
+    std.Log.info("a backup at ${r.url} is joining")
+}
+
+/// 加わり終えた予備に、だれがどこにいるかを教える。ここから、変わるたびに伝わる。
+fn Member.brief(m: Member, url: str) {
+    m.tell_ring { mut s =>
+        let .Some(at) = s.ring.place(url) else { return [] }
+        let notices: Vec<Notice> = []
+        for r in s.routes { notices.push(m.opening(s, r, true)) }
+        let ids: Vec<jade.acl.Aid> = []
+        let places: Vec<(str, str)> = []
+        for x in s.registry.residents.values_view() {
+            ids.push(s.aid(x.name))
+            places.push(m.place(s, x.container))
+        }
+        notices.push(.Copy { name: "5", params: [.Ids(ids), .Places(places)] })
+        for x in s.registry.residents.values_view() { if x.suspended { notices.push(m.rest(s, x.name, true)) } }
+        [([s.ring.behind[at].clone()], notices)]
+    }
+}

@@ -15,8 +15,10 @@ pub struct Settings {
     pub host: str
     /// 名乗る名前。空なら、メインコンテナーが決める。
     pub name: str
-    /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーになる。
+    /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーか、その予備になる。
     pub platform: Option<str>
+    /// ほかのメインコンテナー。動いているものがあれば、その予備になる。
+    pub rivals: Vec<std.sys.SocketAddr> = []
     /// ほかのコンテナーへの命令を圧縮するか。
     pub squeeze: bool = false
     /// ほかのプラットフォームへの、HTTPの口。
@@ -32,6 +34,8 @@ enum Signal {
     Doubt,
     /// `dead`のメインコンテナーはもう使えない。代わりは`now`。同じなら、起動し直したもの。
     Succeeded { dead: str, now: str },
+    /// 知らないうちに、`now`が代わりを務めていた。
+    Deposed { now: std.sys.SocketAddr },
 }
 
 /// 頼みごとと、その返事の入れ先。
@@ -63,12 +67,18 @@ struct State {
     known: Map<str, Node>
     routes: Vec<Route> = []
     subscriptions: Vec<Subscription> = []
-    /// メインコンテナーのときだけ使う。
+    /// メインコンテナーを務めているか。
+    reigning: bool = false
+    /// メインコンテナーか、その予備のときだけ使う。
     registry: Registry
+    ring: Ring
 }
 
-/// メインコンテナーに、はじめからいるエージェント。
+/// メインコンテナーを務める間だけいるエージェント。
 pub const OFFICES: [str; 2] = ["ams", "df"]
+/// `OFFICES`を、置くように、また、片づけるように頼む。
+pub const OPEN_OFFICES: u8 = 240
+pub const CLOSE_OFFICES: u8 = 241
 
 /// 使い終えたら[[Member.close]]する。
 pub struct Member {
@@ -79,6 +89,8 @@ pub struct Member {
     asks: std.sync.Channel<Ask>
     /// 自分のコンテナーからの頼み。
     errands: std.sync.Channel<Ask>
+    /// 予備への知らせ。
+    news: std.sync.Channel<News>
     /// 参加できた、または、もう参加できない知らせ。
     joined: std.sync.WaitFlag
     /// 参加をやめた知らせ。待たせていた生存の確認に答える。
@@ -86,26 +98,25 @@ pub struct Member {
 }
 
 pub fn Member.new(settings: Settings) -> Member {
-    let platform = if settings.platform is .Some(p) { p.clone() } else { "" }
-    let registry = Registry.new()
-    if settings.platform is .Some(_) { for name in OFFICES { let _ = registry.settle(name, MAIN_NAME) } }
     Member {
         settings: settings.clone(),
-        state: Mutex.new(State { mains: settings.link.addrs.clone(), known: Map.new(), platform, registry }),
+        state: Mutex.new(State { mains: settings.link.addrs.clone(), known: Map.new(), registry: Registry.new(), ring: Ring {} }),
         signals: std.sync.Channel.new<Signal>(0),
         asks: std.sync.Channel.new<Ask>(0),
         errands: std.sync.Channel.new<Ask>(0),
+        news: std.sync.Channel.new<News>(0),
         joined: std.sync.WaitFlag.new(),
         gone: std.sync.WaitFlag.new(),
     }
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move errands) { move a => drop_ask(move a) }
+    std.sync.Channel.close_drain(move news) { move n => drop_news(move n) }
     std.sync.WaitFlag.close(move joined)
     std.sync.WaitFlag.close(move gone)
 }
@@ -117,7 +128,14 @@ fn drop_ask(move a: Ask) {
 
 fn Member.see<R>(m: Member, f: |mut State| -> R from { f }) -> R { m.state.with(f) }
 
-pub fn Member.is_main(m: Member) -> bool { m.settings.platform is .Some(_) }
+/// メインコンテナーか、その予備か。
+pub fn Member.is_office(m: Member) -> bool { m.settings.platform is .Some(_) }
+
+/// 今、メインコンテナーを務めているか。
+fn Member.is_main(m: Member) -> bool { m.see { mut s => s.reigning } }
+
+/// 今の、コンテナーとしての名前。
+pub fn Member.name(m: Member) -> str { m.see { mut s => s.name.clone() } }
 
 fn Member.id(m: Member) -> u32 { m.see { mut s => s.id } }
 
@@ -132,12 +150,16 @@ pub fn Member.platform(m: Member) -> str { m.see { mut s => s.platform.clone() }
 
 /// ほかのプラットフォームから届く住所。
 pub fn Member.addresses(m: Member) -> Vec<str> {
-    m.see { mut s =>
-        let out: Vec<str> = []
-        for r in s.routes { for a in r.mtp.addresses { if !out.any({ x => x == a }) { out.push(a.clone()) } } }
-        out
-    }
+    m.see { mut s => s.addresses() }
 }
+
+priv fn State.addresses(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.routes { for a in r.mtp.addresses { if !out.any({ x => x == a }) { out.push(a.clone()) } } }
+    out
+}
+
+fn State.aid(s: State, name: str) -> jade.acl.Aid { jade.acl.Aid { name: "$name@${s.platform}", addresses: s.addresses() } }
 
 /// 参加できるまで待つ。もう参加できなければ`Closed`。
 pub fn Member.wait(m: Member) fails { jade.internal.jicp.Closed } {

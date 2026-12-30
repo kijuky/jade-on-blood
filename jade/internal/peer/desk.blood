@@ -70,7 +70,7 @@ priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.
     }
     let done = try {
         let call = Call.decode(p.data ?? [])?
-        if call.object == m.id() { m.serve(call)? } else if call.object == 0 && m.is_main() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
+        if call.object == m.id() { m.serve(call)? } else if call.object == 0 && m.is_office() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
     } catch {
         jade.acl.Bad { what } => {
             std.Log.warn("refused a command: $what")

@@ -9,6 +9,8 @@ namespace jade.internal.peer
 @derive(std.Eq)
 struct Guest { node: Node, host: str, services: Vec<str> }
 
+fn Guest.serves(g: Guest, service: str) -> bool { g.services.any({ s => s == service }) }
+
 /// どこかのコンテナーにいるエージェント。
 @derive(std.Eq)
 pub struct Resident { pub name: str, pub container: str, pub suspended: bool = false }
@@ -29,16 +31,17 @@ fn Registry.guest(r: Registry, name: str) -> Option<Guest> {
 }
 
 /// `service`の動いているコンテナー。
-fn Registry.serving(r: Registry, service: str) -> Vec<Guest> { r.guests.filter({ g => g.services.any({ s => s == service }) }) }
+fn Registry.serving(r: Registry, service: str) -> Vec<Guest> { r.guests.filter({ g => g.serves(service) }) }
 
-/// 加えて、決めた名前を返す。希望の名前が空いていなければ、番号を付ける。前の番号は、使い回さない。
-fn Registry.admit(mut r: Registry, guest: Guest) -> str {
+/// 加えて、決めた名前を返す。`own`は、このメインコンテナーの名前。希望の名前が空いていなければ、番号を付ける。前の番号は、使い回さない。
+fn Registry.admit(mut r: Registry, guest: Guest, own: str) -> str {
     let name = guest.node.name.clone()
-    if name == "" || name == UNNAMED || name == MAIN_NAME || r.guest(name) is .Some(_) {
+    if name == "" || name == UNNAMED || name == MAIN_NAME || name == own || r.guest(name) is .Some(_) {
+        let base = if guest.serves(REPLICATION) { MAIN_NAME } else { "Container" }
         loop {
             r.count += 1
-            name = "Container-${r.count}"
-            if r.guest(name) is .None { break }
+            name = "$base-${r.count}"
+            if name != own && r.guest(name) is .None { break }
         }
     }
     let known = guest.clone()
@@ -47,14 +50,25 @@ fn Registry.admit(mut r: Registry, guest: Guest) -> str {
     name
 }
 
+/// ほかのメインコンテナーが決めた名前のまま、加えるか、置き換える。
+fn Registry.keep(mut r: Registry, guest: Guest) {
+    r.guests.retain({ g => g.node.name != guest.node.name })
+    r.guests.push(guest.clone())
+}
+
 /// 外して、そこにいたエージェントを返す。番号が違えば、同じ名前の別のコンテナーなので、何もしない。
 fn Registry.dismiss(mut r: Registry, name: str, id: u32) -> Option<Vec<str>> {
     let .Some(at) = r.guests.find_index({ g => g.node.name == name && g.node.id == id }) else { return .None }
     let _ = Vec.try_remove(mut r.guests, at)
+    .Some(r.evict(name))
+}
+
+/// `name`にいるエージェントを消して返す。
+fn Registry.evict(mut r: Registry, name: str) -> Vec<str> {
     let gone: Vec<str> = []
     for x in r.residents.values_view() { if x.container == name { gone.push(x.name.clone()) } }
     for x in gone { r.forget(x) }
-    .Some(gone)
+    gone
 }
 
 /// `agent`を加える。同じ名前がいれば、何もせずに`false`。
@@ -85,3 +99,10 @@ fn Registry.suspend(mut r: Registry, agent: str, on: bool) {
 fn Registry.forget(mut r: Registry, agent: str) { let _ = r.residents.remove(key(agent)) }
 
 priv fn key(agent: str) -> str { std.text.ascii_lower_str(agent) }
+
+/// `agent`は`container`にいる。前にどこにいても、置き換える。
+fn Registry.place(mut r: Registry, agent: str, container: str) {
+    if agent == "" { return }
+    r.forget(agent)
+    let _ = r.settle(agent, container)
+}

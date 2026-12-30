@@ -49,6 +49,14 @@ priv fn perform(c: Container, command: jade.internal.jicp.Command) -> jade.inter
         },
         jade.internal.jicp.SUSPEND_AGENT => change_state(c, jade.internal.jicp.text_at(command.params, 0), true),
         jade.internal.jicp.RESUME_AGENT => change_state(c, jade.internal.jicp.text_at(command.params, 0), false),
+        jade.internal.peer.OPEN_OFFICES => {
+            open_offices(c)
+            jade.internal.jicp.ok()
+        },
+        jade.internal.peer.CLOSE_OFFICES => {
+            close_offices(c)
+            jade.internal.jicp.ok()
+        },
         jade.internal.jicp.SYNCH => register_again(c),
         jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
         _ => jade.internal.jicp.failed(IMTP, "not supported by jade-on-blood"),

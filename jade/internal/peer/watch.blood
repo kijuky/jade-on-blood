@@ -13,25 +13,32 @@ priv const PULSE_MS: i64 = 500
 /// 見張りの数。コンテナーを分け合うので、参加した数だけスレッドが増えることはない。
 priv const WATCHERS: u64 = 8
 
-/// 終わりを頼まれるまで、メインコンテナーを続ける。
-fn Member.reign(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+/// 終わりを頼まれるか、ほかのコンテナーが代わりを務めるまで、メインコンテナーを続ける。
+fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     std.Log.info("leading ${m.platform()}")
     m.joined.notify_all()
     let shares = std.sync.Channel.new<u64>(WATCHERS)
     defer std.sync.Channel.release(move shares)
-    scope {
+    let next = scope {
         let watches = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for i in 0..WATCHERS {
             let _ = shares.send(i)
             watches.push_linear(fork { m.watch(shares) })
         }
-        loop {
-            let s = m.signals.recv() catch { std.sync.ChannelClosed {} => break }
-            if s == .Stop { break }
+        watches.push_linear(fork { m.suspect() })
+        let next: Turn = loop {
+            let s = m.signals.recv() catch { std.sync.ChannelClosed {} => break .Leave }
+            match s {
+                .Stop => break .Leave,
+                .Deposed { now } => break .Follow(now),
+                .Doubt | .Succeeded { .. } => (),
+            }
         }
         Vec.drain_with(move watches) { move t => std.tasks.Task.cancel(move t) }
+        next
     }
-    m.gone.notify_all()
+    if next is .Leave { m.gone.notify_all() }
+    next
 }
 
 /// `shares`で受け取った番号の分を見張り、終わるか答えなくなったコンテナーを、名簿から外す。
@@ -48,7 +55,7 @@ priv fn Member.watch(m: Member, shares: std.sync.Channel<u64>) needs { jade.wire
     }
 }
 
-priv fn Member.answers(m: Member, node: Node) -> bool needs { jade.wire.Wire, std.tasks.Tasks } {
+fn Member.answers(m: Member, node: Node) -> bool needs { jade.wire.Wire, std.tasks.Tasks } {
     let back: Option<Call> = try m.reach(node, Call { code: PING, object: node.id, params: [.Flag(false)] })
     if back is .Some(c) { c.first() != .Flag(true) } else { false }
 }

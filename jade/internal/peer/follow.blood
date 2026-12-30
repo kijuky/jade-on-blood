@@ -1,0 +1,187 @@
+/// 予備として、メインコンテナーに加わり、見張る。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.imtp.leap.LEAPIMTPManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 見張る間隔。
+priv const BEAT_MS: u64 = 1000
+/// 見張りの問い合わせに、答えを待つ長さ。
+priv const HUSH_MS: u64 = 3000
+/// 続けてこれだけ答えなければ、メインコンテナーはいなくなったとみなす。
+priv const MISSES: u32 = 3
+/// 先に加わった予備が代わるのを待つ、見張りの回数。
+priv const COURTESY: u32 = 15
+
+/// 予備か、務めているメインコンテナーの、次のありよう。
+@derive(Copy)
+enum Turn {
+    Leave,
+    /// 代わりを務める。
+    Lead,
+    /// ほかのメインコンテナーの予備になる。
+    Follow(std.sys.SocketAddr),
+    /// ほかのメインコンテナーを探し直す。
+    Seek,
+}
+
+fn is_excuse(message: str) -> bool { std.text.starts_with(message, STANDBY) || std.text.starts_with(message, UNDECIDED) }
+
+/// 最初に、ほかのメインコンテナーの予備になるか、自分が務めるかを決める。
+///
+/// 動いているものが見つからなければ、務める。同時に決めようとしている相手がいれば、番号の小さいほうに譲る。
+fn Member.seek(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks } fails { Refused, jade.acl.Bad } {
+    loop {
+        let wait = false
+        for addr in m.settings.rivals {
+            if addr == m.settings.listen { continue }
+            match m.sound(addr)? {
+                .Leading(at) => return .Follow(at),
+                .Waiting => wait = true,
+                .Absent => (),
+            }
+        }
+        if !wait { return .Lead }
+        if m.signals.recv_timeout(BEAT_MS * 1_000_000) is .Ok(.Stop) | .Err(.Closed) { return .Leave }
+    }
+}
+
+/// ほかのメインコンテナーの、今のありよう。
+@derive(Copy)
+enum Stance {
+    /// この住所のものが、務めている。
+    Leading(std.sys.SocketAddr),
+    /// 務める見込みなので、決まるのを待つ。
+    Waiting,
+    /// いないか、こちらに譲る。
+    Absent,
+}
+
+priv fn Member.sound(m: Member, addr: std.sys.SocketAddr) -> Stance needs { jade.wire.Wire, std.tasks.Tasks } fails { Refused, jade.acl.Bad } {
+    try {
+        let _ = m.hail(addr)?
+        .Leading(addr)
+    } catch {
+        jade.wire.Broken { .. } => .Absent,
+        Refused { message, .. } if std.text.starts_with(message, UNDECIDED) => {
+            let theirs: Option<u64> = try std.text.parse_u64(message[UNDECIDED.len()..])
+            if (theirs ?? 0) < m.id().to_u64() { .Waiting } else { .Absent }
+        },
+        Refused { message, .. } if std.text.starts_with(message, STANDBY) => {
+            let leader: Option<std.sys.SocketAddr> = try address_of(message[STANDBY.len()..])
+            if leader is .Some(a) && a != m.settings.listen {
+                let found: Option<str> = try m.hail(a)
+                if found is .Some(_) { return .Leading(a) }
+            }
+            // そのメインコンテナーがもういないなら、予備が代わる。
+            .Waiting
+        },
+        _ => ?,
+    }
+}
+
+/// `addr`がメインコンテナーを務めているなら、プラットフォームの名前。
+priv fn Member.hail(m: Member, addr: std.sys.SocketAddr) -> str needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let .Text(platform) = m.exchange_within(addr, Call { code: GET_PLATFORM_NAME, object: 0, params: [] }, HUSH_MS)?.first() else { fail jade.acl.Bad { what: "no platform name" } }
+    platform.clone()
+}
+
+/// `addr`のメインコンテナーに、予備として加わる。
+fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let platform = m.hail(addr)?
+    m.choose(addr)
+    let before = m.see { mut s =>
+        s.platform = platform.clone()
+        s.agents = []
+        s.routes = []
+        s.subscriptions = []
+        s.main = .None
+        s.registry = Registry.new()
+        s.ring = Ring {}
+        if s.name == MAIN_NAME { UNNAMED.clone() } else if s.name.len() > 0 { s.name.clone() } else { UNNAMED.clone() }
+    }
+    // この返事の前に、これまでのコンテナーと、ほかの予備を教えられる。
+    let _ = m.manage(ADD_REPLICA, [.Text(m.url()), .Flag(false)])?
+    let services: Vec<Value> = []
+    for x in [MANAGEMENT, MESSAGING, TOPICS, REPLICATION] { services.push(.Service { name: x.clone() }) }
+    let .Text(name) = m.manage(ADD_NODE, [m.portrait(before), .Many(services.clone()), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
+    let mates = m.find_mates(name)?
+    let label = m.see { mut s =>
+        for (label, node) in mates { if label == 0 { s.ring.leader = .Some(node.clone()) } else { s.ring.ahead.push(node.clone()) } }
+        s.ring.joined = true
+        s.ring.label()
+    }
+    if m.see({ mut s => s.ring.leader is .None }) { fail Refused { class: SERVICE_EXCEPTION, message: "the main container at $addr does not accept backups" } }
+    // だれがどこにいるかを、これで教えられる。
+    let hello = Order { service: REPLICATION, name: "3", params: [.Text(name.clone()), .Text(m.url()), .Int(label), m.portrait(name), .Many(services)] }
+    for (_label, node) in mates { let _ = m.order(node, hello)? }
+    std.Log.info("backing up the main container at $addr")
+    m.move_in(name)?
+}
+
+/// ほかのメインコンテナーと予備を、並びの順に。
+priv fn Member.find_mates(m: Member, own: str) -> Vec<(u32, Node)> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let .Many(slices) = m.manage(FIND_ALL_SLICES, [.Text(REPLICATION)])? else { return [] }
+    let out: Vec<(u32, Node)> = []
+    for x in slices {
+        let .Slice { node: .Some(node), .. } = x else { continue }
+        if node.name == own { continue }
+        if m.order(node, Order { service: REPLICATION, name: "1" })? is .Int(label) { out.push((label, node.clone())) }
+    }
+    out.sort_by({ a, b => a.0.cmp(b.0) })
+    out
+}
+
+/// 見張り続ける。代わる番か、終わりを頼まれたら戻る。
+fn Member.shadow(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let (misses, waited): (u32, u32) = (0, 0)
+    loop {
+        match m.signals.recv_timeout(BEAT_MS * 1_000_000) {
+            .Ok(.Stop) => {
+                m.leave()
+                return .Leave
+            },
+            .Err(.Closed) => return .Leave,
+            .Ok(.Succeeded { dead, now }) => {
+                if now == m.url() { continue }
+                m.turn_to(dead, now)
+                m.see { mut s => s.ring.hail(now) }
+                misses = 0
+                waited = 0
+            },
+            .Ok(.Doubt) | .Ok(.Deposed { .. }) | .Err(.Timeout) => (),
+        }
+        let known: Option<bool> = try m.is_enlisted()
+        match known {
+            .Some(true) => {
+                misses = 0
+                waited = 0
+            },
+            .Some(false) => {
+                std.Log.warn("the main container does not know this backup")
+                return .Follow(m.see { mut s => s.mains[0] })
+            },
+            .None => misses += 1,
+        }
+        if misses < MISSES { continue }
+        let .Some(next) = m.see({ mut s => if s.ring.ahead.len() > 0 { Option.Some(s.ring.ahead[0].clone()) } else { Option<Node>.None } }) else { return .Lead }
+        waited += 1
+        if waited < COURTESY && m.answers(next) { continue }
+        m.see { mut s => s.ring.ahead.retain({ n => n != next }) }
+        waited = 0
+    }
+}
+
+/// `url`の予備が、メインコンテナーになった。
+priv fn Ring.hail(mut r: Ring, url: str) {
+    let .Some(at) = r.ahead.find_index({ n => n.spots.any({ s => url_of(s) == url }) }) else { return }
+    if Vec.try_remove(mut r.ahead, at) is .Some(node) { r.leader = .Some(node) }
+}
+
+/// メインコンテナーが、こちらを予備として知っているか。
+priv fn Member.is_enlisted(m: Member) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let (main, name) = m.see { mut s => (s.mains[0], s.name.clone()) }
+    let back = m.exchange_within(main, Call { code: FIND_SLICE, object: 0, params: [.Text(REPLICATION), .Text(name)] }, HUSH_MS)?.first()
+    back is .Slice { node: .Some(n), .. } && n.id == m.id()
+}

@@ -15,6 +15,7 @@ fn Member.obey(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.T
         s if s == MANAGEMENT => m.manage_agent(o)?,
         s if s == MESSAGING => m.pass_on(o)?,
         s if s == MOBILITY && m.is_main() => m.rule(o)? ?? unable(o)?,
+        s if s == REPLICATION && m.is_office() => m.copy_roster(o)?,
         s if s == TOPICS => {
             if o.params.len() >= 2 && o.params[0] is .Id(agent) && o.params[1] is .Id(topic) { m.note_topic(agent, topic, o.name == "R") }
             .Null
@@ -23,7 +24,7 @@ fn Member.obey(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.T
     }
 }
 
-priv fn unable(o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+fn unable(o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
     std.Log.warn("refused ${o.service} ${o.name}")
     not_found("${o.service} ${o.name} is not supported by jade-on-blood")?
 }
@@ -96,10 +97,7 @@ priv fn Member.pass_on(m: Member, o: Order) -> Value needs { jade.wire.Wire, std
         "8" | "9" => {
             if o.params.len() >= 2 && o.params[0] is .Mtp(mtp) && o.params[1] is .Text(container) {
                 let route = Route { mtp: mtp.clone(), container: container.clone() }
-                m.see { mut s =>
-                    s.routes.retain({ r => r != route })
-                    if o.name == "8" { s.routes.push(route.clone()) }
-                }
+                m.see { mut s => s.set_route(route, o.name == "8") }
             }
             .Null
         },

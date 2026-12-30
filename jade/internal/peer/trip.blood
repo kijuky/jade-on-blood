@@ -6,8 +6,9 @@
 namespace jade.internal.peer
 
 /// 1つの命令を`addr`へ送り、返事を待つ。
-fn Member.exchange(m: Member, addr: std.sys.SocketAddr, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    let limit = m.settings.link.response_ms
+fn Member.exchange(m: Member, addr: std.sys.SocketAddr, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } { m.exchange_within(addr, call, m.settings.link.response_ms)? }
+
+fn Member.exchange_within(m: Member, addr: std.sys.SocketAddr, call: Call, limit: u64) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let body = call.encode()?
     let back = try {
         let order = jade.internal.jicp.Packet { kind: jade.internal.jicp.COMMAND, flags: jade.internal.jicp.TERMINATED, data: .Some(body) }
@@ -51,6 +52,14 @@ priv fn round(addr: std.sys.SocketAddr, limit: u64, order: jade.internal.jicp.Pa
 
 fn locate(host: str, port: u16) -> std.sys.SocketAddr from {} needs { jade.wire.Wire } fails { jade.wire.Broken } {
     std.sys.SocketAddr.from_ip(jade.wire.Wire.resolve(host)?, port)
+}
+
+/// `jicp://ホスト:ポート`の住所。
+fn address_of(url: str) -> std.sys.SocketAddr needs { jade.wire.Wire } fails { jade.wire.Broken } {
+    let rest = std.text.strip_prefix(url, "jicp://") catch { std.NotFound {} => url.clone() }
+    let at = std.text.rfind(rest, ":") catch { _ => fail jade.wire.Broken { what: "no port" } }
+    let port = std.text.parse_u64(rest[at + 1..]) catch { _ => fail jade.wire.Broken { what: "bad port" } }
+    locate(rest[..at], port.to_u16())?
 }
 
 /// 今のメインコンテナーに、プラットフォームの管理を頼む。

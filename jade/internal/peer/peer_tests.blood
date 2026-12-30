@@ -14,7 +14,8 @@ test "every value that is written can be read" {
     let mtp = Mtp { name: "m", class: "c", addresses: ["http://h"], protocols: ["http"] }
     let order = Order { service: MESSAGING, name: "1", params: [.Text("日本語"), .Null, .Flag(true)] }
     let xs: Vec<Value> = [
-        .Null, .Text("t"), .Flag(true), .Int(4), .Id(jade.acl.Aid.of("a@P")), .Place { name: "n", host: "h" }, .Node(node()), .Newcomer { node: node(), host: "h" },
+        .Null, .Text("t"), .Flag(true), .Int(4), .Id(jade.acl.Aid.of("a@P")), .Place { name: "n", host: "h" }, .Node(node()), .Newcomer { node: node(), host: "h", chief: false },
+        .Ids([jade.acl.Aid.of("a@P"), jade.acl.Aid.of("b@P")]), .Places([("n", "h")]),
         .Service { name: "s" }, .Slice { proxy: "p", node: .Some(node()) }, .Slice { proxy: "p", node: .None }, .Many([.Int(1), .Null]),
         .Spot(Spot { host: "h", port: 65535 }), .Texts(["x", "y"]), .Bytes([1, 2]), .Mtp(mtp), .Envelope(envelope.clone()),
         .Parcel(Parcel { payload, envelope: .Some(envelope) }), .Parcels([wrap(mail("1"))?, wrap(mail("2"))?]), .Order(order), .Java([9]),

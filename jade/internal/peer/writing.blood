@@ -34,6 +34,14 @@ priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
             mark(mut out, 1)
             jade.internal.jicp.put_aid(a, mut out)?
         },
+        .Ids(xs) => {
+            mark(mut out, 2)
+            put_ids(mut out, xs)?
+        },
+        .Places(xs) => {
+            mark(mut out, 6)
+            put_places(mut out, xs)?
+        },
         .Flag(b) => {
             mark(mut out, 3)
             jade.internal.bytes.put_bool(mut out, b)
@@ -46,7 +54,7 @@ priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
             mark(mut out, 9)
             out.push_u32_be(n)
         },
-        .Newcomer { node, host } => {
+        .Newcomer { node, host, .. } => {
             mark(mut out, 10)
             put_newcomer(mut out, node, host)?
         },
@@ -115,7 +123,7 @@ priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
     }
 }
 
-priv fn put_pair(mut out: std.bytes.Bytes, a: str, b: str) fails { jade.acl.Bad } {
+fn put_pair(mut out: std.bytes.Bytes, a: str, b: str) fails { jade.acl.Bad } {
     jade.internal.bytes.put_utf(mut out, a)?
     jade.internal.bytes.put_utf(mut out, b)?
 }

@@ -1,0 +1,151 @@
+/// メインコンテナーと、その予備の並び。変わったことを、起きた順に予備へ伝える。
+///
+/// 並びの先頭（0番）がメインコンテナーで、加わった順に続く。先頭がいなくなると、次の予備が代わる。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 予備が、1つの知らせに答えるまで待つ長さ。その間、メインコンテナーへのほかの頼みも待つ。
+priv const RING_MS: u64 = 5000
+/// 覚えておく、連絡の取れなくなった予備の数。
+priv const STRAYS: u64 = 8
+
+/// 予備のメインコンテナー。
+@derive(std.Eq)
+struct Replica {
+    /// `jicp://ホスト:ポート`。
+    url: str
+    addr: std.sys.SocketAddr
+    /// コンテナーとしての姿。加わる途中では`.None`。
+    node: Option<Node> = .None
+    /// JADEの予備か。このパッケージの予備と違い、抜けても、自分では加わり直さない。
+    chief: bool = false
+}
+
+struct Ring {
+    /// 自分の後ろの予備。
+    behind: Vec<Replica> = []
+    /// 自分が予備のとき、写しているメインコンテナー。
+    leader: Option<Node> = .None
+    /// 自分が予備のとき、先に代わる予備。
+    ahead: Vec<Node> = []
+    /// 予備として加わり終えたか。
+    joined: bool = false
+    /// 答えないので外した予備。知らないうちに代わりを務めていないかを、確かめ続ける。
+    strays: Vec<Node> = []
+}
+
+fn Ring.label(r: Ring) -> u32 { r.ahead.len().to_u32() + 1 }
+
+fn Ring.place(r: Ring, url: str) -> Option<u64> { r.behind.find_index({ x => x.url == url }) }
+
+fn Ring.lose(mut r: Ring, node: Node) {
+    r.strays.retain({ x => x != node })
+    if r.strays.len() >= STRAYS { let _ = Vec.try_remove(mut r.strays, 0) }
+    r.strays.push(node.clone())
+}
+
+/// 予備への知らせ。
+@derive(std.Eq)
+enum Notice {
+    /// プラットフォームの管理への命令。
+    Manager { code: u32, params: Vec<Value> },
+    /// 名簿を写し合うサービスへの命令。加わり終えた予備にだけ送る。
+    Copy { name: str, params: Vec<Value> },
+}
+
+linear struct News { to: Vec<Replica>, notices: Vec<Notice>, done: std.sync.Sink<()> }
+
+/// `change`で覚えていることを変え、それを、自分の後ろの予備に伝え終えるまで待つ。
+fn Member.announce(m: Member, change: |mut State| -> Vec<Notice> from { change }) {
+    m.tell_ring { mut s =>
+        let notices = change(mut s)
+        [(s.ring.behind.clone(), notices)]
+    }
+}
+
+/// [[Member.announce]]と同じで、伝える相手ごとに、知らせを変えられる。
+fn Member.tell_ring(m: Member, change: |mut State| -> Vec<(Vec<Replica>, Vec<Notice>)> from { change }) {
+    let done = std.sync.Channel.new<()>(0)
+    let sent: u64 = 0
+    // 変わった順と伝える順を揃えるために、覚えていることを変える間に並べる。
+    m.see { mut s =>
+        for (to, notices) in change(mut s) {
+            if !s.reigning || to.is_empty() || notices.is_empty() { continue }
+            m.queue(to, notices, done.sink())
+            sent += 1
+        }
+    }
+    for _i in 0..sent { done.recv() catch { std.sync.ChannelClosed {} => break } }
+    std.sync.Channel.release(move done)
+}
+
+priv fn Member.queue(m: Member, to: Vec<Replica>, notices: Vec<Notice>, move done: std.sync.Sink<()>) {
+    if m.news.send(move News { to: to.clone(), notices: notices.clone(), done: move done }) is .Err(e) { match move e { .Full { item } | .Closed { item } => drop_news(move item) } }
+}
+
+fn drop_news(move n: News) {
+    let News { done, .. } = move n
+    let _ = done.send(())
+    std.sync.Sink.release(move done)
+}
+
+/// 知らせを、並んだ順に伝え続ける。
+fn Member.run_news(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    loop {
+        let n = m.news.recv() catch { std.sync.ChannelClosed {} => return }
+        for r in n.to { m.notify(r, n.notices) }
+        drop_news(move n)
+    }
+}
+
+/// 1つでも伝わらなければ、名簿が食い違うので、予備から外す。
+priv fn Member.notify(m: Member, r: Replica, notices: Vec<Notice>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    if !m.see({ mut s => s.ring.place(r.url) is .Some(_) }) { return }
+    for x in notices {
+        let call = match x {
+            .Manager { code, params } => Call { code, object: 0, params: params.clone() },
+            .Copy { name, params } => {
+                let .Some(node) = r.node else { continue }
+                Call { code: ACCEPT, object: node.id, params: [.Order(Order { service: REPLICATION, name: name.clone(), params: params.clone() })] }
+            },
+        }
+        try { let _ = m.exchange_within(r.addr, call, RING_MS)? } catch {
+            jade.wire.Broken { what } => {
+                std.Log.warn("the backup at ${r.url} does not answer: $what")
+                m.strike(r.url)
+                return
+            },
+            // 断られても、JADEと同じく続ける。
+            Refused { message, .. } => std.Log.warn("the backup at ${r.url} refused an update: $message"),
+            jade.acl.Bad { what } => std.Log.warn("cannot read the answer of the backup at ${r.url}: $what"),
+        }
+    }
+}
+
+/// 予備から外し、残りの予備に、並びを詰めさせる。伝え終えるのは待たない。
+///
+/// 外されたことは、このパッケージの予備なら自分で気付き、加わり直す。
+fn Member.strike(m: Member, url: str) {
+    let done = std.sync.Channel.new<()>(0)
+    m.see { mut s =>
+        let .Some(at) = s.ring.place(url) else { return }
+        let .Some(gone) = Vec.try_remove(mut s.ring.behind, at) else { return }
+        let notices: Vec<Notice> = [
+            .Copy { name: "4", params: [.Text(url.clone()), .Int(at.to_u32() + s.first_label())] },
+            .Manager { code: REMOVE_REPLICA, params: [.Text(url.clone()), .Flag(true)] },
+        ]
+        if gone.node is .Some(node) {
+            s.ring.lose(node)
+            for g in mut s.registry.guests { if g.node == node { g.services.retain({ x => x != REPLICATION }) } }
+            notices.push(.Manager { code: REMOVE_SLICE, params: [.Text(REPLICATION), .Text(node.name.clone()), .Flag(true)] })
+        }
+        if s.reigning && !s.ring.behind.is_empty() { m.queue(s.ring.behind, notices, done.sink()) }
+    }
+    std.sync.Channel.release(move done)
+}
+
+/// 自分のすぐ後ろの予備の、並びの番号。
+priv fn State.first_label(s: State) -> u32 { if s.reigning { 1 } else { s.ring.label() + 1 } }

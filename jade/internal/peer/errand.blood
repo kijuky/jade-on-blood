@@ -50,7 +50,7 @@ priv fn Member.perform(m: Member, command: jade.internal.jicp.Command) -> jade.i
     }
 }
 
-fn Member.aid(m: Member, name: str) -> jade.acl.Aid { jade.acl.Aid { name: "$name@${m.platform()}", addresses: m.addresses() } }
+fn Member.aid(m: Member, name: str) -> jade.acl.Aid { m.see { mut s => s.aid(name) } }
 
 /// 名前の`%C`は、コンテナーの名前に置き換える。
 priv fn Member.give_name(m: Member, asked: str) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {

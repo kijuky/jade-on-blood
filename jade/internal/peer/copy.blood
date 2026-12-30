@@ -1,0 +1,137 @@
+/// 予備として、メインコンテナーの名簿を写す。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 予備が、頼みを断るときの文面。続きは、写しているメインコンテナーの住所。
+const STANDBY: str = "standby of "
+/// 務めを決めている途中の文面。続きは、番号。
+const UNDECIDED: str = "undecided "
+
+/// 務めていない間の、プラットフォームの管理への命令。写すためのもののほかは、断る。
+fn Member.copy_platform(m: Member, call: Call) -> Call needs { jade.wire.Wire } {
+    if call.code == PING_MANAGER { return ok(.Null) }
+    if call.params.is_empty() || call.params[call.params.len() - 1] != .Flag(true) { return failure(SERVICE_EXCEPTION, m.excuse()) }
+    let first = call.first()
+    match call.code {
+        ADD_NODE => {
+            if first is .Newcomer { node, host, chief } { m.see { mut s => s.admit_copy(Guest { node: node.clone(), host: host.clone(), services: services_of(call.params) }, chief) } }
+        },
+        REMOVE_NODE => {
+            if first is .Newcomer { node, .. } { m.see { mut s => s.drop_copy(node.name) } }
+        },
+        ADD_SLICE | REMOVE_SLICE => m.change_slice(call),
+        ADD_REPLICA => {
+            if first is .Text(url) {
+                let addr: Option<std.sys.SocketAddr> = try address_of(url)
+                if addr is .Some(a) && url != m.url() { m.see { mut s => s.follow_replica(Replica { url: url.clone(), addr: a }) } }
+            }
+        },
+        REMOVE_REPLICA => {
+            if first is .Text(url) { m.see { mut s => s.ring.forget(url) } }
+        },
+        code => return failure(SERVICE_EXCEPTION, "platform command $code is not supported by jade-on-blood"),
+    }
+    ok(.Null)
+}
+
+priv fn Member.excuse(m: Member) -> str { m.see { mut s => if s.ring.leader is .Some(n) && n.spots.len() > 0 { "$STANDBY${url_of(n.spots[0])}" } else { "$UNDECIDED${s.id}" } } }
+
+fn services_of(params: Vec<Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    if params.len() > 1 && params[1] is .Many(xs) { for x in xs { if x is .Service { name } { out.push(name.clone()) } } }
+    out
+}
+
+fn url_of(s: Spot) -> str { "jicp://${s.host}:${s.port}" }
+
+priv fn is_at(node: Node, url: str) -> bool { node.spots.any({ s => url_of(s) == url }) }
+
+priv fn State.admit_copy(mut s: State, guest: Guest, chief: bool) {
+    // 自分のことも、教えられる。
+    if guest.node.id == s.id { return }
+    for r in mut s.ring.behind {
+        if is_at(guest.node, r.url) {
+            r.node = .Some(guest.node.clone())
+            r.chief = chief
+        }
+    }
+    s.registry.keep(guest)
+}
+
+priv fn State.drop_copy(mut s: State, name: str) {
+    s.registry.guests.retain({ g => g.node.name != name })
+    let _ = s.registry.evict(name)
+    s.ring.ahead.retain({ n => n.name != name })
+    s.ring.behind.retain({ r => if r.node is .Some(n) { n.name != name } else { true } })
+}
+
+/// 加わり終えたあとに教えられる予備は、自分より後ろのもの。
+priv fn State.follow_replica(mut s: State, r: Replica) {
+    if !s.ring.joined { return }
+    s.ring.behind.retain({ x => x.url != r.url })
+    s.ring.behind.push(r.clone())
+}
+
+fn Ring.forget(mut r: Ring, url: str) {
+    r.behind.retain({ x => x.url != url })
+    r.ahead.retain({ n => !is_at(n, url) })
+}
+
+/// 名簿を写し合うサービスへの命令。メインコンテナーは、JADEの予備にいるエージェントのことを、これで知る。
+fn Member.copy_roster(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+    let name = id_at(o, 0)
+    match o.name {
+        "1" => return .Int(m.see { mut s => if s.reigning { 0 } else { s.ring.label() } }),
+        "2" => return .Text(m.url()),
+        "3" => {
+            if o.params.len() > 3 && o.params[1] is .Text(url) {
+                if o.params[3] is .Newcomer { node, chief, .. } { m.see { mut s => s.meet(url, node, chief) } }
+                if m.is_main() { m.brief(url) }
+            }
+        },
+        "4" => {
+            if o.params.len() > 0 && o.params[0] is .Text(url) { m.see { mut s => if !s.reigning { s.ring.forget(url) } } }
+        },
+        "5" => {
+            if o.params.len() > 1 && o.params[0] is .Ids(ids) && o.params[1] is .Places(places) {
+                m.see { mut s => for i in 0..std.num.min(ids.len(), places.len()) { s.registry.place(ids[i].local_name(), places[i].0) } }
+            }
+        },
+        "6" => {
+            let place = place_at(o, 1)
+            // 同じ名前のものがいるなら、メインコンテナーが断る。
+            let taken = m.see { mut s =>
+                let taken = s.reigning && s.registry.resident(name) is .Some(x) && x.container != place
+                if !taken { s.registry.place(name, place) }
+                taken
+            }
+            if taken { return name_clash(name)? }
+        },
+        "7" => m.see { mut s => s.registry.forget(name) },
+        "8" | "9" => m.see { mut s => s.registry.suspend(name, o.name == "8") },
+        "10" | "11" => {
+            if o.params.len() > 1 && o.params[0] is .Mtp(mtp) { m.see { mut s => s.set_route(Route { mtp: mtp.clone(), container: place_at(o, 1) }, o.name == "10") } }
+        },
+        // 監視の道具の増減。
+        "12" | "13" => (),
+        _ => return unable(o)?,
+    }
+    .Null
+}
+
+priv fn State.meet(mut s: State, url: str, node: Node, chief: bool) {
+    for r in mut s.ring.behind {
+        if r.url == url {
+            r.node = .Some(node.clone())
+            r.chief = chief
+        }
+    }
+}
+
+fn State.set_route(mut s: State, route: Route, on: bool) {
+    s.routes.retain({ r => r != route })
+    if on { s.routes.push(route.clone()) }
+}

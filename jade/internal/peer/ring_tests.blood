@@ -1,0 +1,26 @@
+namespace jade.internal.peer
+
+priv fn mate(name: str, port: u16) -> Node { Node { name: name.clone(), id: port.to_u32(), platform: "P", spots: [Spot { host: "h", port }] } }
+
+test "a backup moves up when one before it leaves" {
+    let r = Ring { leader: .Some(mate("first", 1)), ahead: [mate("second", 2), mate("third", 3)] }
+    assert r.label() == 3
+    r.forget("jicp://h:2")
+    assert r.label() == 2
+    // 知らない相手では変わらない。
+    r.forget("jicp://h:9")
+    assert r.label() == 2 && r.ahead == [mate("third", 3)]
+}
+
+test "only the latest lost backups are remembered, each once" {
+    let r = Ring {}
+    for i in 1..11 { r.lose(mate("n$i", i.to_u16())) }
+    assert r.strays.len() == 8 && r.strays[0].name == "n3"
+    r.lose(mate("n5", 5))
+    assert r.strays.len() == 8 && r.strays[7].name == "n5" && r.strays[0].name == "n3"
+}
+
+test "a refusal by a backup says where the main container is" {
+    assert is_excuse("standby of jicp://h:1") && is_excuse("undecided 12")
+    assert !is_excuse("Name-clash")
+}

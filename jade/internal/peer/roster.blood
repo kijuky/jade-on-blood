@@ -15,7 +15,7 @@ pub struct Site { pub name: str, pub host: str }
 
 /// メインコンテナーを最初に、参加した順に並ぶ。
 pub fn Member.sites(m: Member) -> Vec<Site> {
-    let out: Vec<Site> = [Site { name: MAIN_NAME, host: m.settings.host.clone() }]
+    let out: Vec<Site> = [Site { name: m.name(), host: m.settings.host.clone() }]
     for g in m.see({ mut s => s.registry.guests.clone() }) { out.push(Site { name: g.node.name.clone(), host: g.host.clone() }) }
     out
 }
@@ -41,7 +41,7 @@ pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
 
 /// `container`のサービスに命令する。
 fn Member.command(m: Member, container: str, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    if container == MAIN_NAME { return accepted(m.obey(o)?)? }
+    if container == m.name() { return accepted(m.obey(o)?)? }
     let .Some(node) = m.see({ mut s => s.registry.serving(o.service).find({ g => g.node.name == container }) }) else {
         fail Refused { class: "jade.core.NotFoundException", message: "no ${o.service} on $container" }
     }
@@ -104,5 +104,5 @@ pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>) nee
 /// コンテナーを終わらせ、名簿から外れるまで待つ。メインコンテナーなら、終わりを頼むだけ。
 pub fn Member.shut(m: Member, container: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let _ = m.command(container, Order { service: MANAGEMENT, name: "8" })?
-    if container != MAIN_NAME { m.await_change("the end of $container") { mut r => r.guest(container) is .None }? }
+    if container != m.name() { m.await_change("the end of $container") { mut r => r.guest(container) is .None }? }
 }

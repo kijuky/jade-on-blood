@@ -1,0 +1,122 @@
+/// メインコンテナーを、務め始め、譲る。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 予備が、知らないうちに代わりを務めていないかを確かめる間隔。
+priv const SUSPICION_MS: i64 = 2000
+
+/// メインコンテナーか、その予備であり続ける。
+fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { Refused, jade.acl.Bad } {
+    let turn = m.seek()?
+    loop {
+        turn = match turn {
+            .Leave => return,
+            .Lead => {
+                m.ascend()
+                let next = m.reign()
+                if next is .Follow(_) { m.descend() }
+                next
+            },
+            .Follow(addr) => try {
+                m.enlist(addr)?
+                m.joined.notify_all()
+                m.shadow()
+            } catch {
+                jade.wire.Broken { what } => {
+                    std.Log.warn("cannot back up the main container at $addr: $what")
+                    .Seek
+                },
+                _ => ?,
+            },
+            .Seek => {
+                m.see { mut s => s.ring = Ring {} }
+                if m.signals.recv_timeout(500_000_000) is .Ok(.Stop) | .Err(.Closed) { return }
+                m.seek()?
+            },
+        }
+    }
+}
+
+/// 務め始める。予備だったなら、写していたものを引き継ぐ。
+priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let (gone, lost, routes) = m.see { mut s =>
+        let gone = s.ring.leader.clone()
+        let lost: Vec<str> = []
+        let routes: Vec<Route> = []
+        if gone is .Some(node) {
+            lost = s.registry.evict(node.name)
+            routes = s.routes.filter({ r => r.container == node.name })
+            s.registry.guests.retain({ g => g.node.name != node.name && g.node.name != s.name })
+            // このパッケージの予備は、名簿を写し直すために、自分で加わり直す。
+            for g in mut s.registry.guests { if s.ring.behind.any({ r => r.node == .Some(g.node.clone()) && !r.chief }) { g.services.retain({ x => x != REPLICATION }) } }
+        } else {
+            s.name = MAIN_NAME.clone()
+            s.registry = Registry.new()
+            for r in m.own_routes(MAIN_NAME) { s.set_route(r, true) }
+        }
+        s.ring = Ring { behind: s.ring.behind.filter({ r => r.chief && r.node is .Some(_) }) }
+        s.main = .None
+        s.known = Map.new()
+        s.reigning = true
+        (gone, lost, routes)
+    }
+    let _ = m.ask(jade.internal.jicp.Command { code: OPEN_OFFICES })
+    let dead = if gone is .Some(node) && node.spots.len() > 0 { url_of(node.spots[0]) } else { "" }
+    m.announce { mut s =>
+        let notices: Vec<Notice> = []
+        if gone is .Some(node) {
+            notices.push(.Copy { name: "4", params: [.Text(dead.clone()), .Int(0)] })
+            notices.push(.Manager { code: REMOVE_REPLICA, params: [.Text(dead.clone()), .Flag(true)] })
+            notices.push(departure(Guest { node: node.clone(), host: "", services: [] }))
+        }
+        for name in OFFICES {
+            s.registry.place(name, s.name)
+            notices.push(m.birth(s, name, s.name))
+        }
+        notices
+    }
+    if gone is .None { return }
+    std.Log.info("taking over from $dead")
+    let guests = m.see { mut s => s.registry.guests.clone() }
+    for g in guests {
+        // JADEの予備は、並びの知らせで気付く。
+        if g.serves(REPLICATION) { continue }
+        let told: Option<Call> = try m.reach(g.node, Call { code: MANAGER_DEAD, object: g.node.id, params: [.Text(dead.clone()), .Text(m.url())] })
+        if told is .None { std.Log.warn("cannot tell ${g.node.name} about the new main container") }
+    }
+    for name in lost { m.unsubscribe(name) }
+    for r in routes { m.redirect(r, false) }
+}
+
+/// 務めをやめる。コンテナーは、もう代わりの側に移っている。
+priv fn Member.descend(m: Member) needs { std.Log } {
+    std.Log.warn("another main container has taken over")
+    m.see { mut s =>
+        s.reigning = false
+        s.ring = Ring {}
+    }
+    let _ = m.ask(jade.internal.jicp.Command { code: CLOSE_OFFICES })
+}
+
+/// 務めている間、予備と、連絡の取れなくなった予備が、代わりを務めていないかを確かめ続ける。
+///
+/// 通信が途切れたか、このプロセスが止まっていた間に、予備が代わることがある。
+fn Member.suspect(m: Member) needs { jade.wire.Wire, std.tasks.Tasks } {
+    loop {
+        std.tasks.sleep(std.time.millis(SUSPICION_MS)) catch { std.tasks.Cancelled {} => return }
+        let mates = m.see { mut s =>
+            let out = s.ring.strays.clone()
+            for r in s.ring.behind { if r.node is .Some(n) { out.push(n.clone()) } }
+            out
+        }
+        for n in mates {
+            let label: Option<Value> = try m.order(n, Order { service: REPLICATION, name: "1" })
+            if label != .Some(.Int(0)) || n.spots.is_empty() { continue }
+            let now: Option<std.sys.SocketAddr> = try locate(n.spots[0].host, n.spots[0].port)
+            if now is .Some(a) { let _ = m.signals.send(.Deposed { now: a }) }
+        }
+    }
+}

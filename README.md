@@ -130,7 +130,7 @@ java -cp ... jade.Boot -container -host 127.0.0.1 -port 1099 -agents "alice:exam
 - コンテナーが落ちると、約 1 秒で名簿から外し、そこにいたエージェントの名前を空けます
 - 起動し直すと名簿は空になります。`Container.full` のコンテナーは、自分で参加し直します。本物の JADE のコンテナーは参加し直さないので、起動し直してください
 - トピックは、JADE の側でも `TopicManagementService` を動かすと、コンテナーをまたいで届きます
-- 分割コンテナー（`Container.new` など）と、予備のメインコンテナーは受け入れません
+- 分割コンテナー（`Container.new` など）は受け入れません
 - つないできた相手は確かめません。JADE と同じく、AMS も、プラットフォームの中のだれの頼みでも聞きます。信用できるネットワークだけで待ち受けてください
 
 | 頼む先 | 頼めること |
@@ -147,6 +147,29 @@ java -cp ... jade.Boot -container -host 127.0.0.1 -port 1099 -agents "alice:exam
 登録と購読はメモリにだけあり、起動し直すと消えます。Blood の `jade.df.subscribe` は、自分で頼み直します。
 
 1 台の中で 250 個の `Container.full` を参加させたところ、メインコンテナーは約 30 スレッドと 5MB で動きました。
+
+### 予備のメインコンテナー
+
+`others` にほかのメインコンテナーの住所を書くと、動いているものがあればその予備になり、いなくなったら代わります。なければ自分が務めます。両方に互いの住所を書いておけば、どちらを先に起動してもかまいません。
+
+```blood
+let c = jade.Container.main(jade.Platform { listen, others: [other], name: "home" })
+```
+
+JADE のメインコンテナーとも組み合わせられます。JADE の側では `jade.core.replication.MainReplicationService` を動かしてください。
+
+```shell
+java -cp ... jade.Boot -backupmain -host 127.0.0.1 -port 1099 -local-port 1098 \
+  -services "jade.core.mobility.AgentMobilityService;jade.core.event.NotificationService;jade.core.replication.MainReplicationService;jade.core.replication.AddressNotificationService"
+```
+
+- 予備は加わった順に並び、先頭から代わります。約 3 秒答えがなければ、いなくなったとみなします
+- 代わると、参加しているコンテナーに知らせます。`Container.full` も JADE のコンテナーも、続きのまま移ります。知らせが届かなかったときのために、`Container.full` の `others` にも予備を書いておけます
+- コンテナーとエージェントの居場所、口、トピックの購読は続きます
+- DF の登録と購読、AMS に載せたよそのエージェントの説明は消えます。JADE と同じです。登録し直してください
+- 予備でも自分のエージェントを動かせます。メインコンテナーが落ちると、そこにいたエージェントはいなくなります
+- 止まっていた間に代わられたメインコンテナーは、動き出すと気付いて務めをやめ、予備になります。JADE のメインコンテナーは自分からはやめません
+- ネットワークが切れて互いに見えなくなると、両方が務めることがあります。つながると、前からいたほうが譲ります。その間にそちらでした登録は残りません
 
 ## ほかのプラットフォームとやり取りする
 
@@ -403,7 +426,7 @@ build/echo_tls 127.0.0.1 2099 blood jade.example.com server.pem blood.pem blood.
 | 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
 | WebAssembly のエージェントと、その移動（`jade.wasm`） | できます |
 | 通常のコンテナーとしての参加（`Container.full`） | できます |
-| メインコンテナー（`Container.main`） | できます。AMS と DF も動きます。予備のメインコンテナーは作れません |
+| メインコンテナー（`Container.main`） | できます。AMS と DF も動きます。予備のメインコンテナーも作れます（DF の登録は引き継ぎません） |
 | ほかのプラットフォームとのやり取り（`Http`） | できます。HTTP だけです |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |

@@ -1,17 +1,25 @@
 /// メインコンテナーの、AMSとDFの動かし方。
 namespace jade
 
-/// メインコンテナーに要るエージェントと一緒に、接続を受け持つ。
+/// メインコンテナーか、その予備として、接続を受け持つ。AMSとDFが応えるのは、メインコンテナーを務める間だけ。
 fn run_with_offices(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.internal.jicp.Ended } {
-    let ams = seat(c, "ams")
-    defer vacate(move ams)
-    let df = seat(c, "df")
-    defer vacate(move df)
     let ended = scope {
-        let first = fork { keep_ams(c, ams) }
-        let second = fork { keep_df(c, df) }
+        let first = fork {
+            loop {
+                let me = c.ams.recv() catch { std.sync.ChannelClosed {} => break }
+                keep_ams(c, move me)
+            }
+        }
+        let second = fork {
+            loop {
+                let me = c.df.recv() catch { std.sync.ChannelClosed {} => break }
+                keep_df(c, move me)
+            }
+        }
         let ended = try c.line.run()
-        for name in jade.internal.peer.OFFICES { let _ = expel(c, name) }
+        c.ams.close()
+        c.df.close()
+        close_offices(c)
         std.tasks.Task.join_ok(move first)
         std.tasks.Task.join_ok(move second)
         ended
@@ -19,18 +27,21 @@ fn run_with_offices(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tas
     if ended is .Err(e) { fail e }
 }
 
-/// `name`の受け口を、接続を受け付ける前に作っておく。
-priv fn seat(c: Container, name: str) -> std.sync.Channel<Agent> {
-    let out = std.sync.Channel.new<Agent>(1)
-    if out.send(move c.appoint(name)) is .Err(e) { match move e { .Full { item } | .Closed { item } => release_agent(move item) } }
-    out
+/// 受け口を作り、応え始める。名簿に載る前に作っておく。
+fn open_offices(c: Container) {
+    seat(c, c.ams, "ams")
+    seat(c, c.df, "df")
 }
 
-priv fn vacate(move seat: std.sync.Channel<Agent>) { std.sync.Channel.close_drain(move seat) { move a => release_agent(move a) } }
+/// 応えるのをやめる。覚えていた登録や購読は、なくなる。
+fn close_offices(c: Container) { for name in jade.internal.peer.OFFICES { let _ = expel(c, name) } }
 
-/// DFとして、メインコンテナーが終わるまで応え続ける。
-priv fn keep_df(c: Container, seats: std.sync.Channel<Agent>) needs { std.sys.Clock, std.tasks.Tasks, std.Log } {
-    let me = seats.recv() catch { std.sync.ChannelClosed {} => return }
+priv fn seat(c: Container, to: std.sync.Channel<Agent>, name: str) { if to.send(move c.appoint(name)) is .Err(e) { match move e { .Full { item } | .Closed { item } => release_agent(move item) } } }
+
+fn vacate(move seats: std.sync.Channel<Agent>) { std.sync.Channel.close_drain(move seats) { move a => release_agent(move a) } }
+
+/// DFとして、席がなくなるまで応え続ける。
+priv fn keep_df(c: Container, move me: Agent) needs { std.sys.Clock, std.tasks.Tasks, std.Log } {
     let out = Outbox.new(me.aid)
     defer {
         release_agent(move me)

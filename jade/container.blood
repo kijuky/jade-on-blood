@@ -87,6 +87,9 @@ pub struct Container {
     priv classes: Vec<str>
     priv inboxes: Mutex<Vec<Inbox>>
     priv births: std.sync.Channel<Birth>
+    /// メインコンテナーになるたびに置く、AMSとDFの席。
+    priv ams: std.sync.Channel<Agent>
+    priv df: std.sync.Channel<Agent>
 }
 
 /// `jade.`で始まるほかのパッケージのためのもの。外からは使えない。
@@ -122,14 +125,18 @@ fn assemble(classes: Vec<str>, move line: Line) -> Container {
         classes: classes.clone(),
         inboxes: Mutex.new(Vec.new_linear<Inbox>()),
         births: std.sync.Channel.new<Birth>(0),
+        ams: std.sync.Channel.new<Agent>(0),
+        df: std.sync.Channel.new<Agent>(0),
     }
 }
 
 pub fn Container.close(move c: Container) {
-    let Container { line, classes: _, inboxes, births } = move c
+    let Container { line, classes: _, inboxes, births, ams, df } = move c
     Line.close(move line)
     Vec.drain_with(Mutex.into_inner(move inboxes)) { move i => drop_inbox(move i) }
     std.sync.Channel.close_drain(move births) { move b => stillborn(move b) }
+    vacate(move ams)
+    vacate(move df)
 }
 
 priv fn drop_inbox(move i: Inbox) {
@@ -164,7 +171,7 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
     let ended = scope {
         // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
         let servant = fork { obey(c) }
-        let ended = if c.line.is_main() { try run_with_offices(c) } else { try c.line.run() }
+        let ended = if c.line.is_office() { try run_with_offices(c) } else { try c.line.run() }
         std.tasks.Task.join(move servant)
         ended
     }

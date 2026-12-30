@@ -26,6 +26,16 @@ priv fn door() -> std.sys.SocketAddr needs { std.sys.Env } fails { std.NotFound,
     std.sys.SocketAddr.localhost(std.text.parse_u64(port)?.to_u16())
 }
 
+/// ほかのメインコンテナー。ポートを`,`で並べる。
+priv fn rivals() -> Vec<std.sys.SocketAddr> needs { std.sys.Env } {
+    let out: Vec<std.sys.SocketAddr> = []
+    for text in std.text.split(std.sys.Env.var("JADE_OTHERS") ?? "", ",") {
+        let port: Option<u64> = try std.text.parse_u64(text)
+        if port is .Some(p) { out.push(std.sys.SocketAddr.localhost(p.to_u16())) }
+    }
+    out
+}
+
 /// ほかのプラットフォームとの、HTTPの口。
 priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     let .Some(text) = std.sys.Env.var("JADE_HTTP") else { return .None }
@@ -51,8 +61,8 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     let listen: Option<std.sys.SocketAddr> = try door()
     let compress = std.sys.Env.var("JADE_COMPRESS") is .Some(_)
     let c = if std.sys.Env.var("JADE_MAIN") is .Some(name) {
-        jade.Container.main(jade.Platform { listen: settings.addr, name, classes: settings.classes, http: outside(), compress })
-    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, http: outside(), compress }) } else { jade.Container.new(settings) }
+        jade.Container.main(jade.Platform { listen: settings.addr, others: rivals(), name, classes: settings.classes, http: outside(), compress })
+    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, name: std.sys.Env.var("JADE_CONTAINER") ?? "", http: outside(), compress }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {
         let done = scope {

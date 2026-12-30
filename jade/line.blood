@@ -26,7 +26,8 @@ fn Line.close(move l: Line) {
 
 fn Line.is_full(l: Line) -> bool { l.full.len() > 0 }
 
-fn Line.is_main(l: Line) -> bool { l.is_full() && l.full[0].is_main() }
+/// メインコンテナーか、その予備か。
+fn Line.is_office(l: Line) -> bool { l.is_full() && l.full[0].is_office() }
 
 fn Line.stop(l: Line) { if l.is_full() { l.full[0].stop() } else { l.split[0].stop() } }
 

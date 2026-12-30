@@ -15,7 +15,14 @@ fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jad
             let to = place_at(o, 2)
             // 元と先の両方が、まだ答えることを確かめる。
             let ready = m.is_ready(place) && m.is_ready(to)
-            .Some(.Flag(ready && m.see({ mut s => s.registry.rehouse(name, to) })))
+            let moved = false
+            if ready {
+                m.announce { mut s =>
+                    moved = s.registry.rehouse(name, to)
+                    if moved { [m.death(s, name), m.birth(s, name, to)] } else { [] }
+                }
+            }
+            .Some(.Flag(moved))
         },
         "8" => .Some(m.house(name, place)?),
         // JARで配ったクラスの置き場所の知らせ。
@@ -31,9 +38,11 @@ priv fn Member.is_ready(m: Member, container: str) -> bool needs { jade.wire.Wir
 
 /// 名簿に、`container`の`name`を加える。
 fn Member.house(m: Member, name: str, container: str) -> Value fails { jade.acl.Bad } {
-    let (here, new) = m.see { mut s =>
-        let here = container == MAIN_NAME || s.registry.guest(container) is .Some(_)
-        (here, here && s.registry.settle(name, container))
+    let (here, new) = (false, false)
+    m.announce { mut s =>
+        here = container == s.name || s.registry.guest(container) is .Some(_)
+        new = here && s.registry.settle(name, container)
+        if new { [m.birth(s, name, container)] } else { [] }
     }
     if new { .Null } else if here { name_clash(name)? } else { not_found("container $container")? }
 }

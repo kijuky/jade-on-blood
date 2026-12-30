@@ -18,7 +18,7 @@ fn Call.decode(bytes: [u8]) -> Call fails { jade.acl.Bad } {
 }
 
 /// 数えてから並ぶもの。残りの長さより多くは、あるはずがない。
-priv fn get_count(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
+fn get_count(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
     let n = jade.internal.bytes.get_u32(mut r)?.to_u64()
     if n > r.remaining() { fail jade.acl.Bad { what: "too many items" } }
     n
@@ -35,11 +35,13 @@ fn get_value(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad 
     if !jade.internal.bytes.get_bool(mut r)? { return .Null }
     match jade.internal.bytes.get_u8(mut r)? {
         1 => .Id(jade.internal.jicp.get_aid(mut r)?),
+        2 => .Ids(get_ids(mut r)?),
         3 => .Flag(jade.internal.bytes.get_bool(mut r)?),
         5 => {
             let name = jade.internal.bytes.get_utf(mut r)?
             .Place { name, host: jade.internal.bytes.get_utf(mut r)? }
         },
+        6 => .Places(get_places(mut r)?),
         7 => {
             let _ = jade.internal.bytes.get_u64(mut r)?
             .Other
