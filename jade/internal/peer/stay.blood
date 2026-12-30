@@ -38,14 +38,12 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
     defer jade.wire.Wire.close(move door)
     try {
         race {
-            { m.receive_all(door, .None) },
-            { m.mind_doors() },
+            { m.keep_doors(door) },
             {
                 m.open_gates()?
                 if m.is_office() { m.preside()? } else { m.stay()? }
             },
             { m.run_notices() },
-            { m.run_errands() },
         }
     } catch {
         Lost { what } => fail jade.internal.jicp.Ended.Unreachable { what },
@@ -54,9 +52,18 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
     }
 }
 
-/// 予備と、監視の道具への知らせ。
+/// ほかのコンテナーへの口と、ほかのプラットフォームへの口。
+priv fn Member.keep_doors(m: Member, door: jade.wire.Conn) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    race {
+        { m.receive_all(door, .None) },
+        { m.mind_doors() },
+    }
+}
+
+/// 自分のコンテナーからの頼みと、予備と監視の道具への知らせ。
 priv fn Member.run_notices(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     race {
+        { m.run_errands() },
         { m.run_news() },
         { m.run_sights() },
     }

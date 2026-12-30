@@ -50,7 +50,7 @@ identity *jade_tls_identity(const uint8_t *chain, size_t chain_length, const uin
   if (chain_length > INT32_MAX || key_length > INT32_MAX) return NULL;
   identity *id = OPENSSL_zalloc(sizeof *id);
   if (!id) return NULL;
-  id->ctx = SSL_CTX_new(TLS_client_method());
+  id->ctx = SSL_CTX_new(TLS_method());
   int ok = id->ctx && SSL_CTX_set_min_proto_version(id->ctx, TLS1_3_VERSION) == 1;
   // `tls`が名前を持つものだけを使う。最後の3つは、証明書の署名のため。
   ok = ok && SSL_CTX_set1_groups_list(id->ctx, "X25519:P-256:P-384") == 1 &&
@@ -60,6 +60,7 @@ identity *jade_tls_identity(const uint8_t *chain, size_t chain_length, const uin
     SSL_CTX_set_security_level(id->ctx, 2);
     SSL_CTX_set_session_cache_mode(id->ctx, SSL_SESS_CACHE_OFF);
     SSL_CTX_set_verify(id->ctx, SSL_VERIFY_PEER, NULL);
+    SSL_CTX_set_num_tickets(id->ctx, 0);
     ok = use_chain(id->ctx, chain, chain_length) && use_key(id->ctx, key, key_length);
   }
   ERR_clear_error();

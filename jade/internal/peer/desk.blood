@@ -20,7 +20,8 @@ fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) ne
         let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while !std.tasks.scope_cancelled() {
             let conn = try { if outside is .Some(g) && g.way == .Https { jade.wire.Wire.accept_private(door)? } else { jade.wire.Wire.accept(door)? } } catch {
-                jade.wire.Broken { .. } => {
+                jade.wire.Broken { what } => {
+                    if outside is .Some(_) { std.Log.warn("cannot accept from outside: $what") }
                     std.tasks.sleep(std.time.millis(100)) catch { std.tasks.Cancelled {} => break }
                     continue
                 },
@@ -28,8 +29,8 @@ fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) ne
             while lives.find_index({ t => std.tasks.Task.is_finished(t) }) is .Some(at) {
                 if Vec.try_remove(mut lives, at) is .Some(t) { std.tasks.Task.join_ok(move t) }
             }
-            if outside is .Some(_) && lives.len() >= OUTSIDERS {
-                turn_away(move conn)
+            if outside is .Some(g) && lives.len() >= OUTSIDERS {
+                turn_away(move conn, g)
                 continue
             }
             if move knocks.send(move conn) is .Err(e) {

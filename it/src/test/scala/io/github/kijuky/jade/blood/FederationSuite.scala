@@ -105,12 +105,12 @@ class FederationSuite extends FunSuite {
         val entry = service("book")
         entry.setName(AID(name, AID.ISLOCALNAME))
         platform.tell(
-          request(platform, FIPAManagementVocabulary.REGISTER, entry, 1)
+          request(FIPAManagementVocabulary.REGISTER, entry, 1)
         )
         platform.next()
       })
       val ask =
-        request(platform, FIPAManagementVocabulary.SEARCH, service("book"), 2)
+        request(FIPAManagementVocabulary.SEARCH, service("book"), 2)
       ask.setProtocol("iterated-fipa-request")
       ask.setConversationId("batches")
       val answers =
@@ -136,7 +136,6 @@ class FederationSuite extends FunSuite {
   }
 
   private def request(
-      platform: JadeDesk,
       action: String,
       description: DFAgentDescription,
       max: Long

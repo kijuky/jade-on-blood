@@ -6,6 +6,7 @@ Package {
     name: "jade.tls"
     caps: [.Net, .Clock, .Random, .Fs]
     deps: [
+        Dep { name: "jade.tls.host", caps: [.Fs] }
         Dep { name: "jade.wire", caps: [.Net] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]

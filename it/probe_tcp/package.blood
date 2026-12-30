@@ -1,0 +1,11 @@
+/// `probe`を、平文のTCPでつなぐもの。
+Package {
+    name: "probe_tcp"
+    entry: "probe_tcp.main"
+    caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random]
+    deps: [
+        Dep { name: "probe", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random] }
+        Dep { name: "echo", caps: [.Net, .Clock, .Scheduler, .Env, .Stdio] }
+        Dep { name: "jade.wire", caps: [.Net] }
+    ]
+}

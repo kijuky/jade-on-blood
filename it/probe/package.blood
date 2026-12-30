@@ -1,7 +1,6 @@
 /// 結合テストのための、依頼のとおりに動くエージェント。
 Package {
     name: "probe"
-    entry: "probe.main"
     caps: [.Net, .Clock, .Scheduler, .Env, .Stdio, .Random]
     deps: [
         Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }

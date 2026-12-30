@@ -1,0 +1,3 @@
+namespace probe_tcp
+
+pub fn main() -> u8 needs { jade.wire.Wire, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Stdio } { provide { std.tasks.PoolTasks, echo.Stderr } { probe.run() } }

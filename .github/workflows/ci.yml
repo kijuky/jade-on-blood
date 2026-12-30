@@ -48,7 +48,8 @@ jobs:
       - run: |
           blood build echo_tcp.main -o build/echo_tcp
           blood build echo_tls.main -o build/echo_tls
-          blood build probe.main -o build/probe
+          blood build probe_tcp.main -o build/probe
+          blood build probe_https.main -o build/probe_https
           blood build wasm_host.main -o build/wasm_host
           blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
       # Java と sbt の版は .tool-versions にある

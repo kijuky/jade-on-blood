@@ -6,7 +6,7 @@ Package {
     name: "jade.tls.mutual"
     caps: [.Fs]
     test_caps: [.Random]
-    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+    deps: [Dep { name: "jade.tls.host", caps: [.Fs] }, Dep { name: "tls", source: .Blood, caps: [.Fs] }]
     ffi: Ffi {
         symbols: ["jade_tls_*"]
         linux: Link {

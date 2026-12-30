@@ -1,0 +1,13 @@
+/// TLSで待ち受ける側。
+namespace jade.tls.host
+
+/// 証明書を見せられる`tls.Tls`の層が、一緒に備える（`jade.tls.mutual.Live`）。
+pub shareable service Host default Absent {
+    /// 受けた接続を1つ始める。続きは、`tls.Tls`で進める。
+    fn open_server(now: std.time.Timestamp) -> tls.Conn fails { tls.Error }
+}
+
+/// 見せる証明書がないので、待ち受けられない。
+pub layer Absent: Host {
+    fn open_server(_now: std.time.Timestamp) -> tls.Conn fails { tls.Error } { fail tls.Error.Protocol { rule: .InternalError, at: .ClientHello } }
+}

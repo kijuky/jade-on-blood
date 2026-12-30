@@ -11,13 +11,8 @@ void jade_tls_conn_free(conn *c) {
   OPENSSL_free(c);
 }
 
-// `address`なら、`name`はIPの住所の、4バイトか16バイト。`now`は、証明書の期限を確かめる時刻。
-conn *jade_tls_conn(identity *id, const uint8_t *name, size_t length, uint32_t address, int64_t now) {
-  char text[256];
-  ERR_clear_error();
-  if (!id || length == 0 || length >= sizeof text || (!address && memchr(name, 0, length))) return NULL;
-  memcpy(text, name, length);
-  text[length] = 0;
+// `now`は、証明書の期限を確かめる時刻。
+static conn *begin(identity *id, int64_t now) {
   conn *c = OPENSSL_zalloc(sizeof *c);
   if (!c) return NULL;
   c->alert = -1;
@@ -35,18 +30,43 @@ conn *jade_tls_conn(identity *id, const uint8_t *name, size_t length, uint32_t a
   SSL_set_bio(c->ssl, c->in, c->out);
   SSL_set_app_data(c->ssl, c);
   SSL_set_info_callback(c->ssl, note_alert);
-  SSL_set_connect_state(c->ssl);
   X509_VERIFY_PARAM *param = SSL_get0_param(c->ssl);
   X509_VERIFY_PARAM_set_time(param, (time_t)now);
-  // 名前はSANだけを見る。古い書き方の名前（CN）は使わない。
-  X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
   // 信用すると渡されたものは、途中の発行元でも、そこで終わりにしてよい。
   X509_VERIFY_PARAM_set_flags(param, X509_V_FLAG_PARTIAL_CHAIN);
-  int ok = address ? X509_VERIFY_PARAM_set1_ip(param, name, length) == 1
-                   : X509_VERIFY_PARAM_set1_host(param, text, 0) == 1 && SSL_set_tlsext_host_name(c->ssl, text) == 1;
-  X509_STORE *store = ok ? X509_STORE_new() : NULL;
+  X509_STORE *store = X509_STORE_new();
   if (store && SSL_set0_verify_cert_store(c->ssl, store) == 1) return c;
   X509_STORE_free(store);
+  jade_tls_conn_free(c);
+  return NULL;
+}
+
+// 受けた側。`ask`なら、相手にも証明書を求め、見せなければ断る。
+conn *jade_tls_visit(identity *id, uint32_t ask, int64_t now) {
+  ERR_clear_error();
+  conn *c = id ? begin(id, now) : NULL;
+  if (!c) return NULL;
+  SSL_set_accept_state(c->ssl);
+  SSL_set_verify(c->ssl, ask ? SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT : SSL_VERIFY_NONE, NULL);
+  return c;
+}
+
+// つなぐ側。`address`なら、`name`はIPの住所の、4バイトか16バイト。
+conn *jade_tls_conn(identity *id, const uint8_t *name, size_t length, uint32_t address, int64_t now) {
+  char text[256];
+  ERR_clear_error();
+  if (!id || length == 0 || length >= sizeof text || (!address && memchr(name, 0, length))) return NULL;
+  memcpy(text, name, length);
+  text[length] = 0;
+  conn *c = begin(id, now);
+  if (!c) return NULL;
+  SSL_set_connect_state(c->ssl);
+  X509_VERIFY_PARAM *param = SSL_get0_param(c->ssl);
+  // 名前はSANだけを見る。古い書き方の名前（CN）は使わない。
+  X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+  int ok = address ? X509_VERIFY_PARAM_set1_ip(param, name, length) == 1
+                   : X509_VERIFY_PARAM_set1_host(param, text, 0) == 1 && SSL_set_tlsext_host_name(c->ssl, text) == 1;
+  if (ok) return c;
   jade_tls_conn_free(c);
   return NULL;
 }

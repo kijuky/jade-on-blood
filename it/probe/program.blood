@@ -42,7 +42,7 @@ priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     let port: Option<u64> = try std.text.parse_u64(text)
     let limit: Option<u64> = try millis("JADE_HTTP_MAX", 10_000_000)
     let .Some(p) = port else { return .None }
-    .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0 })
+    .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0, secure: std.sys.Env.var("JADE_HTTPS_OWN") is .Some(_), host: std.sys.Env.var("JADE_HTTP_HOST") ?? "" })
 }
 
 /// ほかのプラットフォームとの、IIOPの口。

@@ -2,12 +2,15 @@ package io.github.kijuky.jade.blood
 
 import jade.core.AID
 
-/** ほかのプラットフォームから見た、JADE のプラットフォームの名前と、HTTP の MTP の口です。 */
+/** ほかのプラットフォームから見た、JADE のプラットフォームの名前と、HTTP の MTP の口です。`keys` を渡すと、HTTPS になります。 */
 final case class Outside(
     platform: String,
-    port: Int = JadePlatform.freePort()
+    port: Int = JadePlatform.freePort(),
+    keys: Option[KeyStore] = None
 ) {
-  val address = s"http://127.0.0.1:$port/acc"
+  val address: String =
+    if (keys.isEmpty) s"http://127.0.0.1:$port/acc"
+    else s"https://localhost:$port/acc"
 
   def options: Seq[String] =
     Seq(
@@ -15,7 +18,7 @@ final case class Outside(
       platform,
       "-mtps",
       s"jade.mtp.http.MessageTransportProtocol($address)"
-    )
+    ) ++ keys.fold(Nil)(_.door)
 
   /** このプラットフォームの `name` の、住所付きの ID です。 */
   def agent(name: String): AID = {
