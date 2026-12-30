@@ -1,0 +1,7 @@
+/// `jade.store`: プロセスが落ちても残しておくものの、置き場所のインターフェース。
+///
+/// 置き場所は選ばず、使う人が[[jade.store.Store]]のレイヤーとして渡す。ディスクに残すなら[[jade.store.disk]]。
+Package {
+    name: "jade.store"
+    caps: []
+}

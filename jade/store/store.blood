@@ -1,0 +1,51 @@
+/// 残しておくものの置き場所。使う人がレイヤーとして渡す。
+namespace jade.store
+
+/// 書けなかった、または読めなかった。書けなかったものは、前の中身のまま残る。
+@derive(std.Eq, std.Show)
+pub struct Unkept { pub what: str }
+
+/// 残っている1つ。
+@derive(std.Eq)
+pub struct Item { pub key: str, pub data: Vec<u8> }
+
+/// `shelf`は、残すものの種類。`shelf`と`key`は、[[is_plain]]の名前だけ。
+///
+/// 1つの置き場所は、同時に1つのプロセスだけが使う。2つで使うと、同じエージェントが両方で動く。同じ`key`は、同時に呼ばれない。
+pub shareable service Store default Nowhere {
+    /// 書いたものが、プロセスが落ちても残るか。
+    fn keeps() -> bool
+    /// `shelf`に残っているもの。`key`の順。
+    fn read(shelf: str) -> Vec<Item> fails { Unkept }
+    /// 置き換える。電源が落ちても消えないところまで書いてから戻る。
+    fn write(shelf: str, key: str, data: Vec<u8>) fails { Unkept }
+    /// なければ、何もしない。
+    fn remove(shelf: str, key: str) fails { Unkept }
+}
+
+/// 何も残さない。
+pub layer Nowhere: Store {
+    fn keeps() -> bool { false }
+
+    fn read(_shelf: str) -> Vec<Item> fails { Unkept } { [] }
+
+    fn write(_shelf: str, _key: str, _data: Vec<u8>) fails { Unkept } {}
+
+    fn remove(_shelf: str, _key: str) fails { Unkept } {}
+}
+
+/// 英小文字、数字、`.`、`-`だけで、`.`で始まらない。
+pub fn is_plain(name: str) -> bool {
+    if name.is_empty() || name.byte(0) == '.' { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '.' || b == '-') { return false }
+    }
+    true
+}
+
+/// どんな名前からでも作れる、[[is_plain]]の名前。違う名前からは、違うものができる。
+pub fn key_of(name: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(name))
+    std.enc.hex_str(digest)
+}

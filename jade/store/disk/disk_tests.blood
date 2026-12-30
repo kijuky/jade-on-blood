@@ -1,0 +1,34 @@
+namespace jade.store.disk
+
+test "what was written stays for the next process, and is replaced whole" {
+    provide { std.sys.Host } {
+        let place = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close(move place)?
+        let path = place.join("kept")?
+        provide { Directory(path.clone()) } {
+            assert jade.store.Store.keeps() && jade.store.Store.read("wasm")?.is_empty()
+            jade.store.Store.write("wasm", "b", [1])?
+            jade.store.Store.write("wasm", "a.x", [2])?
+            jade.store.Store.write("wasm", "b", [3, 4])?
+            jade.store.Store.write("df", "b", [5])?
+            jade.store.Store.remove("wasm", "never")?
+            // 前のプロセスが使っている間は、使えない。
+            let second = try { provide { Directory(path.clone()) } { jade.store.Store.keeps() } } catch { jade.store.Unkept { what } => {
+                assert what.ends_with("is used by another process")
+                false
+            } }
+            assert !second
+        }
+        std.sys.Fs.write("$path/wasm/.b.blood-tmp-1-1", [9])?
+        provide { Directory(path.clone()) } {
+            assert jade.store.Store.read("wasm")? == [jade.store.Item { key: "a.x", data: [2] }, jade.store.Item { key: "b", data: [3, 4] }]
+            jade.store.Store.remove("wasm", "b")?
+            assert jade.store.Store.read("wasm")?.len() == 1 && jade.store.Store.read("df")?.len() == 1
+        }
+    }
+}
+
+test "a name that could leave the directory is refused" {
+    for name in ["", ".", "..", "../x", "a/b", "A", "あ"] { assert !jade.store.is_plain(name) }
+    assert jade.store.is_plain(jade.store.key_of("../あ")) && jade.store.key_of("a") != jade.store.key_of("b")
+}

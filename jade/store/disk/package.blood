@@ -1,0 +1,7 @@
+/// `jade.store.disk`: [[jade.store.Store]]を、ディレクトリーのファイルに残すレイヤー。
+Package {
+    name: "jade.store.disk"
+    caps: [.Fs]
+    test_caps: [.Env]
+    deps: [Dep { name: "jade.store", caps: [] }]
+}

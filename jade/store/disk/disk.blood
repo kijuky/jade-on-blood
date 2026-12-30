@@ -1,0 +1,62 @@
+/// 1つずつ、ファイルに残す。
+namespace jade.store.disk
+
+/// 使っている間、ほかのプロセスに使わせないためのファイル。
+priv const LOCK: str = "lock"
+
+/// `path`のディレクトリーに残す。なければ作る。ほかのプロセスが使っていれば失敗する。
+///
+/// 中身は、エージェントの状態やメッセージそのもの。ファイルは、作った人だけが読める。
+pub layer Directory(move path: str): jade.store.Store needs { std.sys.Fs } fails { jade.store.Unkept } {
+    let lock: std.os.Fd = hold(path)?
+    defer std.sys.Fs.close_quiet(move lock)
+
+    fn keeps() -> bool { true }
+
+    fn read(shelf: str) -> Vec<jade.store.Item> fails { jade.store.Unkept } {
+        let at = within(path, shelf)?
+        let out: Vec<jade.store.Item> = []
+        try {
+            if !std.sys.Fs.exists(at)? { return out }
+            for e in std.sys.Fs.list(at)? {
+                // 書きかけで落ちたものは、名前が`.`で始まる。
+                if jade.store.is_plain(e.name) { out.push(jade.store.Item { key: e.name.clone(), data: std.sys.Fs.read("$at/${e.name}")? }) }
+            }
+        } catch { e => fail unkept(e) }
+        out
+    }
+
+    fn write(shelf: str, key: str, data: Vec<u8>) fails { jade.store.Unkept } {
+        let at = within(path, shelf)?
+        let file = within(at, key)?
+        try {
+            std.sys.Fs.make_dir_all(at)?
+            std.sys.Fs.write(file, data)?
+        } catch { e => fail unkept(e) }
+    }
+
+    fn remove(shelf: str, key: str) fails { jade.store.Unkept } {
+        let file = within(within(path, shelf)?, key)?
+        try { if std.sys.Fs.exists(file)? { std.sys.Fs.remove(file)? } } catch { e => fail unkept(e) }
+    }
+}
+
+priv fn unkept(e: std.sys.IoError) -> jade.store.Unkept { jade.store.Unkept { what: "${e.path}: ${e.kind.message()}" } }
+
+priv fn within(path: str, name: str) -> str fails { jade.store.Unkept } {
+    if !jade.store.is_plain(name) { fail jade.store.Unkept { what: "cannot keep under the name $name" } }
+    "$path/$name"
+}
+
+priv fn hold(path: str) -> std.os.Fd needs { std.sys.Fs } fails { jade.store.Unkept } {
+    try {
+        std.sys.Fs.make_dir_all(path)?
+        let fd = std.sys.Fs.open("$path/$LOCK", .ReadWriteCreate)?
+        errdefer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        fd
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail jade.store.Unkept { what: "$path is used by another process" },
+        e => fail unkept(e),
+    }
+}
