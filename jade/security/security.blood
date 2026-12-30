@@ -56,7 +56,7 @@ priv fn same(a: str, b: str) -> bool {
 @derive(std.Eq)
 pub struct Realm {
     pub users: Users
-    /// メインコンテナーと、そこで動かすエージェントの持ち主。
+    /// メインコンテナーと、そこで動かすエージェントの所有者。
     pub owner: Credentials
     pub policy: Policy
 }
@@ -64,7 +64,7 @@ pub struct Realm {
 /// 参加するコンテナーの設定。
 @derive(std.Eq)
 pub struct Login {
-    /// コンテナーと、そこで動かすエージェントの持ち主。
+    /// コンテナーと、そこで動かすエージェントの所有者。
     pub credentials: Credentials
     /// このコンテナーだけの決まり。全体の決まりに加えて確かめる。
     pub policy: Policy = Policy.free()

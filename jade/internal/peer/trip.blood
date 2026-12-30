@@ -22,7 +22,7 @@ fn Member.exchange_within(m: Member, addr: std.sys.SocketAddr, call: Call, limit
     done(Call.decode(back.data ?? [])?)?
 }
 
-/// 断られたら[[Refused]]。
+/// 拒否されたら[[Refused]]。
 priv fn done(answer: Call) -> Call fails { Refused } {
     if answer.code == OK { return answer.clone() }
     let message = if answer.params.len() > 1 && answer.params[1] is .Text(s) { s.clone() } else { "" }
@@ -70,12 +70,12 @@ fn Member.manage(m: Member, code: u32, params: Vec<Value>) -> Value needs { jade
     m.exchange(main, call)?.first()
 }
 
-/// `container`の、`service`の口。なければ`.None`。
+/// `container`の、`service`のエンドポイント。なければ`.None`。
 fn Member.find(m: Member, service: str, container: str) -> Option<Node> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if m.manage(FIND_SLICE, [.Text(service.clone()), .Text(container.clone())])? is .Slice { node, .. } { node.clone() } else { .None }
 }
 
-/// `node`のサービスにコマンドを送る。断られたら[[Refused]]。
+/// `node`のサービスにコマンドを送る。拒否されたら[[Refused]]。
 fn Member.order(m: Member, node: Node, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     accepted(m.reach(node, Call { code: ACCEPT, object: node.id, params: [.Order(o.clone())] })?.first())?
 }

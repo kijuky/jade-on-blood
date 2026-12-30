@@ -127,7 +127,7 @@ pub fn get_message(mut r: std.bytes.Reader) -> jade.acl.Message fails { jade.acl
     }
 }
 
-/// 文字列の内容は、JADE側のJVMの既定の文字コードで届く。UTF-8のほかは読み替えられない。
+/// 文字列の内容は、JADE側のJVMのデフォルトの文字コードで届く。UTF-8のほかは読み替えられない。
 priv fn decode_content(mut r: std.bytes.Reader) -> jade.acl.Content fails { jade.acl.Bad } {
     let kind = jade.internal.bytes.get_u8(mut r)?
     if kind == 0 { return .Empty }

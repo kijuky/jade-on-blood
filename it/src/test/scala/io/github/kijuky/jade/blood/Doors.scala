@@ -10,7 +10,7 @@ import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.UninstallMTP
 import jade.lang.acl.ACLMessage
 
-/** AMS に頼んで、コンテナー `container` の、ほかのプラットフォームへの口（MTP）を開け閉めします。頼み方は、JADE の RMA と同じです。 */
+/** AMS に頼んで、コンテナー `container` の、MTPを開け閉めします。頼み方は、JADE の RMA と同じです。 */
 class Doors(desk: JadeDesk, container: String) {
   import Doors.Http
 
@@ -24,7 +24,7 @@ class Doors(desk: JadeDesk, container: String) {
     )
   }
 
-  /** 開いた口のアドレスか、断られたわけです。`address` を省くと、相手に任せます。 */
+  /** 開いた MTP のアドレスか、拒否された理由です。`address` を省くと、相手に任せます。 */
   def open(
       address: Option[String],
       className: String = Http

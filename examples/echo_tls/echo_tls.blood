@@ -4,7 +4,7 @@
 ///
 /// `SERVER-NAME`は、JADEの証明書のSAN（別名）に載っている名前。`CERTIFICATES.pem`は信用する証明書。
 /// `MINE.pem`と`KEY.pem`は、こちらの証明書とその鍵。
-/// 渡すのは、証明書を求める、JADEの`BEManagementService`の口につなぐとき。
+/// 渡すのは、証明書を求める、JADEの`BEManagementService`のポートにつなぐとき。
 namespace echo_tls
 
 priv const PEM_MAX: u64 = 1024 * 1024

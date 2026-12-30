@@ -48,7 +48,7 @@ priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs 
 test "an agent moves only where it is admitted" {
     provide { Toys, std.sys.Random.Live, Ticks } {
         assert asked(anyone(), ["add", "go to dock@b", "add"])? == ["count 1", "count 2", "counter@b"]
-        // 移動先が使わせるものは、元の場所と同じとは限らない。ここでは、送信を許していないので断られる。
+        // 移動先が使わせるものは、元の場所と同じとは限らない。ここでは、送信を許していないので拒否される。
         let mover: Vec<Permission> = [Permission { capability: "move" }]
         assert asked(mover, ["go to dock@b"])? == ["counter@a"]
     }

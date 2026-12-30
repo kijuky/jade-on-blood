@@ -32,7 +32,7 @@ class CompressionSuite extends FunSuite {
     })
   }
 
-  test("元に戻せないコマンドを断っても、接続は続き、つなぎ直せば届く") {
+  test("元に戻せないコマンドを拒否しても、接続は続き、再接続すれば届く") {
     withEcho(squeeze = false)((platform, relay, blood) => {
       relay.breakNextCommand(Side.Inp)
       platform.tell("blood", "broken")

@@ -53,7 +53,7 @@ struct Entry { cause: Cause, at_ms: u64 }
 /// エンコードした[[Next]]。
 struct Turn { state: Vec<u8>, wants: Vec<Want> }
 
-/// `entry`を片づけたあとの写し。まだ何も外に見せない。
+/// `entry`を片づけたあとのコピー。まだ何も外に見せない。
 fn Held.apply(h: Held, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
     let platform = h.seat.platform.clone()
     let core = h.core.clone()
@@ -182,7 +182,7 @@ fn Held.digest(h: Held) -> Vec<u8> {
     std.crypto.sha256(body.view_of()).to_vec()
 }
 
-/// 預かった出来事を片づけて、続きを始められる形にする。
+/// 預かったイベントを片づけて、続きを始められる形にする。
 fn Held.replay(h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
     if h.log.len() == 0 { return h.clone() }
     let out = h.clone()

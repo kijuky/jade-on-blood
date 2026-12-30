@@ -15,14 +15,14 @@ import java.nio.file.Path
 import java.time.Clock
 import scala.util.Using
 
-/** WASM のエージェントが、Blood のホストと、本物の JADE の間を、状態を持って行き来します。
+/** WASM のエージェントが、Blood のホストと、オリジナルの JADE の間を、状態を持って行き来します。
   *
   * Blood のホストは、別の JVM の JADE のプラットフォームにつなぎます。モジュールは、JADE の側の C のものと、Blood のものの両方です。
   */
 class WasmSuite extends FunSuite, WasmAgents {
   private val away = Outside("away")
 
-  /** `home` に [[JadePlatform]] と受け入れ係、`away` に Blood のホストのいる 2 つのプラットフォームです。 */
+  /** `home` に [[JadePlatform]] と受け入れエージェント、`away` に Blood のホストのいる 2 つのプラットフォームです。 */
   private def between(module: Path, accepting: String*)(
       name: String,
       from: String*

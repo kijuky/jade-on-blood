@@ -64,7 +64,7 @@ pub fn get_u64(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
     match r.u64_be() { .Some(x) => x, .None => fail jade.acl.Bad { what: "unexpected end" } }
 }
 
-/// `n`バイトを取り出して複製する。
+/// `n`バイトを取り出してコピーする。
 pub fn get_bytes(mut r: std.bytes.Reader, n: u64) -> Vec<u8> fails { jade.acl.Bad } {
     if n > r.remaining() { fail jade.acl.Bad { what: "unexpected end" } }
     let out = std.bytes.Bytes.with_capacity(n)

@@ -23,7 +23,7 @@ jobs:
           # it/jade は、JADE の側で WASM のエージェントを動かすもののソース
           submodules: true
       - name: Blood を入れる
-        # 版は workspace.blood の toolchain に合わせる
+        # バージョンは workspace.blood の toolchain に合わせる
         run: |
           version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
           curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
@@ -53,9 +53,9 @@ jobs:
           blood build wasm_host.main -o build/wasm_host
           blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
           blood build alarm --target wasm32-unknown-unknown --emit cdylib -o build/alarm.wasm
-      # Java と sbt の版は .tool-versions にある
+      # Java と sbt のバージョンは .tool-versions にある
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - name: 本物の JADE につないで確かめる
+      - name: オリジナルの JADE につないで確かめる
         working-directory: it
         run: sbt --server --batch scalafmtCheckAll scalafmtSbtCheck testFull
 
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          # このジョブで使うツールだけを入れる（版は mise.ci.toml）
+          # このジョブで使うツールだけを入れる（バージョンは mise.ci.toml）
           install_args: cloc
       - name: Fail on files over 200 lines of code
         # cloc は Blood を知らないので、コメントの書き方が同じ Rust として数える
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          # このジョブで使うツールだけを入れる（版は mise.ci.toml）
+          # このジョブで使うツールだけを入れる（バージョンは mise.ci.toml）
           install_args: github:kucherenko/jscpd
       # jscpd も Blood を知らないので、Rust として読む
       - run: jscpd --format scala,rust --formats-exts rust:blood --min-tokens 50 --reporters console --ignore "**/target/**" --ignore-pattern '\A((\s*//[^\n]*)|(\s*(package|namespace|import)\s+[^\n{]+(\{[^}]*\})?))+' --exit-code 1 .

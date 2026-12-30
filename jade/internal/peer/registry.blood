@@ -1,4 +1,4 @@
-/// メインコンテナーの名簿。どのコンテナーが参加し、どのエージェントがどこにいるか。
+/// メインコンテナーのレジストリ。どのコンテナーが参加し、どのエージェントがどこにいるか。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.ContainerTable, jade.core.GADT).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -11,7 +11,7 @@ struct Guest {
     node: Node
     host: str
     services: Vec<str>
-    /// 持ち主。権限を確かめないなら、空。
+    /// 所有者。権限を確かめないなら、空。
     owner: str = ""
 }
 
@@ -91,7 +91,7 @@ fn Registry.resident(r: Registry, agent: str) -> Option<Resident> {
     .Some(x.clone())
 }
 
-/// `agent`の居場所を`container`に替える。どちらかがいなければ`false`。
+/// `agent`のロケーションを`container`に替える。どちらかがいなければ`false`。
 fn Registry.rehouse(mut r: Registry, agent: str, container: str) -> bool {
     if r.guest(container) is .None { return false }
     let .Some(x) = r.resident(agent) else { return false }

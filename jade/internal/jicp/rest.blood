@@ -1,7 +1,7 @@
 /// 接続の一時休止（drop-down）。しばらく何も流れなければ、BackEndを残したまま2本とも切り、送るものができたら
-/// つなぎ直す。
+/// 再接続する。
 ///
-/// 休む間に届いたメッセージはBackEndにたまる。BackEndからこちらを起こす手段はないので、届くのはつなぎ直したあと。
+/// 休む間に届いたメッセージはBackEndにたまる。BackEndからこちらを起こす手段はないので、届くのは再接続したあと。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIFEDispatcher, jade.imtp.leap.nio.NIOBEDispatcher).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -34,9 +34,9 @@ fn left(from: u64, ms: u64) -> u64 needs { std.sys.Clock } {
 
 fn Link.resting(l: Link) -> bool { l.session.with { mut s => s.resting } }
 
-/// 休むことをBackEndに伝える。配りかけのコマンドがあれば断られ、`.None`になる。
+/// 休むことをBackEndに伝える。配りかけのコマンドがあれば拒否され、`.None`になる。
 fn Link.lie_down(l: Link, fd: jade.wire.Conn) -> Option<Outcome> needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
-    // BackEndは返事のすぐあとにINPを切る。それをつなぎ直さないように、先に印を付ける。
+    // BackEndは返事のすぐあとにINPを切る。それを再接続しないように、先に印を付ける。
     l.session.with { mut s => s.resting = true }
     let reply = l.ask(fd, Packet { kind: DROP_DOWN })?
     if reply is .Some(r) && r.kind == RESPONSE {
@@ -52,7 +52,7 @@ fn Link.lie_down(l: Link, fd: jade.wire.Conn) -> Option<Outcome> needs { jade.wi
 
 /// 休みを終える。
 ///
-/// 印を見て待っているINPは、通知を1つ受けるとつなぎ始める。印の付かない間に切れたINPは、自分でつなぎ直す。
+/// 印を見て待っているINPは、通知を1つ受けるとつなぎ始める。印の付かない間に切れたINPは、自分で再接続する。
 fn Link.get_up(l: Link) {
     let lost = l.session.with { mut s =>
         let was = s.resting

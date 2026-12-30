@@ -15,7 +15,7 @@ class TwinCrashSuite extends FunSuite {
   private val crashes = sys.env.get("TWIN_CRASHES").fold(5)(_.toInt)
   override val munitTimeout: Duration = 60.seconds + crashes * 10.seconds
 
-  /** `JADE_TWIN` に渡す口と、それで動いているプロセス。 */
+  /** `JADE_TWIN` に渡すポートと、それで動いているプロセス。 */
   private type Twin = (String, Program)
 
   private def start(platform: JadePlatform, ports: String): Twin = (

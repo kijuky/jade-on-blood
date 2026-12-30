@@ -7,7 +7,7 @@ import munit.FunSuite
 import java.net.ConnectException
 import scala.util.Using
 
-/** 動いているコンテナーに、AMS から、ほかのプラットフォームへの口を足したり、外したりします。 */
+/** 動いているコンテナーに、AMS から、ほかのプラットフォームの MTP を足したり、外したりします。 */
 class DoorsSuite extends FunSuite {
   private val away = Outside("away")
   private val gate = Outside("net")
@@ -20,7 +20,7 @@ class DoorsSuite extends FunSuite {
     Letter(message)
   }
 
-  /** 口を開け、`to` とやり取りし、閉じて、また開けます。 */
+  /** MTP を開け、`to` とやり取りし、閉じて、また開けます。 */
   private def check(doors: Doors, to: AID): Unit =
     Using.resource(PostBox(away))(box => {
       def exchange(): Unit = {
@@ -67,7 +67,7 @@ class DoorsSuite extends FunSuite {
         val to = AID("blood", AID.ISLOCALNAME)
         to.addAddresses(gate.address)
         check(Doors(platform, "Container-1"), to)
-        // アドレスを任せると、JADE と同じ口になる
+        // アドレスを任せると、JADE と同じアドレスになる
         assertEquals(
           Doors(platform, "Container-1").open(None),
           Right("http://127.0.0.1:7778/acc")

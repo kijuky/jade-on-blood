@@ -113,7 +113,7 @@ priv fn Host.perform(h: Host, c: jade.Container, agent: jade.Agent, asked: Vec<E
     }
 }
 
-/// 移ってきたエージェントを、同じ名前で登録する。できなければ断る。
+/// 移ってきたエージェントを、同じ名前で登録する。できなければ拒否する。
 priv fn Host.settle_in(h: Host, c: jade.Container, dock: jade.Agent, resident: Resident, refusal: jade.acl.Message) needs { jade.wasm.engine.Engine } {
     let agent = c.register(resident.own.local_name()) catch {
         jade.Refused { .. } | jade.Disconnected {} | jade.acl.Bad { .. } => {

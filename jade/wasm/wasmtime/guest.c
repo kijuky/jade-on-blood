@@ -1,6 +1,6 @@
-// モジュールの実体を作り、片づけるまで。
+// モジュールのインスタンスを作り、片づけるまで。
 //
-// どの呼び出しも、失敗したら`jade_wasmtime_problem`にわけが残る。その後は、`jade_wasmtime_close`だけを呼べる。
+// どの呼び出しも、失敗したら`jade_wasmtime_problem`に理由が残る。その後は、`jade_wasmtime_close`だけを呼べる。
 #include <pthread.h>
 
 #include "shim.h"
@@ -18,7 +18,7 @@ static void start_engine(void) {
   // 自分のスレッドを作らせない。
   wasmtime_config_parallel_compilation_set(config, false);
   // プロトコルの「使ってよいWASMの機能」（WebAssembly 2.0の範囲）に合わせる。上限を付けられないメモリを使うものは、ここで
-  // 断る。`gc_support`は`externref`に要るので、残す。ホストは参照を渡さないので、中身はいつも`null`になる。
+  // 拒否する。`gc_support`は`externref`に要るので、残す。ホストは参照を渡さないので、中身はいつも`null`になる。
   wasmtime_config_wasm_multi_value_set(config, true);
   wasmtime_config_wasm_bulk_memory_set(config, true);
   wasmtime_config_wasm_reference_types_set(config, true);
@@ -74,7 +74,7 @@ guest *jade_wasmtime_open(const uint8_t *own, size_t length) {
   return g;
 }
 
-// モジュールを読み込み、実体を作り始める。続きは`jade_wasmtime_poll`で進める。
+// モジュールをロードし、インスタンスを作り始める。続きは`jade_wasmtime_poll`で進める。
 int jade_wasmtime_load(guest *g, const uint8_t *code, size_t length, uint32_t memory, uint32_t table) {
   wasmtime_store_limiter(g->store, memory, table, 1, 4, 1);
   wasmtime_error_t *error = shim_link(g->linker);

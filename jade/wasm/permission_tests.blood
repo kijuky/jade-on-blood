@@ -19,7 +19,7 @@ test "what is granted was both declared and offered" {
     let needs: Vec<Need> = [Need { permission: Permission { capability: "send" } }, Need { permission: Permission { capability: "now" }, required: false }]
     assert granted(needs, [Permission { capability: "send" }, Permission { capability: "log" }]) == Option.Some([Permission { capability: "send" }])
     assert granted(needs, [Permission { capability: "now" }]) is .None
-    // `*`を申告しても、`*`を許したことにAMSは入らない。
+    // `*`を宣言しても、`*`を許したことにAMSは入らない。
     let ams: Vec<Need> = [Need { permission: Permission { capability: "send", target: "ams@jade" } }]
     assert granted(ams, [Permission { capability: "send" }]) is .None
 }

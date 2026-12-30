@@ -7,7 +7,7 @@ namespace jade.internal.peer
 
 /// 同時に相手をする接続の数。超えたら、1つ答えるごとに切る。
 priv const CROWD: u64 = 150
-/// ほかのプラットフォームからの接続の数。超えたら断る。
+/// ほかのプラットフォームからの接続の数。超えたら拒否する。
 priv const OUTSIDERS: u64 = 40
 /// 代わりのコンテナーが終わったかを確かめる間隔。
 priv const SEAT_MS: i64 = 200
@@ -17,7 +17,7 @@ priv fn accept(door: jade.wire.Conn, outside: Option<Gate>) -> jade.wire.Conn ne
     if g.way == .Https { jade.wire.Wire.accept_private(door)? } else { jade.wire.Wire.accept_plain(door)? }
 }
 
-/// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。`outside`は、ほかのプラットフォームの相手の口。
+/// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。`outside`は、ほかのプラットフォームを相手にするMTP。
 fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let knocks = std.sync.Channel.new<jade.wire.Conn>(0)
     defer std.sync.Channel.close_drain(move knocks) { move c => jade.wire.Wire.close(move c) }

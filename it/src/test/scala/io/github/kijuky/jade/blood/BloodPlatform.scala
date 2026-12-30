@@ -1,6 +1,6 @@
 package io.github.kijuky.jade.blood
 
-/** Blood で書いたメインコンテナー `blood` と、それに参加した、本物の JADE の通常のコンテナー。話し相手は、JADE の側に居ます。 */
+/** Blood で書いたメインコンテナー `blood` と、それに参加した、オリジナルの JADE の通常のコンテナー。話し相手は、JADE の側に居ます。 */
 class BloodPlatform private (val lead: Program, port: Int, joining: Joining)
     extends JadeGuest(port) {
   override protected def member: String =

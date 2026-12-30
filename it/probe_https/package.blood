@@ -1,4 +1,4 @@
-/// `probe`の、ほかのプラットフォームとの口を、HTTPSにしたもの。
+/// `probe`の、ほかのプラットフォームとのMTPを、HTTPSにしたもの。
 Package {
     name: "probe_https"
     entry: "probe_https.main"

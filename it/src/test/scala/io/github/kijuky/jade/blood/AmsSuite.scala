@@ -5,7 +5,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたメインコンテナーの AMS に、本物の JADE のクラスで作った頼みごとをします。 */
+/** Blood で書いたメインコンテナーの AMS に、オリジナルの JADE のクラスで作った頼みごとをします。 */
 class AmsSuite extends FunSuite {
   private val second = "Container-2"
 
@@ -25,7 +25,7 @@ class AmsSuite extends FunSuite {
     answer.getContent
   }
 
-  test("コンテナーと、そこに居るエージェントと、居場所を答える") {
+  test("コンテナーと、そこに居るエージェントと、ロケーションを答える") {
     withPeer((platform, _) => {
       assertEquals(
         platform.containers(),
@@ -69,7 +69,7 @@ class AmsSuite extends FunSuite {
     })
   }
 
-  test("JADE のコンテナーどうしで、状態を持ったまま、エージェントを移したり写したりする") {
+  test("JADE のコンテナーどうしで、状態を持ったまま、エージェントを移したり、クローンを作ったりする") {
     withPeer((platform, _) => {
       def where(name: String) = {
         platform.tell(name, "where?")
@@ -95,7 +95,7 @@ class AmsSuite extends FunSuite {
     })
   }
 
-  test("よそのプラットフォームのエージェントを、名簿に載せて消す") {
+  test("よそのプラットフォームのエージェントを、レジストリに載せて消す") {
     Using.resource(BloodPlatform())(platform => {
       platform.list("far@away", on = true)
       expect(platform, ACLMessage.INFORM)

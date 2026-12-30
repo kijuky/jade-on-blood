@@ -1,4 +1,4 @@
-/// AMSが、監視ツール（RMAなど）に、プラットフォームで起きたことを知らせる。
+/// AMSが、監視ツール（RMAなど）に、プラットフォームで起きたことを通知する。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.ams, jade.domain.introspection.AMSSubscriber).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -10,7 +10,7 @@ fn watch_platform(main: jade.internal.peer.Member, m: jade.acl.Message) {
     if m.performative is .Subscribe { main.watched(m) } else if m.sender is .Some(who) { main.happen(.Unwatched { tool: who.local_name() }) }
 }
 
-/// 起きたことを、AMSが務めを終えるまで、起きた順に知らせ続ける。
+/// 起きたことを、AMSが務めを終えるまで、起きた順に通知し続ける。
 fn herald(c: Container, out: Outbox) {
     // ツールの名前と、通知に使う、中身のないメッセージ。
     let tools: Vec<(str, jade.acl.Message)> = []

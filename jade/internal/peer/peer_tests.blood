@@ -1,4 +1,4 @@
-/// 本物のJADEとの試験は`it/`にある。ここでは、そこで起こしにくいものだけを確かめる。
+/// オリジナルのJADEとの試験は`it/`にある。ここでは、そこで起こしにくいものだけを確かめる。
 namespace jade.internal.peer
 
 priv fn node() -> Node { Node { name: "Container-1", id: 7, platform: "P", spots: [Spot { host: "h", port: 1099 }] } }

@@ -8,7 +8,7 @@ namespace jade
 /// JADEで、相手やその先に届かなかったことを表す例外。
 priv const IMTP: str = "jade.core.IMTPException"
 
-/// 登録済みのエージェントと、そのトピックの購読と、続いている頼みと、止まっていることを、もう1度知らせる。
+/// 登録済みのエージェントと、そのトピックの購読と、続いている頼みと、止まっていることを、もう1度通知する。
 priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.Log } {
     let commands: Vec<jade.internal.jicp.Command> = []
     c.inboxes.with { mut all =>

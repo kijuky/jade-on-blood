@@ -4,7 +4,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたエージェントが、本物の JADE のトピックを購読します。 */
+/** Blood で書いたエージェントが、オリジナルの JADE のトピックを購読します。 */
 class TopicSuite extends TopicTests(JadePlatform(), Joining.Split) {
 
   test("JADE が起動し直しても、購読が続く") {

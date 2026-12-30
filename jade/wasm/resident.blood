@@ -1,4 +1,4 @@
-/// WASMのエージェント。移動したあとは、元の名前に届いたメッセージの転送係になる。
+/// WASMのエージェント。移動したあとは、元の名前に届いたメッセージの転送エージェントになる。
 namespace jade.wasm
 
 struct Resident {
@@ -102,7 +102,7 @@ priv fn Resident.converse(mut r: Resident, h: Host, m: jade.acl.Message, handoff
         (.Depart, .Running { guest }) => if h.take_order(conversation) is .Some(o) { r.obey(h, guest, o, mut out) },
         (.Depart, _) => if h.take_order(conversation) is .Some(_) { out.push(.Log("${r.own.name}: cannot move now")) },
         (.Returned, .Gone(away)) => if h.take(conversation) is .Some(arrival) { r.welcome(h, arrival, away, mut out) },
-        // 本人を移したあとに届いた断りは、送り直しているので、気にしない。
+        // 本人を移したあとに届いた拒否は、送り直しているので、気にしない。
         (.Refused { reason }, .Asking { guest, trip }) | (.Refused { reason }, .Creating { guest, trip })
         | (.Failed { reason }, .Asking { guest, trip }) | (.Failed { reason }, .Creating { guest, trip }) => if trip.conversation == conversation { r.stay(h, guest, trip, reason, mut out) },
         _ => {},

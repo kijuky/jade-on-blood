@@ -1,6 +1,6 @@
 /// エージェントの入れ物。
 ///
-/// [[Container.new]]は、分割コンテナーの端末側（FrontEnd）を作る。本物のJADEのメインコンテナーへ2本の接続を張り、
+/// [[Container.new]]は、分割コンテナーの端末側（FrontEnd）を作る。オリジナルのJADEのメインコンテナーへ2本の接続を張り、
 /// OUTはこちらからのコマンド、INPはあちらからのコマンドを運ぶ。[[Container.full]]は、通常のコンテナーを作る。
 /// [[Container.main]]は、メインコンテナーになって、ほかのコンテナーを受け入れる。
 ///
@@ -12,34 +12,34 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade
 
-/// つなぎ先と待ち時間。既定値はJADEと同じ。
+/// つなぎ先と待ち時間。デフォルト値はJADEと同じ。
 pub struct Config {
-    /// メインコンテナーのJICPの口。JADEの既定のポートは1099。
+    /// メインコンテナーのJICPのポート。JADEのデフォルトは1099。
     pub addr: std.sys.SocketAddr
     /// `addr`でBackEndを作れないときに、順に試すつなぎ先。作ったあとは、そのBackEndがなくなるまで移らない。
     pub others: Vec<std.sys.SocketAddr> = []
-    /// OUTに送るものがないとき、生きていることを知らせる間隔。
+    /// OUTに送るものがないとき、生きていることを通知する間隔。
     pub keep_alive_ms: u64 = 60_000
-    /// つなぎ直しを試みる間隔。
+    /// 再接続を試みる間隔。
     pub retry_ms: u64 = 10_000
     /// これだけつながらなければ、あきらめて終わる。
     pub max_disconnection_ms: u64 = 600_000
     /// 1つの返事を待つ長さ。
     pub response_ms: u64 = 30_000
     /// これだけ何も流れなければ、BackEndを残したまま接続を切って休む。送るものができるか、[[Container.wake]]すると、
-    /// つなぎ直す。休む間に届いたメッセージは、つなぎ直すまで受け取れない。返事を待つ間にも休むので、相手の返事に
+    /// 再接続する。休む間に届いたメッセージは、再接続するまで受け取れない。返事を待つ間にも休むので、相手の返事に
     /// かかる時間より長くすること。
     ///
-    /// 設定するときは、`managed`の口につなぐこと。既定の口のBackEndは、休むことを受け付けない。
+    /// 設定するときは、`managed`のポートにつなぐこと。デフォルトのポートのBackEndは、休むことを受け付けない。
     pub drop_down_ms: Option<u64> = .None
-    /// つなぎ先が、`jade.imtp.leap.nio.BEManagementService`の口（既定のポートは2099）か。`drop_down_ms`を設定すれば、いつも
+    /// つなぎ先が、`jade.imtp.leap.nio.BEManagementService`のポート（デフォルトは2099）か。`drop_down_ms`を設定すれば、いつも
     /// そうみなす。
     pub managed: bool = false
     /// トピックを使うか。メインコンテナーの側でも`TopicManagementService`が動いていること。
     pub topics: bool = false
     /// メインコンテナーから頼まれて作れるエージェントの種類。頼まれたら[[Container.next_birth]]で受け取る。
     /// `example.Echo[version=1.2]`のように、名前のあとに条件を書ける。頼む側が付けた条件が1つでも書いていないか
-    /// 違えば断る。`runtime`は、書かなければ`blood`とみなす。
+    /// 違えば拒否する。`runtime`は、書かなければ`blood`とみなす。
     pub classes: Vec<str> = []
     /// 権限を確かめるプラットフォーム（JADE-S）に、参加するときに名乗るユーザーと、このコンテナーだけの決まり。
     pub login: Option<jade.security.Login> = .None
@@ -53,16 +53,16 @@ pub struct Disconnected {}
 @derive(std.Eq, std.Show, Copy)
 pub struct NoMessage {}
 
-/// メインコンテナーが断った。`class`はJADEの例外のクラス名。
+/// メインコンテナーが拒否した。`class`はJADEの例外のクラス名。
 @derive(std.Eq, std.Show)
 pub struct Refused { pub class: str, pub message: str }
 
-/// 接続の受け持ちが終わったわけ。
+/// 接続の受け持ちが終わった理由。
 @derive(std.Eq, std.Show)
 pub enum Ended {
     /// つながらない、または切れたまま時間切れになった。
     Unreachable { what: str },
-    /// メインコンテナーが断った。
+    /// メインコンテナーが拒否した。
     Refused { what: str },
     /// 読めないデータが届いた。
     Garbled { what: str },
@@ -106,7 +106,7 @@ pub fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
         response_ms: config.response_ms,
         drop_down_ms: config.drop_down_ms,
         managed: config.managed || config.drop_down_ms is .Some(_),
-        // `#`は、項目の区切り。含んでいれば断られるように、そこまでで切れる。
+        // `#`は、項目の区切り。含んでいれば拒否されるように、そこまでで切れる。
         owner: if config.login is .Some(l) { "${l.credentials.user}:${l.credentials.password}" } else { "" },
         services: if config.topics { jade.internal.jicp.TOPIC_SERVICE } else { "" },
     }
@@ -151,16 +151,16 @@ priv fn drop_inbox(move i: Inbox) {
     jade.internal.Gate.release(move gate)
 }
 
-/// 終わりを頼む。メインコンテナーに知らせてから[[Container.run]]が戻る。
+/// 終わりを頼む。メインコンテナーに通知してから[[Container.run]]が戻る。
 pub fn Container.stop(c: Container) { c.line.stop() }
 
-/// 接続が休んでいたら、つなぎ直す。たまっていたメッセージが届く。通常のコンテナーでは、何もしない。
+/// 接続が休んでいたら、再接続する。たまっていたメッセージが届く。通常のコンテナーでは、何もしない。
 pub fn Container.wake(c: Container) { c.line.wake() }
 
 /// プラットフォームの名前。まだつながっていなければ空。
 pub fn Container.platform(c: Container) -> str { c.line.platform() }
 
-/// プラットフォームの、ほかのプラットフォームから届くアドレス（MTPの口）。まだつながっていないか、MTPがなければ空。
+/// プラットフォームの、ほかのプラットフォームから届くアドレス（MTP）。まだつながっていないか、MTPがなければ空。
 pub fn Container.addresses(c: Container) -> Vec<str> { c.line.addresses() }
 
 /// 接続を受け持つ。[[Container.stop]]か、メインコンテナーからの終了の指示で戻る。
@@ -173,7 +173,7 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
         }
     }
     let ended = scope {
-        // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
+        // 接続が終わると、続けて終わる。終わった理由を知っているのは接続の側なので、先に終わっても待つ。
         let servant = fork { obey(c) }
         let ended = if c.line.is_office() { try run_with_offices(c) } else { try c.line.run() }
         std.tasks.Task.join(move servant)

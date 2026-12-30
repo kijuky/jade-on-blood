@@ -16,7 +16,7 @@ pub struct Identity {
     priv visitors: Vec<Vec<u8>> = []
 }
 
-/// `https`で待ち受けるとき、`trusted`の証明書を見せない相手を断る。
+/// `https`で待ち受けるとき、`trusted`の証明書を見せない相手を拒否する。
 pub fn Identity.only(id: Identity, trusted: tls.TrustStore) -> Identity {
     let out = id.clone()
     for a in trusted.anchors() { out.visitors.push(std.slice.to_vec(a.der)) }
@@ -37,7 +37,7 @@ pub fn Identity.from_pem(chain: [u8], key: [u8]) -> Identity needs { Sys } fails
 
 /// 使えるのはTLS 1.3だけ。相手が証明書を求めなければ、見せずにつなぐ。
 ///
-/// `alpn`と`sig_schemes`は選べない。何か渡されたら断る。
+/// `alpn`と`sig_schemes`は選べない。何か渡されたら拒否する。
 pub layer Live(move id: Identity): tls.Tls, jade.tls.host.Host needs { Sys } {
     let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
     let own: u64 = hold(id)
@@ -48,7 +48,7 @@ pub layer Live(move id: Identity): tls.Tls, jade.tls.host.Host needs { Sys } {
         let (address, bytes) = name_bytes(name)
         let raw = Sys.conn(own, bytes, address, now.ns / 1_000_000_000)
         if raw == 0 { fail broken(.IllegalParameter, .ClientHello) }
-        // 断る証明書の一覧は、ここでは確かめられない。
+        // 拒否する証明書の一覧は、ここでは確かめられない。
         if !std.sync.Shared.with(roots, { store => trust_all(raw, store) }) {
             Sys.conn_free(raw)
             fail broken(.InternalError, .ClientHello)

@@ -35,7 +35,7 @@ pub fn Plea.found(p: Plea, m: jade.acl.Message, xs: Vec<Term>) -> jade.acl.Messa
     p.value(m, .List(all))
 }
 
-/// できなかったか、断る。`why`は、`already-registered`などの決まった語と、その説明。
+/// できなかったか、拒否する。`why`は、`already-registered`などの決まった語と、その説明。
 pub fn Plea.fault(p: Plea, m: jade.acl.Message, performative: jade.acl.Performative, why: Vec<str>) -> jade.acl.Message {
     let reply = m.reply(performative)
     reply.content = .Text(Term.List([p.action.clone(), .List(words(why))]).write())

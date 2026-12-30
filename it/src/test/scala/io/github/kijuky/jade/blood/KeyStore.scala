@@ -8,7 +8,7 @@ import java.util.UUID
 import scala.sys.process.*
 import scala.util.Using
 
-/** テストのたびに作る、使い捨ての鍵と、その証明書。`visitor` を渡すと、その証明書を見せない相手を断ります。 */
+/** テストのたびに作る、使い捨ての鍵と、その証明書。`visitor` を渡すと、その証明書を見せない相手を拒否します。 */
 class KeyStore(host: String, visitor: Option[KeyStore] = None) {
   private val directory = Files.createTempDirectory("keys")
   private val file = directory.resolve("own.jks")

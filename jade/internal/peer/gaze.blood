@@ -1,6 +1,6 @@
-/// SnifferやIntrospectorに、ここにいるエージェントのようすを知らせる。
+/// SnifferやIntrospectorに、ここにいるエージェントのようすを通知する。
 ///
-/// JADEは、ツールごとに知らせる役のエージェントを作る。ここでは、AMSの名前で知らせる。
+/// JADEは、ツールごとに通知するエージェントを作る。ここでは、AMSの名前で通知する。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.event.NotificationService, jade.tools.ToolNotifier).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -20,14 +20,14 @@ struct Gaze {
     deep: bool
 }
 
-/// 知らせる仕事に渡すもの。
+/// 通知する仕事に渡すもの。
 pub enum Sight {
     Letter(jade.acl.Message),
     /// `name`が、届いていた`message`を取り出した。
     Taken { name: str, message: jade.acl.Message },
 }
 
-/// エージェントが、メッセージを取り出したことを知らせる口。
+/// エージェントが、メッセージを取り出したことを通知するハンドラー。
 pub linear struct Tap { deep: std.sync.Shared<std.sync.Atomic<bool>>, sink: std.sync.Sink<Sight> }
 
 pub fn Member.tap(m: Member) -> Tap { Tap { deep: m.deep.share(), sink: m.sights.sink() } }
@@ -93,7 +93,7 @@ fn Member.saw_state(m: Member, name: str, suspended: bool) {
     m.show(m.notices(name, true) { jade.internal.sl.occurred(state_change(m.aid(name), from, to)) })
 }
 
-/// `x`が、`to`へ送られたか、`to`に届いた。それへの返事より先に知らせるために、届ける前に呼ぶ。
+/// `x`が、`to`へ送られたか、`to`に届いた。それへの返事より先に通知するために、届ける前に呼ぶ。
 fn Member.saw(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) { m.show(m.sightings(event, x, to)) }
 
 /// 送った、届いた、取り出したの、どれかの通知。監視の通知そのものは、数えない。

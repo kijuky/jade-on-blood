@@ -93,7 +93,7 @@ fn World.deliver(mut w: World, h: Hosts, d: Due) needs { jade.wasm.engine.Engine
         return
     }
     let .Some(n) = w.sites[at].residents.find_index({ r => r.own.name == d.to.name }) else {
-        // 居ない宛先には、AMSが断りを返す。
+        // 居ない宛先には、AMSが失敗の通知を返す。
         if d.message is .Some(m) && m.performative != .Failure && m.sender is .Some(from) {
             let sorry = jade.acl.Message { performative: .Failure, sender: .Some(jade.acl.Aid.of("ams@${w.sites[at].platform}")), receivers: [from.clone()], content: .Text("(not-found)"), protocol: m.protocol.clone(), conversation_id: m.conversation_id.clone() }
             w.post(sorry)

@@ -1,6 +1,6 @@
-/// JADEのコンテナーへ、Javaの例外の形で返す断り。
+/// JADEのコンテナーへ、Javaの例外の形で返す、拒否の返事。
 ///
-/// JADEは例外のクラスで動きを変えるので、本物のクラスの名前と番号（serialVersionUID）を名乗る。
+/// JADEは例外のクラスで動きを変えるので、実際のクラスの名前と番号（serialVersionUID）を名乗る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.NotFoundException, NameClashException, jade.mtp.MTPException).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -58,11 +58,11 @@ fn put_string(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
     jade.internal.bytes.put_utf(mut out, s)?
 }
 
-/// 相手が断ったわけ。
+/// 相手が拒否した理由。
 @derive(std.Eq, std.Show)
 pub struct Refused { pub class: str, pub message: str }
 
-/// 返事が例外なら、断られたことにする。
+/// 返事が例外なら、拒否されたことにする。
 fn accepted(x: Value) -> Value fails { Refused, jade.acl.Bad } {
     let .Java(bytes) = x else { return x.clone() }
     let d = jade.java.read(bytes)?

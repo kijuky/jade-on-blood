@@ -1,4 +1,4 @@
-/// `jade`: 本物のJADEにつながる分割コンテナーのFrontEndと、その中のエージェント。
+/// `jade`: オリジナルのJADEにつながる分割コンテナーのFrontEndと、その中のエージェント。
 Package {
     name: "jade"
     version: "0.1.0"

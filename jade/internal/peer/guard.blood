@@ -1,6 +1,6 @@
 /// ユーザーの権限（JADE-S）を、メインコンテナーと、参加したコンテナーで確かめる。
 ///
-/// エージェントは、頼んで作られたものなら頼んだ人の、ほかは、いるコンテナーの持ち主のもの。
+/// エージェントは、頼んで作られたものなら頼んだ人の、ほかは、いるコンテナーの所有者のもの。
 ///
 /// Written with reference to JADE-S 3.10 (jade.core.security.permission.PermissionService).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -9,7 +9,7 @@ namespace jade.internal.peer
 
 /// 権限の問い合わせ。`jade-on-pekko`のコンテナーも、同じものを使う。
 const SECURITY: str = "jade.core.security.Security"
-/// JADE-Sの、持ち主の証明のサービス。
+/// JADE-Sの、所有者の証明のサービス。
 const PERMISSION: str = "jade.core.security.permission.Permission"
 /// 権限がないときの、JADEの例外のクラス。
 pub const FORBIDDEN: str = "jade.security.JADESecurityException"
@@ -45,7 +45,7 @@ fn known(user: str) -> Option<str> { if user == "" { .None } else { .Some(user.c
 /// 全体の決まりで、`user`がしてよいか。決まりがなければ、何でもしてよい。
 pub fn Member.may(m: Member, user: str, a: jade.security.Access) -> bool { if m.settings.realm is .Some(r) { r.policy.allows(known(user), a) } else { true } }
 
-/// 持ち主が、メインコンテナーを動かしてよいか。
+/// 所有者が、メインコンテナーを動かしてよいか。
 fn Member.can_start(m: Member, r: jade.security.Realm) -> bool { r.users.know(r.owner) && m.may(r.owner.user, access(.Platform, "create", [])) && m.admits(.Some(r.owner.clone())) is .Some(_) }
 
 /// 参加してよいユーザーなら、その名前。
@@ -56,7 +56,7 @@ fn Member.admits(m: Member, who: Option<jade.security.Credentials>) -> Option<st
     if m.may(c.user, access(.Container, "create", [target("container-owner", c.user)])) { .Some(c.user.clone()) } else { .None }
 }
 
-/// `container`の持ち主。分からなければ空。
+/// `container`の所有者。分からなければ空。
 pub fn Member.holder(m: Member, container: str) -> str { m.see { mut s => m.holder_in(s, container) } }
 
 priv fn Member.holder_in(m: Member, s: State, container: str) -> str {
@@ -64,7 +64,7 @@ priv fn Member.holder_in(m: Member, s: State, container: str) -> str {
     if s.registry.guest(container) is .Some(g) { g.owner.clone() } else { "" }
 }
 
-/// `name`の持ち主。代わったばかりのメインコンテナーは、エージェントごとには知らない。
+/// `name`の所有者。代わったばかりのメインコンテナーは、エージェントごとには知らない。
 pub fn Member.owner_of(m: Member, name: str) -> str {
     m.see { mut s =>
         let .Some(x) = s.registry.resident(name) else { return "" }
@@ -72,7 +72,7 @@ pub fn Member.owner_of(m: Member, name: str) -> str {
     }
 }
 
-/// `container`に`name`が加わってよければ、その持ち主。
+/// `container`に`name`が加わってよければ、その所有者。
 fn Member.may_settle(m: Member, name: str, container: str) -> Option<str> {
     if !m.has_realm() || OFFICES.any({ x => x == name }) { return .Some("") }
     let holder = m.holder(container)
@@ -108,7 +108,7 @@ fn Member.claim(m: Member, name: str, container: str, user: str) {
     }
 }
 
-/// `container`だけの決まりでも、してよいか。決まりのないコンテナーは、断らない。
+/// `container`だけの決まりでも、してよいか。決まりのないコンテナーは、拒否しない。
 pub fn Member.may_there(m: Member, container: str, user: str, a: jade.security.Access) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } {
     let words: Vec<Value> = [.Text(user.clone()), .Text(a.kind.name()), .Text(a.action.clone())]
     for t in a.targets {
@@ -161,7 +161,7 @@ fn Member.rule_access(m: Member, o: Order) -> Option<Value> fails { jade.acl.Bad
     if !m.has_realm() { return .None }
     if o.service == SECURITY && o.name == "may-send" && o.params.len() >= 2 && o.params[0] is .Id(from) && o.params[1] is .Id(to) { return .Some(.Flag(m.may_write(from, to))) }
     if o.service == PERMISSION && o.name == "2" && o.params.len() >= 1 {
-        // JADE-Sのコンテナーが、エージェントを作る前に、持ち主を指して尋ねる。こちらの確かめには使わない。
+        // JADE-Sのコンテナーが、エージェントを作る前に、所有者を指して尋ねる。こちらの確かめには使わない。
         let owned = principal_name(o.params[0])
         let owner = m.owner_of(jade.acl.Aid.of(owned).local_name())
         if owner == "" && o.params.len() > 1 { owner = principal_name(o.params[1]) }
@@ -170,7 +170,7 @@ fn Member.rule_access(m: Member, o: Order) -> Option<Value> fails { jade.acl.Bad
     .None
 }
 
-/// JADE-Sのコンテナーへ届けるときに、送り主とその持ち主を添える。ほかのコンテナーは、これを読めない。
+/// JADE-Sのコンテナーへ届けるときに、送信者とその所有者を添える。ほかのコンテナーは、これを読めない。
 fn Member.sign(m: Member, o: Order, from: jade.acl.Aid) -> Order fails { jade.acl.Bad } {
     let owner = if m.settings.login is .Some(l) { l.credentials.user.clone() } else if m.has_realm() { m.owner_of(from.local_name()) } else { "" }
     if owner == "" { return o.clone() }

@@ -5,7 +5,7 @@ import jade.lang.acl.ACLMessage
 import scala.util.Random
 import scala.util.Using
 
-/** レプリカエージェントの、メッセージのほかの出来事と、レプリカとの接続の鍵。 */
+/** レプリカエージェントの、メッセージのほかのイベントと、レプリカとの接続の鍵。 */
 class TwinEventSuite extends DiarySuite {
   private def withTwins(
       environment: Map[String, String] = Map.empty
@@ -19,7 +19,7 @@ class TwinEventSuite extends DiarySuite {
   private def newKey(): String =
     Random.nextBytes(32).map(b => f"$b%02x").mkString
 
-  test("頼んだ時刻になると通知、やめた分は知らせない") {
+  test("頼んだ時刻になると通知し、やめた分は通知しない") {
     withTwins()((platform, _) => {
       platform.tell("blood", "later 1500 slow")
       platform.tell("blood", "later 500 quick")
@@ -31,7 +31,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("リーダーが落ちても、頼んだ時刻のことはレプリカが知らせる") {
+  test("リーダーが落ちても、頼んだ時刻のことはレプリカが通知する") {
     withTwins()((platform, twins) => {
       assertAnswer(platform, "a", "1:a")
       platform.tell("blood", "later 3000 b")
@@ -90,7 +90,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("状態を丸ごと送らなくても、レプリカは出来事から追いつく") {
+  test("状態を丸ごと送らなくても、レプリカはイベントから追いつく") {
     withTwins(Map("JADE_TWIN_EVERY" -> "1000"))((platform, twins) => {
       assertAnswer(platform, "pad 1000000", "padded")
       (1 to 20).foreach(i => assertAnswer(platform, s"m$i", s"$i:m$i"))
@@ -112,7 +112,7 @@ class TwinEventSuite extends DiarySuite {
     withTwins(Map("JADE_TWIN_KEY" -> newKey()))((platform, twins) => {
       assertAnswer(platform, "a", "1:a")
       twins.standby.crash()
-      // 別の鍵のレプリカは、写しを受け取れない
+      // 別の鍵のレプリカは、コピーを受け取れない
       Using.resource(
         twins.startStandby(Map("JADE_TWIN_KEY" -> newKey()))
       )(stranger => {
@@ -130,7 +130,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("鍵がないと知らせて動き、鍵のある相手とは話さない") {
+  test("鍵がないと通知して動き、鍵のある相手とは話さない") {
     withTwins()((platform, twins) => {
       assert(twins.leader.output.exists(_.contains("no key")))
       twins.standby.crash()

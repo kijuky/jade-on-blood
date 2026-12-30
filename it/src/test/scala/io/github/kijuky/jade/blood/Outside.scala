@@ -2,7 +2,7 @@ package io.github.kijuky.jade.blood
 
 import jade.core.AID
 
-/** ほかのプラットフォームから見た、JADE のプラットフォームの名前と、HTTP の MTP の口です。`keys` を渡すと、HTTPS になります。 */
+/** ほかのプラットフォームから見た、JADE のプラットフォームの名前と、HTTP の MTP のポートです。`keys` を渡すと、HTTPS になります。 */
 final case class Outside(
     platform: String,
     port: Int = JadePlatform.freePort(),

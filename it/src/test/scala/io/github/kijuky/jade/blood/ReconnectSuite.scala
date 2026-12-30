@@ -54,7 +54,7 @@ class ReconnectSuite extends FunSuite with ReconnectTests {
     })
   }
 
-  test("送るものがなくても、生きていることを知らせ続ける") {
+  test("送るものがなくても、生きていることを通知し続ける") {
     withEcho("JADE_KEEP_ALIVE_MS" -> "300")((platform, relay, _) => {
       Thread.sleep(2000)
       val alive =

@@ -1,4 +1,4 @@
-/// 受け入れ係。許したエージェントを作り、あとの会話は、作ったエージェントに任せる。
+/// 受け入れエージェント。許したエージェントを作り、あとの会話は、作ったエージェントに任せる。
 namespace jade.wasm
 
 /// 受け入れると答えて、状態が届くのを待っている会話。`until`は、単調な時計のナノ秒。
@@ -30,7 +30,7 @@ fn Dock.receive(mut d: Dock, h: Host, m: jade.acl.Message) -> Vec<Effect> needs 
             d.agreements.retain({ a => a.conversation != conversation || !same_agent(a.sender, sender) })
             return []
         },
-        // 転送係が、もう終わっていた。
+        // 転送エージェントが、もう終わっていた。
         .Some(.Failed { .. }) => {
             if h.take(conversation) is .Some(arrival) { arrival.guest.close() }
             return []
@@ -59,11 +59,11 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     let (guest, first) = h.revive(p.kind, h.reach(own, a.permissions), sent, data, mut meters)?
     let arrival = Arrival { conversation: a.conversation.clone(), from: a.sender.clone(), guest, first }
     if known is .Some(_) {
-        // 元の名前の転送係が残っているので、その名前に戻す。
+        // 元の名前の転送エージェントが残っているので、その名前に戻す。
         h.offer(arrival)
         return .Send(Handoff.Returned.to(own, a.conversation))
     }
-    // 起動し終える前に、同じエージェントをもう1つ作らないように、先に名簿に載せる。
+    // 起動し終える前に、同じエージェントをもう1つ作らないように、先にレジストリに載せる。
     h.mark(p.identity, name, false)
     let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Waiting { arrival, before: .None }, held: std.VecDeque.new(), meters }
     .Spawn { resident, refusal: Handoff.Failed { reason: ALREADY_PRESENT.clone() }.to(a.sender, a.conversation) }

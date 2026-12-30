@@ -104,7 +104,7 @@ class SerializableSuite extends FunSuite {
     })
   }
 
-  test("知らない並びのクラスは断り、エージェントは続く") {
+  test("知らない並びのクラスは拒否し、エージェントは続く") {
     withProbe(ask => {
       val answer = ask(LocalDate.of(2026, 12, 29)).map(_.getContent)
       assert(answer.exists(_.contains("java.time.Ser")), answer)

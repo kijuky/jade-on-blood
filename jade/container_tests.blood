@@ -1,4 +1,4 @@
-/// 手元のソケットの向こうに、決まった返事だけをするBackEndを置いて試す。本物のJADEとの試験は`it/`にある。
+/// 手元のソケットの向こうに、決まった返事だけをするBackEndを置いて試す。オリジナルのJADEとの試験は`it/`にある。
 namespace jade
 
 /// 1つの接続の相手をする。コマンドを受けるたびに番号を`seen`へ入れる。
@@ -123,7 +123,7 @@ test "a container that finds nobody ends at once" {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         let port = std.sys.Net.local_port(listener) ?? 1
         std.sys.Net.close(move listener)?
-        // 終わったわけは、いつも伝わる。
+        // 終わった理由は、いつも伝わる。
         for _i in 0..300 {
             let c = jade.Container.new(jade.Config { addr: std.sys.SocketAddr.localhost(port) })
             defer jade.Container.close(move c)

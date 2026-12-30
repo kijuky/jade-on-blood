@@ -1,4 +1,4 @@
-/// メインコンテナーで、名簿を読み、コンテナーとエージェントを動かす口。AMSのためのもの。
+/// メインコンテナーで、レジストリを読み、コンテナーとエージェントを動かすインターフェース。AMSのためのもの。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.MainContainerImpl, jade.core.management.AgentManagementService,
 /// jade.core.mobility.AgentMobilityService).
@@ -6,7 +6,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 頼んだことが名簿に表れたかを、確かめ直す間隔。
+/// 頼んだことがレジストリに表れたかを、確かめ直す間隔。
 const LOOK_MS: i64 = 20
 
 /// コンテナーの名前と、その端末。
@@ -30,7 +30,7 @@ pub fn Member.residents(m: Member) -> Vec<Resident> {
 
 pub fn Member.resident(m: Member, name: str) -> Option<Resident> { m.see { mut s => s.registry.resident(name) } }
 
-/// ほかのプラットフォームへの口の、種類とアドレス。
+/// ほかのプラットフォームへのMTPの、種類とアドレス。
 pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
     m.see { mut s =>
         let out: Vec<(str, Vec<str>)> = []
@@ -56,7 +56,7 @@ priv fn Member.command_about(m: Member, name: str, service: str, verb: str, more
     let _ = m.command(x.container, Order { service: service.clone(), name: verb.clone(), params })?
 }
 
-/// 名簿が`done`になるまで待つ。
+/// レジストリが`done`になるまで待つ。
 priv fn Member.await_change(m: Member, what: str, done: |mut Registry| -> bool) needs { std.tasks.Tasks } fails { jade.wire.Broken } {
     let left = m.settings.link.response_ms.to_i64()
     while left > 0 {
@@ -74,14 +74,14 @@ priv fn Member.is_strict(m: Member, container: str) -> bool { m.see { mut s => i
 pub fn Member.create(m: Member, container: str, name: str, class: str, args: Vec<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let actual = birth_name(name, container)
     if m.resident(actual) is .Some(_) { fail Refused { class: NAME_CLASH, message: actual } }
-    // 続きは、持ち主とその証明と、すぐに動かすか。
+    // 続きは、所有者とその証明と、すぐに動かすか。
     let (user, proof): (Value, Value) = if owner == "" || !m.is_strict(container) { (.Null, .Null) } else { (principal(owner)?, ownership(m.aid(actual).name, owner)?) }
     m.claim(actual, container, owner)
     errdefer m.claim(actual, container, "")
     let _ = m.command(container, Order { service: MANAGEMENT, name: "1", params: [.Id(m.aid(actual)), .Text(class.clone()), .Texts(args.clone()), user, proof, .Flag(true)] })?
 }
 
-/// 終わったことが名簿に表れるまで待つ。
+/// 終わったことがレジストリに表れるまで待つ。
 pub fn Member.kill(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     m.command_about(name, MANAGEMENT, "2", [])?
     m.await_change("the end of $name") { mut r => r.resident(name) is .None }?
@@ -91,7 +91,7 @@ pub fn Member.set_suspended(m: Member, name: str, on: bool) needs { jade.wire.Wi
     m.command_about(name, MANAGEMENT, "3", [.Int(if on { SUSPENDED } else { ACTIVE })])?
 }
 
-/// `container`に、ほかのプラットフォームへの口を開けさせ、そのアドレスを返す。
+/// `container`に、ほかのプラットフォームへのMTPを開けさせ、そのアドレスを返す。
 pub fn Member.open_mtp(m: Member, container: str, address: str, class: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let asked: Value = if address == "" { .Null } else { .Text(address.clone()) }
     let .Mtp(mtp) = m.command(container, Order { service: MESSAGING, name: "4", params: [asked, .Text(class.clone())] })? else { fail jade.acl.Bad { what: "no MTP" } }
@@ -110,9 +110,9 @@ pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets
     }
 }
 
-/// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしか、Bloodのコンテナーどうしでできる。
+/// `new_name`があればクローンを作り、なければ移す。JADEのコンテナーどうしか、Bloodのコンテナーどうしでできる。
 pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    // 受け入れられないところへ送り出させても、送り出す側は、それを知らせてこない。
+    // 受け入れられないところへ送り出させても、送り出す側は、それを通知してこない。
     let guest = m.see { mut s => s.registry.serving(MOBILITY).find({ g => g.node.name == to }) }
     if guest is .None && !(to == m.name() && m.settings.mobile) { fail Refused { class: "jade.core.NotFoundException", message: "no $MOBILITY on $to" } }
     let place: Value = .Place { name: to.clone(), host: if guest is .Some(g) { g.host.clone() } else { m.settings.host.clone() } }
@@ -130,7 +130,7 @@ pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>, own
     m.await_change("the move of $name") { mut r => if r.resident(moved) is .Some(x) { x.container == to } else { false } }?
 }
 
-/// コンテナーを終わらせ、名簿から外れるまで待つ。メインコンテナーなら、終わりを頼むだけ。
+/// コンテナーを終わらせ、レジストリから外れるまで待つ。メインコンテナーなら、終わりを頼むだけ。
 pub fn Member.shut(m: Member, container: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let _ = m.command(container, Order { service: MANAGEMENT, name: "8" })?
     if container != m.name() { m.await_change("the end of $container") { mut r => r.guest(container) is .None }? }

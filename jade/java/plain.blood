@@ -36,15 +36,15 @@ pub struct Pair { pub key: Plain, pub value: Plain }
 @derive(std.Eq)
 pub struct Member { pub name: str, pub value: Plain }
 
-/// `v`を、よく使う型の値に直す。何度も指されているものは、その数だけ複製される。
+/// `v`を、よく使う型の値に直す。何度も指されているものは、その数だけコピーされる。
 ///
-/// 独自の並びで書かれた知らないクラスと、輪になったものは断る。そういうものは、[[Document]]から直接読む。
+/// 独自の並びで書かれた知らないクラスと、循環したものは拒否する。そういうものは、[[Document]]から直接読む。
 pub fn Document.plain(d: Document, v: Value) -> Plain fails { jade.acl.Bad } {
     let left: u64 = VALUES
     expand(d, v, mut left, 0)?
 }
 
-/// 複製する量を数える。短い列が大きなものを何度も指していても、記憶域を使い切らないため。
+/// コピーする量を数える。短い列が大きなものを何度も指していても、記憶域を使い切らないため。
 priv fn charge(mut left: u64, bytes: u64) fails { jade.acl.Bad } {
     let cost = 1 + bytes / 16
     if left < cost { fail bad("too large when expanded") }

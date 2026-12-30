@@ -1,4 +1,4 @@
-/// 1つのプラットフォームで、WASMのエージェントを動かすための設定と名簿。
+/// 1つのプラットフォームで、WASMのエージェントを動かすための設定とレジストリ。
 namespace jade.wasm
 
 /// モジュールと移動の上限。
@@ -9,14 +9,14 @@ pub struct Limits {
     pub memory: u32 = 16_777_216
     /// テーブルの要素の数。
     pub table: u32 = 100_000
-    /// 1回の呼び出しと、1分の間に送れる量。超えた分は断り、エージェントは続く。記録も、別に数えて同じだけ残せる。
+    /// 1回の呼び出しと、1分の間に送れる量。超えた分は拒否し、エージェントは続く。ログも、別に数えて同じだけ残せる。
     pub per_call: Quota = Quota { count: 100, bytes: 1_048_576 }
     pub per_minute: Quota = Quota { count: 1_000, bytes: 10_485_760 }
     /// 受け入れるモジュールのバイト数。
     pub code: u64 = 4_194_304
     /// 受け入れる状態のバイト数。
     pub data: u64 = 1_048_576
-    /// 受け入れ係が動かしておくエージェントの数。
+    /// 受け入れエージェントが動かしておくエージェントの数。
     pub residents: u64 = 100
     /// モジュールのタイマーの、最短の時間。これより短く頼まれたら、ここまで延ばす。
     pub nap_ms: u64 = 100
@@ -37,9 +37,9 @@ priv struct Presence { identity: str, name: str, away: bool }
 priv struct Books {
     present: Vec<Presence> = []
     codes: Vec<Code> = []
-    /// 移動で届いたモジュール。申告は相手が書いたものなので、バイト列だけを持つ。
+    /// 移動で届いたモジュール。宣言は相手が書いたものなので、バイト列だけを持つ。
     received: Vec<(str, Vec<u8>)> = []
-    /// 戻ってきて、転送係に渡されるのを待つもの。
+    /// 戻ってきて、転送エージェントに渡されるのを待つもの。
     returning: Vec<Arrival> = []
     places: Vec<Place> = []
     orders: Vec<Order> = []
@@ -55,7 +55,7 @@ pub struct Host {
     priv knocks: std.sync.Channel<()>
 }
 
-/// `admission`に合うものだけを受け入れる。空なら、すべて断る。同じプラットフォームのほかのコンテナーから来るものも同じ。`codes`は、前もって持っておくモジュール。種類の名前で
+/// `admission`に合うものだけを受け入れる。空なら、すべて拒否する。同じプラットフォームのほかのコンテナーから来るものも同じ。`codes`は、前もって持っておくモジュール。種類の名前で
 /// 起動でき、移動のときには送ってもらわない。
 pub fn Host.new(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host {
     Host { limits: limits.clone(), admission: admission.clone(), books: Mutex.new(Books { codes: codes.clone() }), births: std.sync.Channel.new<Birth>(0), knocks: std.sync.Channel.new<()>(0) }
@@ -104,7 +104,7 @@ fn Host.keep(h: Host, sha256: str, bytes: Vec<u8>) {
     if h.bytes_of(sha256) is .None { h.books.with { mut b => b.received.push((sha256.clone(), bytes.clone())) } }
 }
 
-// 名簿 --------------------------------------------------------------------------------------------
+// レジストリ --------------------------------------------------------------------------------------------
 
 fn Host.presence(h: Host, identity: str) -> Option<Presence> {
     h.books.with { mut b =>

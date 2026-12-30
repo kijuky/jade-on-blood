@@ -34,7 +34,7 @@ import jade.lang.acl.ACLMessage
 /** 話し相手から、プラットフォームの AMS と DF に頼みごとをします。頼むのは、JADE のクラスで作ったものです。 */
 trait JadeDesk extends JadeTalker {
 
-  /** メインコンテナーの口です。 */
+  /** メインコンテナーのポートです。 */
   def port: Int
 
   /** 最初につながった Blood のコンテナーの、メインコンテナーから見た名前です。 */
@@ -100,7 +100,7 @@ trait JadeDesk extends JadeTalker {
   /** AMS が知っている、エージェントの状態です。 */
   def stateOf(name: String): Option[String] = listed(name).map(_.getState)
 
-  /** AMS が知っている、エージェントの持ち主です。 */
+  /** AMS が知っている、エージェントの所有者です。 */
   def ownerOf(name: String): Option[String] =
     listed(name).map(_.getOwnership)
 
@@ -112,7 +112,7 @@ trait JadeDesk extends JadeTalker {
       .collectFirst({ case entry: AMSAgentDescription => entry })
   }
 
-  /** AMS の名簿から `name` が消えるのを待ちます。 */
+  /** AMS のレジストリから `name` が消えるのを待ちます。 */
   def awaitGone(name: String): Unit = {
     val gone =
       Iterator.continually(stateOf(name)).take(100).exists(state => {
@@ -166,7 +166,7 @@ trait JadeDesk extends JadeTalker {
     askJade(query).collect({ case agent: AID => agent.getLocalName }).toSet
   }
 
-  /** AMS が知っている、エージェントの居場所です。 */
+  /** AMS が知っている、エージェントのロケーションです。 */
   def whereIs(name: String): Option[String] = {
     val query = WhereIsAgentAction()
     query.setAgentIdentifier(AID(name, AID.ISLOCALNAME))
@@ -187,7 +187,7 @@ trait JadeDesk extends JadeTalker {
     val _ = ask("ams", MobilityOntology.getInstance, move)
   }
 
-  /** AMS に頼んで、JADE のエージェントの写し `twin` を、ほかのコンテナーに作ります。 */
+  /** AMS に頼んで、JADE のエージェントのクローン `twin` を、ほかのコンテナーに作ります。 */
   def cloneAgent(name: String, container: String, twin: String): Unit = {
     val copy = CloneAction()
     copy.setMobileAgentDescription(journey(name, container))
@@ -195,7 +195,7 @@ trait JadeDesk extends JadeTalker {
     val _ = ask("ams", MobilityOntology.getInstance, copy)
   }
 
-  /** AMS の名簿に、よそのプラットフォームのエージェント `name` を載せるか、消します。 */
+  /** AMS のレジストリに、よそのプラットフォームのエージェント `name` を載せるか、消します。 */
   def list(name: String, on: Boolean): Unit = {
     val listing = entry(name, None)
     listing.setName(AID(name, AID.ISGUID))

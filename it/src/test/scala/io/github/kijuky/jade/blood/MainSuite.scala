@@ -7,7 +7,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたメインコンテナーに、本物の JADE の通常のコンテナーが参加します。 */
+/** Blood で書いたメインコンテナーに、オリジナルの JADE の通常のコンテナーが参加します。 */
 class MainSuite extends FunSuite {
   private val topics = Map("JADE_TOPICS" -> "1")
 
@@ -30,7 +30,7 @@ class MainSuite extends FunSuite {
     })
   }
 
-  test("JADE のコンテナーどうしも、名前と居場所を尋ね合って、直接やり取りする") {
+  test("JADE のコンテナーどうしも、名前とロケーションを尋ね合って、直接やり取りする") {
     withMain((port, _, guest) => {
       Using.resource(Program.peer(port, "tester", "hello"))(peer => {
         assertEquals(guest.nextContent(), Some("hello"))
@@ -52,7 +52,7 @@ class MainSuite extends FunSuite {
     })
   }
 
-  test("同じ名前のエージェントは断り、前からいるほうが続く") {
+  test("同じ名前のエージェントは拒否し、前からいるほうが続く") {
     withMain((port, _, guest) => {
       intercept[StaleProxyException] {
         guest.host("blood", Agent())

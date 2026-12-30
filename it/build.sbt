@@ -1,4 +1,4 @@
-// Blood で書いた FrontEnd を、本物の JADE につないで確かめる
+// Blood で書いた FrontEnd を、オリジナルの JADE につないで確かめる
 // 先にリポジトリの直下で build/echo と build/probe を作っておく（README を参照）
 ThisBuild / scalaVersion := "3.10.1"
 

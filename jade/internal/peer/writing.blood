@@ -115,7 +115,7 @@ priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
             mark(mut out, 37)
             out.push_u32_be(ps.len().to_u32())
             for p in ps {
-                // 送り主。受け手は、メッセージの中のものを使う。
+                // 送信者。受け手は、メッセージの中のものを使う。
                 jade.internal.jicp.put_aid(jade.acl.Aid.of(""), mut out)?
                 put_parcel(mut out, p)?
             }
@@ -171,14 +171,14 @@ priv fn put_newcomer(mut out: std.bytes.Bytes, n: Node, host: str, owner: Option
     put_node(mut out, n)?
     jade.internal.bytes.put_bool(mut out, true)
     put_pair(mut out, n.name, host)?
-    // 親のコンテナーは、ない。続きは、ユーザーの名前、パスワード、役、持ち主、その証明。
+    // 親のコンテナーは、ない。続きは、ユーザーの名前、パスワード、役、所有者、その証明。
     jade.internal.bytes.put_bool(mut out, false)
     let .Some(c) = owner else {
         for _i in 0..5 { jade.internal.bytes.put_bool(mut out, false) }
         return
     }
     put_text(mut out, c.user)?
-    // バックアップに写すときは、パスワードを教えない。
+    // バックアップにコピーするときは、パスワードを教えない。
     if c.password == "" {
         for _i in 0..4 { jade.internal.bytes.put_bool(mut out, false) }
         return
@@ -218,6 +218,6 @@ priv fn put_envelope(mut out: std.bytes.Bytes, e: jade.internal.mtp.Envelope) fa
     jade.internal.bytes.put_bool(mut out, true)
     out.push_u64_be(e.date)
     jade.internal.jicp.put_aids(mut out, e.to)?
-    // 途中で受け取った記録と、独自の項目。
+    // 途中の受信の記録と、独自の項目。
     for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
 }

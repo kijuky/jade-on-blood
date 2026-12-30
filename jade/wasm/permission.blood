@@ -9,13 +9,13 @@ pub struct Permission {
     /// 相手。`*`はすべて、`@jade`はそのプラットフォームのすべて、`echo@jade`はそのエージェント。
     ///
     /// AMSとDFは、`*`と`@jade`に入らない。AMSは、頼まれればほかのエージェントも止めるので、`ams@jade`と名指しで許したとき
-    /// だけ使える。申告と許可の両方に要る。
+    /// だけ使える。宣言と許可の両方に要る。
     ///
     /// 相手を絞ったときは、モジュールの書いたアドレスを使わず、[[Host.locate]]で教えた場所に送る。
     pub target: str = "*"
 }
 
-/// モジュールが要ると申告する権限。申告は許可ではなく、何を渡すかは、動かすホストが決める。
+/// モジュールが要ると宣言する権限。宣言は許可ではなく、何を渡すかは、動かすホストが決める。
 @derive(std.Eq, std.Show)
 pub struct Need {
     pub permission: Permission
@@ -29,7 +29,7 @@ pub struct Rule {
     pub platform: str
     /// モジュールのSHA-256。
     pub sha256: str
-    /// 使わせてよいもの。渡すのは、このうち申告のあったものだけ。
+    /// 使わせてよいもの。渡すのは、このうち宣言のあったものだけ。
     pub permissions: Vec<Permission>
 }
 
@@ -55,14 +55,14 @@ priv fn is_steward(target: str) -> bool {
 /// 相手を選ばない機能を使えるか。
 fn allows_all(granted: Vec<Permission>, capability: str) -> bool { granted.any({ p => p.capability == capability && p.target == "*" }) }
 
-/// 申告したものを、すべて渡す。
+/// 宣言したものを、すべて渡す。
 priv fn declared(needs: Vec<Need>) -> Vec<Permission> {
     let out: Vec<Permission> = []
     for n in needs { out.push(n.permission.clone()) }
     out
 }
 
-/// `offered`が許す申告だけを渡す。必須のものを渡せなければ`.None`。
+/// `offered`が許す宣言だけを渡す。必須のものを渡せなければ`.None`。
 priv fn granted(needs: Vec<Need>, offered: Vec<Permission>) -> Option<Vec<Permission>> {
     let out: Vec<Permission> = []
     for n in needs {

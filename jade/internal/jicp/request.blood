@@ -19,7 +19,7 @@ fn Link.ask_owner(l: Link, session: u8, command: Command) -> Packet fails { jade
     answer.recv() catch { std.sync.ChannelClosed {} => fail jade.wire.Broken { what: "nobody has answered" } }
 }
 
-/// 応えずに捨てる。つなぎ直すと、同じものがまた届く。
+/// 応えずに捨てる。再接続すると、同じものがまた届く。
 pub fn Request.forget(move r: Request) { drop_request(move r) }
 
 fn drop_request(move r: Request) {

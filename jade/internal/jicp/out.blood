@@ -1,4 +1,4 @@
-/// OUTの受け持ち。こちらからのコマンドを順に送り、切れたらつなぎ直す。
+/// OUTの受け持ち。こちらからのコマンドを順に送り、切れたら再接続する。
 ///
 /// 接続を持つのはここだけで、ほかからは[[Order]]で頼む。
 ///
@@ -7,11 +7,11 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.jicp
 
-/// つなぐのをあきらめた。`what`は最後に失敗したわけ。
+/// つなぐのをあきらめた。`what`は最後に失敗した理由。
 @derive(std.Eq, std.Show)
 struct Lost { what: str }
 
-/// 返事をまだ受けていないコマンド。つなぎ直したら、同じ番号でもう1度送る。
+/// 返事をまだ受けていないコマンド。再接続したら、同じ番号でもう1度送る。
 /// 相手が受け取り済みなら、相手は番号を見て、処理せずに返事だけを返す。
 linear struct Pending { body: Vec<u8>, answer: std.sync.Sink<Vec<u8>> }
 
@@ -36,7 +36,7 @@ fn run_out(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
     }
 }
 
-/// 接続1本を受け持つ。`leaving`なら、終わりを知らせるだけ。
+/// 接続1本を受け持つ。`leaving`なら、終わりを通知するだけ。
 priv fn Link.hold_out(l: Link, leaving: bool, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Lost, Refused, jade.acl.Bad } {
     let fd = l.connect_out(session)?
     defer jade.wire.Wire.close(move fd)
@@ -95,7 +95,7 @@ priv fn Link.join_out(l: Link) -> jade.wire.Conn needs { jade.wire.Wire, std.tas
     fd
 }
 
-/// 今のつなぎ先から順に、BackEndを作れるところを探す。どこでも作れなければ、最後のわけで失敗する。
+/// 今のつなぎ先から順に、BackEndを作れるところを探す。どこでも作れなければ、最後の理由で失敗する。
 priv fn Link.create_anywhere(l: Link, session: u8) -> jade.wire.Conn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
     for _i in 1..l.settings.addrs.len() {
         let made: Option<jade.wire.Conn> = try l.create_back_end(session)
@@ -111,7 +111,7 @@ priv fn Link.create_anywhere(l: Link, session: u8) -> jade.wire.Conn needs { jad
 priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, Refused, jade.acl.Bad } {
     let max = l.settings.max_disconnection_ms
     let alive = l.settings.keep_alive_ms
-    // 口によって、動かせるBackEndが違う。
+    // ポートによって、動かせるBackEndが違う。
     let class = if l.settings.managed { "jade.imtp.leap.nio.NIOBEDispatcher" } else { "jade.imtp.leap.JICP.BIBEDispatcher" }
     let props = "mediator-class=$class#max-disconnection-time=$max#keep-alive-time=$alive#"
     if l.settings.owner != "" { props.push("owner=${l.settings.owner}#") }
@@ -139,7 +139,7 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
     fd
 }
 
-/// 依頼を1つずつ片づける。待つ間に何もなければ、生きていることを知らせる。
+/// 依頼を1つずつ片づける。待つ間に何もなければ、生きていることを通知する。
 priv fn Link.serve_out(l: Link, fd: jade.wire.Conn, mut session: u8, mut pending: Vec<Pending>) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     // 最後にやり取りした時刻。
     let heard = std.sys.Clock.now()
@@ -195,10 +195,10 @@ priv fn Link.alive(l: Link, fd: jade.wire.Conn) -> bool needs { jade.wire.Wire, 
     l.ask(fd, Packet { kind: KEEP_ALIVE })? is .Some(_)
 }
 
-/// OUTで1往復する。接続がだめになっていれば`.None`。返事がINPのつなぎ直しを求めていれば伝える。
+/// OUTで1往復する。接続がだめになっていれば`.None`。返事がINPの再接続を求めていれば伝える。
 ///
 /// 求めに応じるのは、送る前からつながっていたINPについてだけ。INPをつないでいる間に作られた返事に従うと、
-/// つながったばかりのINPを捨てて、つなぎ直すことになる。
+/// つながったばかりのINPを捨てて、再接続することになる。
 fn Link.ask(l: Link, fd: jade.wire.Conn, p: Packet) -> Option<Packet> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let before = l.inp()
     let (reply, _rest) = exchange(l, fd, p) catch {

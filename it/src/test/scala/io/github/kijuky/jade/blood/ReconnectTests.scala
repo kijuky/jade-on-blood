@@ -2,7 +2,7 @@ package io.github.kijuky.jade.blood
 
 import munit.FunSuite
 
-/** 平文と TLS のどちらにも当てはまる、つなぎ直しのテスト。 */
+/** 平文と TLS のどちらにも当てはまる、再接続のテスト。 */
 trait ReconnectTests { this: FunSuite =>
 
   /** エージェントが返事の頭に付ける語です。 */
@@ -26,7 +26,7 @@ trait ReconnectTests { this: FunSuite =>
   }
 
   Seq(Seq(Side.Out), Seq(Side.Inp), Side.values.toSeq).foreach(sides => {
-    test(s"${sides.mkString("と")}が切れても、つなぎ直して 1 回だけ届く") {
+    test(s"${sides.mkString("と")}が切れても、再接続して 1 回だけ届く") {
       withAgent((platform, relay) => {
         relay.cut(sides*)
         assertOnce(platform, "after")

@@ -12,7 +12,7 @@ pub const RUNTIME: str = "runtime"
 
 pub struct Kind { pub name: str, pub options: Vec<jade.acl.Property> }
 
-/// 読めない書き方は断る。JADEは、`=`のない項目や`]`の後ろを黙って捨てる。
+/// 読めない書き方は拒否する。JADEは、`=`のない項目や`]`の後ろを黙って捨てる。
 pub fn Kind.read(text: str) -> Kind fails { jade.acl.Bad } {
     let head = std.text.split_once(text, "[") catch { std.NotFound {} => return Kind { name: text.clone(), options: [] } }
     let tail = std.text.split_once(head.after, "]") catch { std.NotFound {} => fail malformed(text) }

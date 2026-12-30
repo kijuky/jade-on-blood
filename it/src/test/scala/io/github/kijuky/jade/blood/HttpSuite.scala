@@ -126,7 +126,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("壊れた XML と、外を指す実体と、なりすましを断り、そのあとも続ける") {
+  test("壊れた XML と、外部エンティティーと、なりすましを拒否し、そのあとも続ける") {
     withLead()(blood => {
       val good = letter(away.agent("a"), "hi")
       Using.resource(ServerSocket(0, 1, InetAddress.getLoopbackAddress))(
@@ -158,7 +158,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("大きすぎるメッセージは断り、JADE の送り主には FAILURE が返る") {
+  test("大きすぎるメッセージは拒否し、JADE の送信者には FAILURE が返る") {
     withLead("JADE_HTTP_MAX" -> "20000")(_ => {
       Using.resource(JadePlatform(outside = Some(home)))(platform => {
         platform.tell(request(blood, "x" * 30000))
@@ -174,7 +174,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("参加している JADE のコンテナーも、Blood の口を通して、ほかのプラットフォームとやり取りする") {
+  test("参加している JADE のコンテナーも、Blood の MTPを通して、ほかのプラットフォームとやり取りする") {
     val (main, other) = (JadePlatform.freePort(), JadePlatform.freePort())
     val http = Map("JADE_HTTP" -> net.port.toString)
     Using.resource(Joining.lead(main, "blood", http))(_ => {
@@ -195,7 +195,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("JADE に参加した Blood の通常のコンテナーも、JADE の口になる") {
+  test("JADE に参加した Blood の通常のコンテナーも、JADE の MTP になる") {
     withLead()(_ => {
       Using.resource(JadePlatform())(platform => {
         val http = Map("JADE_HTTP" -> home.port.toString)

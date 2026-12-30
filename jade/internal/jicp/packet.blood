@@ -21,7 +21,7 @@ pub const COMPRESSED: u8 = 1
 const WITH_RECIPIENT: u8 = 2
 const WITH_SESSION: u8 = 4
 const WITH_DATA: u8 = 8
-/// BackEndが「INPの接続がない」と知らせる印。
+/// BackEndが「INPの接続がない」と通知する印。
 pub const RECONNECT: u8 = 16
 /// 送った側が終わる印。
 pub const TERMINATED: u8 = 64

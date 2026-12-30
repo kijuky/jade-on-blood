@@ -27,7 +27,7 @@ struct Replica {
 struct Ring {
     /// 自分の後ろのバックアップ。
     behind: Vec<Replica> = []
-    /// 自分がバックアップのとき、写しているメインコンテナー。
+    /// 自分がバックアップのとき、コピーしているメインコンテナー。
     leader: Option<Node> = .None
     /// 自分がバックアップのとき、先に代わるバックアップ。
     ahead: Vec<Node> = []
@@ -52,7 +52,7 @@ fn Ring.lose(mut r: Ring, node: Node) {
 enum Notice {
     /// プラットフォームの管理へのコマンド。
     Manager { code: u32, params: Vec<Value> },
-    /// 名簿を写し合うサービスへのコマンド。加わり終えたバックアップにだけ送る。
+    /// レジストリを同期するサービスへのコマンド。加わり終えたバックアップにだけ送る。
     Copy { name: str, params: Vec<Value> },
 }
 
@@ -101,7 +101,7 @@ fn Member.run_news(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log }
     }
 }
 
-/// 1つでも伝わらなければ、名簿が食い違うので、バックアップから外す。
+/// 1つでも伝わらなければ、レジストリが食い違うので、バックアップから外す。
 priv fn Member.notify(m: Member, r: Replica, notices: Vec<Notice>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     if !m.see({ mut s => s.ring.place(r.url) is .Some(_) }) { return }
     for x in notices {
@@ -118,7 +118,7 @@ priv fn Member.notify(m: Member, r: Replica, notices: Vec<Notice>) needs { jade.
                 m.strike(r.url)
                 return
             },
-            // 断られても、JADEと同じく続ける。
+            // 拒否されても、JADEと同じく続ける。
             Refused { message, .. } => std.Log.warn("the backup at ${r.url} refused an update: $message"),
             jade.acl.Bad { what } => std.Log.warn("cannot read the answer of the backup at ${r.url}: $what"),
         }

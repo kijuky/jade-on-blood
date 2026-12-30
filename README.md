@@ -1,8 +1,8 @@
 # jade-on-blood
 
 [Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) のコンテナーです。分割コンテナー（split container）の FrontEnd としても、通常のコンテナーとしても参加できます。
-端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。メインコンテナーになり、本物の JADE のコンテナーを受け入れることもできます。
-Linux の x86_64 では、平文でつなぐサンプルの実行ファイルは約 1.1MB で、libc のほかに要るものはありません。
+端末側を JVM なしのネイティブの実行ファイルにし、オリジナルの JADE 4.6.0 のメインコンテナーにつなぎます。メインコンテナーになり、オリジナルの JADE のコンテナーを受け入れることもできます。
+Linux の x86_64 では、平文でつなぐサンプルの実行ファイルは約 2MB で、libc のほかに要るものはありません。
 
 試作の段階です。
 
@@ -61,7 +61,7 @@ build/echo_tcp 127.0.0.1 1099 blood
 
 | ページ | 内容 |
 |---|---|
-| [エージェントを書く](https://github.com/kijuky/jade-on-blood/wiki/エージェントを書く) | 依存、参加と返事、DF の知らせ、AMS から頼まれて作る |
+| [エージェントを書く](https://github.com/kijuky/jade-on-blood/wiki/エージェントを書く) | 依存、参加と返事、DF の通知、AMS から頼まれて作る |
 | [できること](https://github.com/kijuky/jade-on-blood/wiki/できること) | 対応している機能と、JADE の側の注意 |
 | [通常のコンテナー](https://github.com/kijuky/jade-on-blood/wiki/通常のコンテナー) | BackEnd を挟まずに参加し、ほかのコンテナーと直接やり取りする |
 | [メインコンテナー](https://github.com/kijuky/jade-on-blood/wiki/メインコンテナー) | JVM なしで、プラットフォームを受け持つ |
@@ -72,7 +72,7 @@ build/echo_tcp 127.0.0.1 1099 blood
 | [控えのあるエージェント](https://github.com/kijuky/jade-on-blood/wiki/控えのあるエージェント) | プロセスが落ちても、別のプロセスが続きをする |
 | [WebAssembly のエージェント](https://github.com/kijuky/jade-on-blood/wiki/WebAssembly-のエージェント) | 状態を持ったまま、ほかのプラットフォームへ移る |
 | [パッケージ](https://github.com/kijuky/jade-on-blood/wiki/パッケージ) | パッケージの一覧と、分けた理由 |
-| [結合テスト](https://github.com/kijuky/jade-on-blood/wiki/結合テスト) | 本物の JADE につなぐテストの動かし方 |
+| [結合テスト](https://github.com/kijuky/jade-on-blood/wiki/結合テスト) | オリジナルの JADE につなぐテストの動かし方 |
 
 ## ライセンス
 

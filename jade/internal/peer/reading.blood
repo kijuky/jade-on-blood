@@ -136,7 +136,7 @@ priv fn get_date(mut r: std.bytes.Reader) -> u64 fails { jade.acl.Bad } {
     if jade.internal.bytes.get_bool(mut r)? { jade.internal.bytes.get_u64(mut r)? } else { 0 }
 }
 
-/// 途中のプラットフォームが受け取った記録。使わない。
+/// 途中のプラットフォームの、受信の記録。使わない。
 priv fn get_received(mut r: std.bytes.Reader) fails { jade.acl.Bad } {
     for _i in 0..2 { let _ = get_text(mut r)? }
     let _ = get_date(mut r)?

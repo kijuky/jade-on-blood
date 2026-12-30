@@ -1,4 +1,4 @@
-/// 送信と記録の量。
+/// 送信とログの量。
 namespace jade.wasm
 
 /// 数と、大きさの合計。宛先が2つ以上あるメッセージは、宛先の数だけ送ったものとして数える。
@@ -17,7 +17,7 @@ struct Meter {
     since: u64 = 0
 }
 
-/// 送信と記録は、別々に数える。
+/// 送信とログは、別々に数える。
 struct Meters { sent: Meter = Meter {}, logged: Meter = Meter {} }
 
 /// 次の呼び出しを始める。

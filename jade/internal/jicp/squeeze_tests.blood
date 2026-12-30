@@ -29,7 +29,7 @@ test "語が番号より多くても、元に戻す" {
     assert back[..] == std.bytes.of_str(text)
 }
 
-test "壊れたものは断る" {
+test "壊れたものは拒否する" {
     let broken: [Vec<u8>; 6] = [[200], [200, 0], [200, 0, 4], [201], [201, 0], [201, 3]]
     for b in broken {
         let read: Option<Vec<u8>> = try unsqueeze(b, WIDE)
@@ -37,7 +37,7 @@ test "壊れたものは断る" {
     }
 }
 
-test "元に戻すと長すぎるものは断る" {
+test "元に戻すと長すぎるものは拒否する" {
     let read: Option<Vec<u8>> = try unsqueeze([0xc9, 0xff, 0x00], 254)
     assert read is .None
 }

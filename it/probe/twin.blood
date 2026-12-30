@@ -2,12 +2,12 @@
 ///
 ///     list                これまでの行を、`,`で区切って返す
 ///     twice WORD          返事を2つに分ける
-///     later MS WORD       `MS`たったら、WORDを書き足して知らせる
-///     never WORD          まだ知らせていないWORDの`later`をやめる
+///     later MS WORD       `MS`たったら、WORDを書き足して通知する
+///     never WORD          まだ通知していないWORDの`later`をやめる
 ///     self WORD           WORDを自分に送る。自分から届いた語は、書き足すだけ
 ///     topic NAME          トピックに入る
 ///     register KIND       DFに登録する
-///     watch KIND          DFにKINDの通知を頼む。通知の名前は、書き足して知らせる
+///     watch KIND          DFにKINDの通知を頼む。通知の名前は、書き足して通知する
 ///     pad N               状態をNバイト大きくする
 ///     stop                終わる
 ///
@@ -22,7 +22,7 @@ namespace probe
 priv struct Diary {
     lines: Vec<str> = []
     me: str = ""
-    /// 最後に頼んできたエージェント。頼みと関係なく知らせる先。
+    /// 最後に頼んできたエージェント。頼みと関係なく通知する先。
     owner: str = ""
     pad: Vec<u8> = []
 }
@@ -69,7 +69,7 @@ priv fn live(d: Diary, e: jade.replica.Event) -> jade.replica.Next<Diary> {
     jade.replica.Next { state, wants }
 }
 
-/// 書き足して、最後に頼んできたエージェントに知らせる。
+/// 書き足して、最後に頼んできたエージェントに通知する。
 priv fn Diary.note(mut d: Diary, line: str) -> Vec<jade.replica.Want> {
     d.lines.push(line.clone())
     let text = "${d.lines.len()}:$line"

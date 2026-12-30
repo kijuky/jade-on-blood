@@ -1,16 +1,16 @@
-/// バックアップとして、メインコンテナーの名簿を写す。
+/// バックアップとして、メインコンテナーのレジストリをコピーする。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// バックアップが、頼みを断るときの文面。続きは、写しているメインコンテナーのアドレス。
+/// バックアップが、頼みを拒否するときの文面。続きは、コピーしているメインコンテナーのアドレス。
 const STANDBY: str = "standby of "
 /// 務めを決めている途中の文面。続きは、番号。
 const UNDECIDED: str = "undecided "
 
-/// 務めていない間の、プラットフォームの管理へのコマンド。写すためのもののほかは、断る。
+/// 務めていない間の、プラットフォームの管理へのコマンド。コピーするためのもののほかは、拒否する。
 fn Member.copy_platform(m: Member, call: Call) -> Call needs { jade.wire.Wire } {
     if call.code == PING_MANAGER { return ok(.Null) }
     if call.params.is_empty() || call.params[call.params.len() - 1] != .Flag(true) { return failure(SERVICE_EXCEPTION, m.excuse()) }
@@ -80,7 +80,7 @@ fn Ring.forget(mut r: Ring, url: str) {
     r.ahead.retain({ n => !is_at(n, url) })
 }
 
-/// 名簿を写し合うサービスへのコマンド。メインコンテナーは、JADEのバックアップにいるエージェントのことを、これで知る。
+/// レジストリを同期するサービスへのコマンド。メインコンテナーは、JADEのバックアップにいるエージェントのことを、これで知る。
 fn Member.copy_roster(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
     match o.name {
@@ -102,7 +102,7 @@ fn Member.copy_roster(m: Member, o: Order) -> Value needs { std.Log } fails { ja
         },
         "6" => {
             let place = place_at(o, 1)
-            // 同じ名前のものがいるなら、メインコンテナーが断る。
+            // 同じ名前のものがいるなら、メインコンテナーが拒否する。
             let taken = m.see { mut s =>
                 let taken = s.reigning && s.registry.resident(name) is .Some(x) && x.container != place
                 if !taken { s.registry.place(name, place) }

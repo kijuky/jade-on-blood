@@ -22,12 +22,12 @@ struct Step {
 /// [[Guest.close]]するまで、ランタイムの中に残る。
 struct Guest { id: u64, reach: Reach, limits: Limits }
 
-/// 読み込む。まだ動かさない。
+/// ロードする。まだ動かさない。
 fn Guest.load(code: Vec<u8>, reach: Reach, limits: Limits) -> Guest needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
     let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: jade.acl.text.write_aid(reach.own), memory: limits.memory, table: limits.table })?
     errdefer jade.wasm.engine.Engine.close(id)
     let g = Guest { id, reach: reach.clone(), limits: limits.clone() }
-    // 読み込みの間に頼まれたことは行わない。
+    // ロードの間に頼まれたことは行わない。
     let idle = Meters {}
     let _ = g.drive(mut idle)?
     if !jade.wasm.engine.Engine.has_memory(id) { fail jade.wasm.engine.Broken { what: "does not export memory" } }

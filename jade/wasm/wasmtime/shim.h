@@ -34,7 +34,7 @@ typedef struct {
   wasmtime_func_t next;
   bytes data;
 
-  // 答えを待っている取り込みの番号。無ければ-1。
+  // 答えを待っているインポートの番号。無ければ-1。
   int asked;
   bytes question;
   wasmtime_val_t *answer;
@@ -42,11 +42,11 @@ typedef struct {
   char problem[256];
 } guest;
 
-// 失敗したわけを残して、`BROKEN`を返す。
+// 失敗した理由を残して、`BROKEN`を返す。
 int shim_broken(guest *g, const char *what);
 int shim_broken_by(guest *g, wasmtime_error_t *error, wasm_trap_t *trap);
 
-// `at`からの写しを取る。置き場所がなければ`false`。
+// `at`からのコピーを取る。置き場所がなければ`false`。
 bool shim_set(bytes *to, const uint8_t *at, size_t length);
 
 // モジュールに渡す関数を、`linker`に載せる。

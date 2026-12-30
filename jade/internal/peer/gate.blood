@@ -1,4 +1,4 @@
-/// ほかのプラットフォームとの間の、HTTPの口（MTP）。
+/// ほかのプラットフォームとの間の、HTTPのMTP。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.http.HTTPServer, KeepAlive, MessageTransportProtocol).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -13,7 +13,7 @@ priv const RECEIVERS_MAX: u64 = 100
 // 受け取る ----------------------------------------------------------------------------------------------
 
 fn turn_away(move conn: jade.wire.Conn, g: Gate) needs { jade.wire.Wire, std.Log } {
-    // わけを伝えるのは、待たずに書ける相手にだけ。
+    // 理由を伝えるのは、待たずに書ける相手にだけ。
     if g.way == .Http { decline(conn, 503, "too many connections") } else { std.Log.warn("too many connections from outside") }
     jade.wire.Wire.close(move conn)
 }
@@ -67,9 +67,9 @@ priv fn Member.accept_body(m: Member, boundary: str, body: Vec<u8>) needs { jade
     m.accept_letter(envelope, receivers, payload)?
 }
 
-/// エンベロープの宛先に届ける。届かなければ、送り主に知らせる。
+/// エンベロープの宛先に届ける。届かなければ、送信者に通知する。
 ///
-/// ほかのプラットフォームへは取り次がない。また、このプラットフォームのエージェントを名乗るものは断る。AMSは、送り主が
+/// ほかのプラットフォームへは取り次がない。また、このプラットフォームのエージェントを名乗るものは拒否する。AMSは、送信者が
 /// ここにいるかどうかで、頼みを聞くかを決めるため。
 fn Member.accept_letter(m: Member, envelope: jade.internal.mtp.Envelope, receivers: Vec<jade.acl.Aid>, payload: Vec<u8>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if m.platform().len() == 0 { fail jade.acl.Bad { what: "not ready yet" } }

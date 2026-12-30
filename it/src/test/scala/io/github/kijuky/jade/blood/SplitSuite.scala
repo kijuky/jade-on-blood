@@ -63,7 +63,7 @@ class SplitSuite extends FunSuite with ReconnectTests {
     })
   }
 
-  test("切れている間のメッセージは、つなぎ直すと、順番に届く") {
+  test("切れている間のメッセージは、再接続すると、順番に届く") {
     withSplit()((platform, relay, _) => {
       relay.block()
       relay.cut(Side.values*)
@@ -77,7 +77,7 @@ class SplitSuite extends FunSuite with ReconnectTests {
     })
   }
 
-  test("何も流れなければ休み、送るものがあれば、つなぎ直してから受け取る") {
+  test("何も流れなければ休み、送るものがあれば、再接続してから受け取る") {
     withSplit("JADE_DROP_DOWN_MS" -> "500")((platform, relay, blood) => {
       platform.tell("blood", "nap 2000")
       blood.await("connection dropped")

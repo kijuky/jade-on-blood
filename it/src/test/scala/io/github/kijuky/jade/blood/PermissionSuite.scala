@@ -7,7 +7,7 @@ import scala.util.Using
 
 /** ポリシーで許されたことだけができます。 */
 class PermissionSuite extends FunSuite with GuardTests {
-  test("許されないところへは送れず、送り主に通知が届く") {
+  test("許されないところへは送れず、送信者に通知が届く") {
     withMain((port, _) => {
       Using.resource(JadeGuest(port, Some(alice)))(guest => {
         Seq(Joining.Full, Joining.Split).foreach(joining => {

@@ -5,7 +5,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.mtp
 
-/// 使うものだけ。途中で受け取った記録と、独自の項目は、持たない。
+/// 使うものだけ。途中の受信の記録と、独自の項目は、持たない。
 @derive(std.Eq)
 pub struct Envelope {
     pub to: Vec<jade.acl.Aid>

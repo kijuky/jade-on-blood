@@ -20,10 +20,10 @@ pub fn subscribe(c: jade.Container, me: jade.Agent, template: Description) -> Su
     Subscription { id }
 }
 
-/// `m`がこの購読の知らせなら、変わった項目の、今の内容。通知でなければ`None`。
+/// `m`がこの購読の通知なら、変わった項目の、今の内容。通知でなければ`None`。
 ///
 /// 登録が消えたことは、`services`の空な項目で分かる。変更で`template`に合わなくなったものも、1度だけ届く。
-/// DFが断ったときや、DFに届かなかったときは[[jade.Refused]]になる。
+/// DFが拒否したときや、DFに届かなかったときは[[jade.Refused]]になる。
 pub fn Subscription.read(s: Subscription, m: jade.acl.Message) -> Option<Vec<Description>> fails { jade.Refused, jade.acl.Bad } {
     let mine: Option<str> = .Some(s.id.clone())
     if m.conversation_id != mine || m.performative == .Agree { return .None }

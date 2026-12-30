@@ -31,7 +31,7 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         fail jade.internal.jicp.Ended.Unreachable { what: "other containers need a real host and port to reach this one" }
     }
     if m.settings.realm is .Some(r) && !m.can_start(r) { fail jade.internal.jicp.Ended.Refused { what: "$FORBIDDEN ${r.owner.user} cannot create the platform" } }
-    // 前に同じ口で動いていたプロセスと、番号が重ならないように。重なると、前のコンテナーが生きているように見える。
+    // 前に同じポートで動いていたプロセスと、番号が重ならないように。重なると、前のコンテナーが生きているように見える。
     let id = (std.sys.Clock.wall().ns / 1000 % 0x7fff_fffe).to_u32() + 1
     m.see { mut s =>
         s.id = id
@@ -55,7 +55,7 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
     }
 }
 
-/// ほかのコンテナーへの口と、ほかのプラットフォームへの口。
+/// ほかのコンテナーへのエンドポイントと、ほかのプラットフォームへのMTP。
 priv fn Member.keep_doors(m: Member, door: jade.wire.Conn) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     race {
         { m.receive_all(door, .None) },
@@ -183,7 +183,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     m.move_in(actual)?
 }
 
-/// 決まった名前で、ほかのプラットフォームへの口を届ける。エージェントは[[Member.bring_back]]で登録し直す。
+/// 決まった名前で、ほかのプラットフォームへのMTPを届ける。エージェントは[[Member.bring_back]]で登録し直す。
 fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let mine = m.see { mut s =>
         s.name = name.clone()
@@ -219,7 +219,7 @@ fn Member.node_as(m: Member, name: str, id: u32, platform: str) -> Node { Node {
 
 priv fn Member.spot(m: Member) -> Spot { Spot { host: m.settings.host.clone(), port: m.settings.listen.port() } }
 
-/// ほかのコンテナーから届く、この口のアドレス。
+/// ほかのコンテナーから届く、このエンドポイントのアドレス。
 fn Member.url(m: Member) -> str { url_of(m.spot()) }
 
 /// 先にメインコンテナーに通知、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。

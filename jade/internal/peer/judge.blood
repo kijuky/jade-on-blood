@@ -35,7 +35,7 @@ pub fn Member.grants(m: Member, user: str, p: jade.internal.sl.Plea) -> bool nee
         },
         "kill-container" => m.may_in(place, user, access(.Container, "kill", [target("container-owner", m.holder(place))]))?,
         "move-agent" | "clone-agent" => {
-            // 移すことは、消すことと作ること。写すことは、作ること。
+            // 移すことは、消すことと作ること。クローンを作ることは、作ること。
             let d = p.body.field("mobile-agent-description")
             let copy = p.name() == "clone-agent"
             let name = if copy { p.body.field("new-name").text() } else { jade.internal.sl.read_aid(d.field("name")).local_name() }

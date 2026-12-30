@@ -7,7 +7,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.df
 
-/// 1度の検索で返す数の上限。JADEの既定と同じ。
+/// 1度の検索で返す数の上限。JADEのデフォルトと同じ。
 priv const PLENTY: u64 = 100
 
 priv struct Entry {

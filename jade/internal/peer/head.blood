@@ -1,4 +1,4 @@
-/// メインコンテナーとして、プラットフォームの管理と、名簿への問い合わせに応える。
+/// メインコンテナーとして、プラットフォームの管理と、レジストリへの問い合わせに応える。
 ///
 /// 自分のコンテナーのエージェントの頼みも、通信をせずに、ここへ来る。
 ///
@@ -55,7 +55,7 @@ fn Member.govern(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.task
             for g in m.see({ mut s => s.registry.serving(first) }) { out.push(slice(first, g.node)) }
             ok(.Many(out))
         },
-        // 代わったあとに、JADEのコンテナーが、こちらの見張りを頼んでくる。
+        // 代わったあとに、JADEのコンテナーが、こちらの監視を頼んでくる。
         ADOPT | PING_MANAGER | REMOVE_REPLICA => ok(.Null),
         code => failure(SERVICE_EXCEPTION, "platform command $code is not supported by jade-on-blood"),
     }
@@ -82,7 +82,7 @@ fn Member.change_slice(m: Member, call: Call) {
     }
 }
 
-/// コンテナーを加える。返事をする前に、ほかのプラットフォームへの口と、トピックの購読を教える。
+/// コンテナーを加える。返事をする前に、ほかのプラットフォームへのMTPと、トピックの購読を教える。
 priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     if params.len() < 2 { return failure(SERVICE_EXCEPTION, "no container to add") }
     let .Newcomer { node, host, chief, owner } = params[0] else { return failure(SERVICE_EXCEPTION, "no container to add") }
@@ -110,7 +110,7 @@ priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.
     ok(.Text(guest.node.name))
 }
 
-/// 新しいコンテナーに、ほかのプラットフォームへの口と、トピックの購読を教える。
+/// 新しいコンテナーに、ほかのプラットフォームへのMTPと、トピックの購読を教える。
 priv fn Member.acquaint(m: Member, guest: Guest) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let (routes, subscriptions) = m.see { mut s => (s.routes.clone(), s.subscriptions.clone()) }
     for r in routes { m.tell_all([guest.clone()], Order { service: MESSAGING, name: "8", params: [.Mtp(r.mtp.clone()), .Text(r.container.clone())] }) }
@@ -119,7 +119,7 @@ priv fn Member.acquaint(m: Member, guest: Guest) needs { jade.wire.Wire, std.tas
 
 priv fn topic_order(verb: str, x: Subscription) -> Order { Order { service: TOPICS, name: verb.clone(), params: [.Id(x.agent.clone()), .Id(jade.acl.Aid.of("${x.topic}@TOPIC_"))] } }
 
-/// コンテナーを外し、そこにいたエージェントと、そこにあった口を片づける。
+/// コンテナーを外し、そこにいたエージェントと、そこにあったMTPを片づける。
 fn Member.part(m: Member, node: Node) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let found: Option<Replica> = m.see { mut s => s.ring.behind.find({ r => if r.node is .Some(n) { n.id == node.id && n.name == node.name } else { false } }) }
     if found is .Some(r) { m.strike(r.url) }
@@ -154,11 +154,11 @@ fn Member.unsubscribe(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Ta
     for x in old { m.tell_all(guests, topic_order("D", x)) }
 }
 
-/// ほかのプラットフォームへの口の増減を、ほかのコンテナーに知らせる。
+/// ほかのプラットフォームへのMTPの増減を、ほかのコンテナーに通知する。
 fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     m.announce { mut s =>
         s.set_route(route, on)
-        // コンテナーごとなくなったときは、口のことは知らせない。
+        // コンテナーごとなくなったときは、MTPのことは通知しない。
         if route.container == s.name || s.registry.guest(route.container) is .Some(_) { for x in m.openings(s, route) { m.note(s, if on { .Opened(x.clone()) } else { .Shut(x.clone()) }) } }
         [m.opening(s, route, on)]
     }

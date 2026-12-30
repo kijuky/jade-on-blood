@@ -72,7 +72,7 @@ class CarrySuite extends FunSuite, WasmHosts {
       withHost(desk, "counter", module)(site => {
         val here = site.container
         desk.host("traveller", Traveller())
-        // JADE の AMS は、移れなかったことを知らせない
+        // JADE の AMS は、移れなかったことを通知しない
         desk.moveAgent("traveller", here)
         Thread.sleep(1000)
         desk.tell("traveller", "hi")

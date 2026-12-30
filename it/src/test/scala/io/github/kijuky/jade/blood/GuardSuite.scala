@@ -5,7 +5,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** ユーザーを確かめる Blood のメインコンテナー（JADE-S）に、本物の JADE と、Blood のコンテナーが参加します。 */
+/** ユーザーを確かめる Blood のメインコンテナー（JADE-S）に、オリジナルの JADE と、Blood のコンテナーが参加します。 */
 class GuardSuite extends FunSuite with GuardTests {
   test("名乗らないコンテナーと、パスワードの違うコンテナーは、参加できない") {
     withMain((port, blood) => {
@@ -42,7 +42,7 @@ class GuardSuite extends FunSuite with GuardTests {
     })
   }
 
-  test("持ち主のパスワードが違えば、メインコンテナーは始まらない") {
+  test("所有者のパスワードが違えば、メインコンテナーは始まらない") {
     val broken = lead + ("JADE_OWNER" -> "root:wrong")
     Using.resource(
       Joining.startLead(JadePlatform.freePort(), "blood", broken)

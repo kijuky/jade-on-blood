@@ -1,6 +1,6 @@
-/// 同じプラットフォームのコンテナーの間の、エージェントの移動と複製。
+/// 同じプラットフォームのコンテナーの間の、エージェントの移動とクローン。
 ///
-/// 手順は、JADEの`AgentMobilityService`と同じ。移動先に動かさずに作り、メインコンテナーに居場所を書き換えてもらってから、溜まった
+/// 手順は、JADEの`AgentMobilityService`と同じ。移動先に動かさずに作り、メインコンテナーにロケーションを書き換えてもらってから、溜まった
 /// メッセージを渡して動かす。運ぶ中身はJavaのクラスではないので、行き来できるのは、同じものを読めるコンテナーの間だけ。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.mobility.AgentMobilityService, AgentMobilityProxy).
@@ -8,20 +8,20 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 自分のコンテナーからの頼み。移動先へ運ぶ、移ったあとを任せる、居場所を尋ねる、移ってきたものを加える。
+/// 自分のコンテナーからの頼み。移動先へ運ぶ、移ったあとを任せる、ロケーションを尋ねる、移ってきたものを加える。
 pub const CARRY: u8 = 242
 pub const HAND_OVER: u8 = 243
 pub const LOCATE: u8 = 244
 pub const LANDED: u8 = 245
 
-/// 居場所の書き換えがどうなったか分からないときに、尋ね直す回数と間隔。
+/// ロケーションの書き換えがどうなったか分からないときに、尋ね直す回数と間隔。
 priv const TRIES: u64 = 10
 priv const TRY_MS: i64 = 500
 
 /// ほかのコンテナーからの、移動の頼み。
 @derive(std.Eq)
 pub enum Passage {
-    /// `name`を、`to`のコンテナーへ移す。`twin`が空でなければ、移さずに、その名前の複製を作る。
+    /// `name`を、`to`のコンテナーへ移す。`twin`が空でなければ、移さずに、その名前のクローンを作る。
     Leave { name: str, to: str, twin: str },
     /// `name`を作る。`copy`でなければ、[[Passage.Settled]]が届くまで動かさない。
     Arrive { name: str, data: Vec<u8>, copy: bool },
@@ -32,7 +32,7 @@ pub enum Passage {
 /// エージェントを動かす側が、[[Travel.answer]]で応える頼み。
 pub linear struct Travel { pub passage: Passage, answer: std.sync.Sink<str> }
 
-/// 空なら引き受けた。空でなければ、断るわけ。
+/// 空なら引き受けた。空でなければ、拒否する理由。
 pub fn Travel.answer(move t: Travel, why: str) {
     let Travel { answer, .. } = move t
     let _ = answer.send(why.clone())
@@ -83,9 +83,9 @@ priv fn held_in(o: Order) -> Vec<jade.acl.Message> fails { jade.acl.Bad } {
     out
 }
 
-/// 自分のコンテナーの`name`を、`to`のコンテナーへ運ぶ。`twin`が空でなければ、その名前の複製を作る。
+/// 自分のコンテナーの`name`を、`to`のコンテナーへ運ぶ。`twin`が空でなければ、その名前のクローンを作る。
 ///
-/// 戻ったときには、居場所が書き換わっている。失敗したら、何も変わっていない。
+/// 戻ったときには、ロケーションが書き換わっている。失敗したら、何も変わっていない。
 fn Member.carry_over(m: Member, name: str, to: str, data: Vec<u8>, twin: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let here = m.name()
     if to == here { fail Refused { class: NAME_CLASH, message: "already-present" } }
@@ -110,7 +110,7 @@ fn Member.carry_over(m: Member, name: str, to: str, data: Vec<u8>, twin: str) ne
     fail Refused { class: SERVICE_EXCEPTION, message: "not-allowed" }
 }
 
-/// 移動を受け付けるコンテナーの口。
+/// 移動を受け付けるコンテナーのインターフェース。
 priv fn Member.port_of(m: Member, container: str) -> Node needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     m.find(MOBILITY, container)? ?? fail Refused { class: "jade.core.NotFoundException", message: "unsupported" }
 }

@@ -1,6 +1,6 @@
 /// 分割コンテナーの代わりをするコンテナー（BackEnd）。
 ///
-/// プラットフォームからは、ふつうのコンテナーに見える。口はこのコンテナーと同じで、番号で見分ける。
+/// プラットフォームからは、ふつうのコンテナーに見える。エンドポイントはこのコンテナーと同じで、番号で見分ける。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.BackEndContainer, jade.imtp.leap.JICP.JICPServer).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.

@@ -13,13 +13,13 @@ import java.net.ServerSocket
 import javax.xml.parsers.SAXParserFactory
 import scala.util.Using
 
-/** Blood の送った手紙を、JADE の MTP の部品で読む受け口。読めたものは、エージェントには渡さずに、そのまま返します。 */
+/** Blood の送ったメッセージを、JADE の MTP の部品で読むエンドポイント。読めたものは、エージェントには渡さずに、そのまま返します。 */
 class PostBox(outside: Outside) extends AutoCloseable {
   private val door =
     ServerSocket(outside.port, 10, InetAddress.getLoopbackAddress)
   door.setSoTimeout(20000)
 
-  /** 次に届いた手紙の、エンベロープとメッセージです。 */
+  /** 次に届いたものの、エンベロープとメッセージです。 */
   def next(): (Envelope, ACLMessage) =
     Using.resource(door.accept())(client => {
       val (xml, kind) = (new StringBuffer, new StringBuffer)

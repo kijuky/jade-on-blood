@@ -6,7 +6,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたエージェントが、本物の JADE のプラットフォームに参加します。 */
+/** Blood で書いたエージェントが、オリジナルの JADE のプラットフォームに参加します。 */
 class EchoSuite extends EchoTests(Joining.Split)
 
 /** 同じことを、通常のコンテナーで確かめます。 */
@@ -66,7 +66,7 @@ abstract class EchoTests(joining: Joining) extends FunSuite {
     })
   }
 
-  test("使われている名前では、登録を断られて終わる") {
+  test("使われている名前では、登録を拒否されて終わる") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(joining.startProbe(platform.port, "tester"))(echo => {
         // BackEnd は、同じ名前のエージェントのことを、権限の誤りとして返す

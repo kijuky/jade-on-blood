@@ -6,7 +6,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** IIOP の MTP で、本物の JADE の ORB とやり取りします。 */
+/** IIOP の MTP で、オリジナルの JADE の ORB とやり取りします。 */
 class IiopSuite extends FunSuite {
   private def request(to: AID, content: String): ACLMessage = {
     val message = ACLMessage(ACLMessage.REQUEST)
@@ -33,7 +33,7 @@ class IiopSuite extends FunSuite {
       )
     )(body)
 
-  /** JADE の側に、IIOP の口を開けます。 */
+  /** JADE の側に、IIOP の MTPを開けます。 */
   private def withJade(body: JadePlatform => Unit): Unit =
     Using.resource(JadePlatform())(platform => {
       val address = Doors(platform, "Main-Container").open(None, Doors.Iiop)
@@ -41,11 +41,11 @@ class IiopSuite extends FunSuite {
       body(platform)
     })
 
-  /** Blood の口の IOR です。JADE は、32767 より大きい口の `corbaloc` を読めません。 */
+  /** Blood の MTPの IOR です。JADE は、32767 より大きいポートの `corbaloc` を読めません。 */
   private def ior(lead: Program): String =
     lead.output
       .collectFirst({ case s"${_}opened IOR:$hex" => s"IOR:$hex" })
-      .getOrElse(fail("口が開いていません"))
+      .getOrElse(fail("MTP が開いていません"))
 
   test("ほかのプラットフォームの JADE と、両方向でやり取りする") {
     withLead()(lead => {
@@ -79,7 +79,7 @@ class IiopSuite extends FunSuite {
     })
   }
 
-  test("動いている Blood のコンテナーに、IIOP の口を足したり、外したりする") {
+  test("動いている Blood のコンテナーに、IIOP の MTPを足したり、外したりする") {
     val port = JadePlatform.freePort()
     val to =
       blood("blood", s"corbaloc::127.0.0.1:$port/jade-on-blood")
@@ -90,7 +90,7 @@ class IiopSuite extends FunSuite {
           val mine = s"corbaloc::127.0.0.1:${JadePlatform.freePort()}/x"
           val address = doors.open(Some(mine), Doors.Iiop)
           assert(address.exists(_.startsWith("IOR:")), address)
-          // JADE のエージェントが、Blood のコンテナーの口を通して話す
+          // JADE のエージェントが、Blood のコンテナーの MTP を通して話す
           platform.tell(request(to, "kanji"))
           assertEquals(platform.nextContent(), Some("日本語😀"))
           assertEquals(address.flatMap(doors.close), Right(()))

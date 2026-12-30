@@ -33,7 +33,7 @@ fn Guest.serve(g: Guest, mut step: Step, mut meters: Meters, what: jade.wasm.eng
 }
 
 priv fn Guest.send(g: Guest, mut step: Step, mut meters: Meters, data: Vec<u8>) -> i64 needs { std.sys.Clock } {
-    // 大きすぎるものは、読まずに断る。
+    // 大きすぎるものは、読まずに拒否する。
     if !meters.sent.allows(g.limits, Quota { count: 1, bytes: data.len() }) { return TOO_MUCH }
     let .Ok(written) = try jade.acl.text.read(std.text.from_utf8_lossy(data)) else { return UNREADABLE }
     for a in written.receivers { if !is_plain(a) { return UNREADABLE } }

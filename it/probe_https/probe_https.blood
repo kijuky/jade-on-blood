@@ -1,6 +1,6 @@
 /// `JADE_HTTPS_TRUSTED`は信用する証明書、`JADE_HTTPS_OWN`は自分の証明書と、`JADE_HTTPS_KEY`はその鍵の、PEMのファイル。
 /// `JADE_TLS_NAME`を設定すると、コンテナーどうしの接続も、その名前の載った証明書を確かめてTLSで包む。
-/// `JADE_HTTPS_ONLY`を設定すると、信用する証明書を見せない相手を断る。
+/// `JADE_HTTPS_ONLY`を設定すると、信用する証明書を見せない相手を拒否する。
 namespace probe_https
 
 priv fn read(name: str) -> std.bytes.Bytes needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read_regular_bounded(std.sys.Env.var(name) ?? "", 1024 * 1024)? }

@@ -34,7 +34,7 @@ final case class Letter(envelope: String, payload: String) {
 
 object Letter {
 
-  /** `message` を、宛先の 1 人目に届ける、正しい手紙です。 */
+  /** `message` を、宛先の 1 人目に届ける、正しいエンベロープです。 */
   def apply(message: ACLMessage): Letter = {
     val to = message.getAllReceiver.next().asInstanceOf[AID]
     Letter(

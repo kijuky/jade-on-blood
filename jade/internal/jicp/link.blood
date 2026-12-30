@@ -16,7 +16,7 @@ pub struct Settings {
     pub services: str
     /// 何も流れないまま、これだけ過ぎたら休む。
     pub drop_down_ms: Option<u64>
-    /// つなぎ先が`BEManagementService`の口か。
+    /// つなぎ先が`BEManagementService`のポートか。
     pub managed: bool
     /// 名乗るユーザー。`ユーザー名:パスワード`の形か、空。
     pub owner: str = ""
@@ -26,11 +26,11 @@ pub struct Settings {
 @derive(std.Eq, std.Show, Copy)
 pub struct Closed {}
 
-/// 接続の受け持ちが終わったわけ。
+/// 接続の受け持ちが終わった理由。
 @derive(std.Eq, std.Show)
 pub enum Ended {
     Unreachable { what: str },
-    /// JICPの誤りの文面で断られた。
+    /// JICPの誤りの文面で拒否された。
     Refused { what: str },
     Garbled { what: str },
 }
@@ -41,11 +41,11 @@ linear enum Order {
     Call { body: Vec<u8>, answer: std.sync.Sink<Vec<u8>> },
     /// OUTがまだ使えるかを、すぐに確かめる。INPが切れたら、OUTも切れていることが多い。
     Check,
-    /// `out`番目のOUTをつなぎ直す。BackEndが消えていれば作り直す。もうつなぎ直していれば何もしない。
+    /// `out`番目のOUTを再接続する。BackEndが消えていれば作り直す。もう再接続していれば何もしない。
     Rejoin { out: u64 },
-    /// 休んでいたら、つなぎ直す。
+    /// 休んでいたら、再接続する。
     Wake,
-    /// メインコンテナーに終わりを知らせて終える。
+    /// メインコンテナーに終わりを通知して終える。
     Stop,
 }
 
@@ -57,7 +57,7 @@ pub linear struct Request {
     answer: std.sync.Sink<Packet>
 }
 
-/// BackEndとの間で、つなぎ直しをまたいで覚えておくこと。
+/// BackEndとの間で、再接続をまたいで覚えておくこと。
 struct Session {
     /// 今のつなぎ先の、[[Settings]]の`addrs`での位置。
     at: u64 = 0
@@ -79,7 +79,7 @@ struct Session {
     busy_at: u64 = 0
     /// 休みに入ろうとしている、または休んでいる。
     resting: bool = false
-    /// 引き取ったBackEndが、前の持ち主のINPを手放すのを待っている。
+    /// 引き取ったBackEndが、前の所有者のINPを手放すのを待っている。
     waiting: bool = false
 }
 
@@ -90,7 +90,7 @@ struct Served { session: u8, reply: Packet }
 pub struct Link {
     settings: Settings
     orders: std.sync.Channel<Order>
-    /// INPをつなぎ直す通知。
+    /// INPを再接続する通知。
     refresh: std.sync.Channel<bool>
     /// 最初のBackEndができた通知。
     ready: std.sync.WaitFlag
@@ -133,10 +133,10 @@ priv fn drop_order(move o: Order) {
     }
 }
 
-/// 終わりを頼む。メインコンテナーに知らせてから[[Link.run]]が戻る。
+/// 終わりを頼む。メインコンテナーに通知してから[[Link.run]]が戻る。
 pub fn Link.stop(l: Link) { order(l, .Stop) ?? () }
 
-/// 休んでいたら、つなぎ直す。
+/// 休んでいたら、再接続する。
 pub fn Link.wake(l: Link) { order(l, .Wake) ?? () }
 
 priv fn order(l: Link, move o: Order) fails { Closed } {

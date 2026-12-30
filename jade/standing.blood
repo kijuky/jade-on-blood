@@ -16,7 +16,7 @@ pub fn Container.send_standing(c: Container, from: Agent, m: jade.acl.Message) f
     }
 }
 
-/// `conversation`の頼みを、もう送り直さない。相手には何も知らせない。
+/// `conversation`の頼みを、もう送り直さない。相手には何も通知しない。
 pub fn Container.end_standing(c: Container, from: Agent, conversation: str) {
     let name = from.aid.local_name()
     let ended: Option<str> = .Some(conversation.clone())

@@ -1,17 +1,17 @@
-/// バックアップとして、メインコンテナーに加わり、見張る。
+/// バックアップとして、メインコンテナーに加わり、監視する。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.imtp.leap.LEAPIMTPManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 見張る間隔。
+/// 監視する間隔。
 priv const BEAT_MS: u64 = 1000
-/// 見張りの問い合わせに、答えを待つ長さ。
+/// 監視の問い合わせに、答えを待つ長さ。
 priv const HUSH_MS: u64 = 3000
 /// 続けてこれだけ答えなければ、メインコンテナーはいなくなったとみなす。
 priv const MISSES: u32 = 3
-/// 先に加わったバックアップが代わるのを待つ、見張りの回数。
+/// 先に加わったバックアップが代わるのを待つ、監視の回数。
 priv const COURTESY: u32 = 15
 
 /// バックアップか、務めているメインコンテナーの、次のありよう。
@@ -134,7 +134,7 @@ priv fn Member.find_mates(m: Member, own: str) -> Vec<(u32, Node)> needs { jade.
     out
 }
 
-/// 見張り続ける。代わる番か、終わりを頼まれたら戻る。
+/// 監視し続ける。代わる番か、終わりを頼まれたら戻る。
 fn Member.shadow(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let (misses, waited): (u32, u32) = (0, 0)
     loop {

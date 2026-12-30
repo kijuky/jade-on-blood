@@ -1,4 +1,4 @@
-/// ほかのプラットフォームとの口だけを、TLSで包む（HTTPS）。
+/// ほかのプラットフォームとのMTPだけを、TLSで包む（HTTPS）。
 ///
 /// JADEの側は、HTTPのMTPのアドレスを`https://`で始め、鍵を`-jade_mtp_http_https_keyStoreFile`などで渡す。
 namespace jade.tls

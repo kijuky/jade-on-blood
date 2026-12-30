@@ -40,7 +40,7 @@ fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } 
     }
 }
 
-/// 務め始める。バックアップだったなら、写していたものを引き継ぐ。
+/// 務め始める。バックアップだったなら、コピーしていたものを引き継ぐ。
 priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let (gone, lost, routes) = m.see { mut s =>
         let gone = s.ring.leader.clone()
@@ -50,7 +50,7 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
             lost = s.registry.evict(node.name)
             routes = s.routes.filter({ r => r.container == node.name })
             s.registry.guests.retain({ g => g.node.name != node.name && g.node.name != s.name })
-            // このパッケージのバックアップは、名簿を写し直すために、自分で加わり直す。
+            // このパッケージのバックアップは、レジストリをコピーし直すために、自分で加わり直す。
             for g in mut s.registry.guests { if s.ring.behind.any({ r => r.node == .Some(g.node.clone()) && !r.chief }) { g.services.retain({ x => x != REPLICATION }) } }
         } else {
             s.name = MAIN_NAME.clone()

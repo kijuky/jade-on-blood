@@ -4,7 +4,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** TLS のサンプルを、TLS で待ち受ける本物の JADE につなぐ、証明書を見せるかどうかによらないテスト。 */
+/** TLS のサンプルを、TLS で待ち受けるオリジナルの JADE につなぐ、証明書を見せるかどうかによらないテスト。 */
 trait TlsTests extends ReconnectTests { this: FunSuite =>
   protected val host: String = "jade.test"
 
@@ -99,7 +99,7 @@ trait TlsTests extends ReconnectTests { this: FunSuite =>
   }
 
   Side.values.foreach(side => {
-    test(s"$side で返事だけがなくなっても、つなぎ直して 1 回だけ届く") {
+    test(s"$side で返事だけがなくなっても、再接続して 1 回だけ届く") {
       withAgent((platform, relay) => {
         relay.loseNextResponse(side)
         assertOnce(platform, "once")
@@ -133,14 +133,14 @@ trait TlsTests extends ReconnectTests { this: FunSuite =>
     })
   }
 
-  test("JADE が起動し直しても、つなぎ直して登録し直す") {
+  test("JADE が起動し直しても、再接続して登録し直す") {
     val keys = newKeys()
     withRestart(keys, keys)(_.await("heard echo:hello from blood", 30))
   }
 
-  test("起動し直した JADE の証明書を信用できなければ、つなぎ直さない") {
+  test("起動し直した JADE の証明書を信用できなければ、再接続しない") {
     withRestart(newKeys(), newKeys())(second => {
-      // 断ったわけは、JADE にも伝わる
+      // 拒否した理由は、JADE にも伝わる
       second.await("unknown_ca", 30)
       intercept[AssertionError](second.await("heard echo:hello", 5))
     })

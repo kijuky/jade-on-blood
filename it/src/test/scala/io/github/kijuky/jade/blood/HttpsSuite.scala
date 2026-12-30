@@ -13,9 +13,9 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.SSLEngine
 import scala.util.Using
 
-/** HTTPS の MTP で、ほかのプラットフォームの本物の JADE とやり取りします。
+/** HTTPS の MTP で、ほかのプラットフォームのオリジナルの JADE とやり取りします。
   *
-  * JADE は、一度 HTTPS の口を開けると、同じ JVM では HTTP の口を開けられなくなるので、相手は別の JVM で動かします。
+  * JADE は、一度 HTTPS の MTPを開けると、同じ JVM では HTTP の MTPを開けられなくなるので、相手は別の JVM で動かします。
   */
 class HttpsSuite extends FunSuite {
   private val net = KeyStore("localhost")
@@ -63,14 +63,14 @@ class HttpsSuite extends FunSuite {
     })
   }
 
-  test("互いに証明書を求めてもやり取りし、見せない相手は断る") {
+  test("互いに証明書を求めてもやり取りし、見せない相手は拒否する") {
     val away = KeyStore("localhost", visitor = Some(net))
     withBoth(away, trusted = away, only = true)((home, guest, _) => {
       ask(guest, home, "kanji")
       assertEquals(guest.nextContent(), Some("日本語😀"))
       Using.resource(stranger(home.port))(socket => {
         intercept[SSLException]({
-          // TLS 1.3 では、断られたことは、次に読むときに分かる
+          // TLS 1.3 では、拒否されたことは、次に読むときに分かる
           socket.startHandshake()
           socket.getInputStream.read()
         })

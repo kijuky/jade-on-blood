@@ -44,7 +44,7 @@ class WasmHostSuite extends FunSuite, WasmAgents {
       platform.tell("counter", "flood")
       val floods = Iterator.continually(platform.nextContent(seconds = 3))
       assertEquals(floods.takeWhile(_.nonEmpty).size, 100)
-      // 断られたときの答えは 3
+      // 拒否されたときの答えは 3
       assertEquals(ask(platform, counter, "add"), (counter.getName, "count 4"))
     })
   }

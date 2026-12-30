@@ -38,7 +38,7 @@ fn Node.create(n: Node, l: jade.internal.jicp.Link, params: Vec<jade.internal.ji
     jade.internal.jicp.ok()
 }
 
-/// 一時停止するか、再開する。JADEに知らせるまでを済ませる。
+/// 一時停止するか、再開する。JADEに通知するまでを済ませる。
 fn Node.rest(n: Node, l: jade.internal.jicp.Link, on: bool, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
     n.act(l, mut h, Entry { cause: .Rested(on), at_ms: now_ms }, { s, e => step(s, e) })?
     n.deliver(l, mut h)?

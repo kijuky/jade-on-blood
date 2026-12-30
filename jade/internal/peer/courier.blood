@@ -1,14 +1,14 @@
 /// メッセージの配達。
 ///
-/// 宛先の居場所をメインコンテナーに尋ね、そのコンテナーへ直接届ける。届かなければ、AMSの名前の`FAILURE`を
-/// 送り主に返す。
+/// 宛先のロケーションをメインコンテナーに尋ね、そのコンテナーへ直接届ける。届かなければ、AMSの名前の`FAILURE`を
+/// 送信者に返す。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.messaging.MessagingService, TopicTable).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 覚えておく居場所の数。
+/// 覚えておくロケーションの数。
 priv const KNOWN_MAX: u64 = 1000
 
 /// `x`を、`done`のほかの宛先へ届ける。自分のコンテナーの宛先へも、頼みとして回す。
@@ -24,7 +24,7 @@ fn Member.send(m: Member, x: jade.acl.Message, done: Vec<str>) needs { jade.wire
             continue
         }
         let quiet = x.clone()
-        // 購読しているだけの相手に届かなくても、送り主には知らせない。
+        // 購読しているだけの相手に届かなくても、送信者には通知しない。
         quiet.properties.push(jade.acl.Property { key: "JADE-ignore-failure", value: "true" })
         for who in m.interested(to.local_name()) { m.carry(quiet, who) }
     }
@@ -72,7 +72,7 @@ priv fn Member.pass_front(m: Member, seat: u32, x: jade.acl.Message, to: jade.ac
     if reply.code != jade.internal.jicp.OK { fail Refused { class: "jade.core.NotFoundException", message: jade.internal.jicp.text_at(reply.params, 2) } }
 }
 
-/// 送り主に、届かなかったことを知らせる。
+/// 送信者に、届かなかったことを通知する。
 fn Member.give_back(m: Member, x: jade.acl.Message, to: jade.acl.Aid, why: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let .Some(f) = bounce(m.platform(), x, to, why) else { return }
     let who = f.receivers[0]
@@ -86,7 +86,7 @@ priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
     m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(name.clone())] })
 }
 
-/// 前に送ったときの、エージェントの居場所。`strict`は、JADE-Sのコンテナーか。
+/// 前に送ったときの、エージェントのロケーション。`strict`は、JADE-Sのコンテナーか。
 @derive(std.Eq)
 struct Haunt { node: Node, strict: bool }
 

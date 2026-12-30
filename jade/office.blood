@@ -27,7 +27,7 @@ fn run_with_offices(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tas
     if ended is .Err(e) { fail e }
 }
 
-/// 受け口を作り、応え始める。名簿に載る前に作っておく。
+/// エンドポイントを作り、応え始める。レジストリに載る前に作っておく。
 fn open_offices(c: Container) {
     seat(c, c.ams, "ams")
     seat(c, c.df, "df")

@@ -24,7 +24,7 @@ static const char *own(guest *g, uint8_t *memory, uint64_t size, uint64_t at, ui
   return NULL;
 }
 
-// 尋ねられたことを写し取り、答えを待たせる。`self`だけは、ここで答える。止めるときは、わけを返す。
+// 尋ねられたことをコピーし、答えを待たせる。`self`だけは、ここで答える。止めるときは、理由を返す。
 static const char *ask(guest *g, int which, wasmtime_caller_t *caller, const wasmtime_val_t *args, wasmtime_val_t *results) {
   g->question.length = 0;
   if (IMPORTS[which].params == 1) {

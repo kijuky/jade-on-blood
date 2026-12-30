@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.annotation.tailrec
 import scala.util.Using
 
-/** この JVM で動かす、本物の JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。`joining` は、最初に参加する Blood のコンテナーの種類です。
+/** この JVM で動かす、オリジナルの JADE のメインコンテナーと、テストの話し相手のエージェント。`keys` を渡すと、TLS で待ち受けます。`outside` を渡すと、ほかのプラットフォームともやり取りします。`joining` は、最初に参加する Blood のコンテナーの種類です。
   */
 class JadePlatform(
     keys: Option[KeyStore] = None,
@@ -21,7 +21,7 @@ class JadePlatform(
 
   val port: Int = JadePlatform.freePort()
 
-  /** `BEManagementService` の口です。接続の一時休止を受け付けるのは、こちらだけです。 */
+  /** `BEManagementService` のポートです。接続の一時休止を受け付けるのは、こちらだけです。 */
   val restfulPort: Int = JadePlatform.freePort()
   // JADE は、待ち受けを始めるときに読む
   keys.foreach(
@@ -52,7 +52,7 @@ class JadePlatform(
 object JadePlatform {
   private val used = ConcurrentHashMap.newKeySet[Int]()
 
-  /** 空いている口です。閉じてから渡すので、同じ番号がまた選ばれることがあります。一度渡したものは、渡しません。 */
+  /** 空いているポートです。閉じてから渡すので、同じ番号がまた選ばれることがあります。一度渡したものは、渡しません。 */
   @tailrec
   def freePort(): Int = {
     val port =

@@ -1,6 +1,6 @@
-/// 本物のJADEのメインコンテナーに、通常のコンテナーとして参加する。
+/// オリジナルのJADEのメインコンテナーに、通常のコンテナーとして参加する。
 ///
-/// メインコンテナーとほかのコンテナーは、こちらの口へつなぎに来る。こちらからは、コマンドごとに短い接続を張る。
+/// メインコンテナーとほかのコンテナーは、こちらのポートへつなぎに来る。こちらからは、コマンドごとに短い接続を張る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.ServiceManagerImpl, jade.imtp.leap.LEAPIMTPManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -9,7 +9,7 @@ namespace jade.internal.peer
 
 pub struct Settings {
     pub link: jade.internal.jicp.Settings
-    /// 待ち受ける口。
+    /// 待ち受けるエンドポイント。
     pub listen: std.sys.SocketAddr
     /// ほかのコンテナーに教える、この端末の名前。
     pub host: str
@@ -27,14 +27,14 @@ pub struct Settings {
     pub login: Option<jade.security.Login> = .None
     /// ほかのコンテナーとの間の、エージェントの移動に応えるか。
     pub mobile: bool = false
-    /// はじめから開ける、ほかのプラットフォームへの口。
+    /// はじめから開ける、ほかのプラットフォームへのMTP。
     pub gates: Vec<Gate> = []
 }
 
 /// コンテナーを動かす仕事への依頼。
 @derive(std.Eq)
 enum Signal {
-    /// メインコンテナーに知らせてから終える。
+    /// メインコンテナーに通知してから終える。
     Stop,
     /// メインコンテナーに忘れられていないかを、すぐに確かめる。
     Doubt,
@@ -53,13 +53,13 @@ pub linear struct Ask {
 @derive(std.Eq)
 struct Subscription { agent: jade.acl.Aid, topic: str }
 
-/// ほかのプラットフォームへの口と、それのあるコンテナー。
+/// ほかのプラットフォームへのMTPと、それのあるコンテナー。
 @derive(std.Eq)
 struct Route { mtp: Mtp, container: str }
 
 /// 覚えておくこと。
 struct State {
-    /// 口の中で、このコンテナーを見分ける番号。0はプラットフォームの管理のもの。
+    /// エンドポイントの中で、このコンテナーを見分ける番号。0はプラットフォームの管理のもの。
     id: u32 = 0
     /// 順に試すメインコンテナー。先頭が今のもの。
     mains: Vec<std.sys.SocketAddr>
@@ -71,17 +71,17 @@ struct State {
     agents: Vec<str> = []
     /// 参加し直したあと、ここのエージェントをまだ登録し直していないか。
     unsettled: bool = false
-    /// 分割コンテナーの代わりをする、同じ口のコンテナー。
+    /// 分割コンテナーの代わりをする、同じエンドポイントのコンテナー。
     perches: Vec<Perch> = []
     /// 代わりのコンテナーのエージェントのうち、一時停止しているもの。
     asleep: Vec<str> = []
     /// これまでに作った代わりの数。
     perched: u32 = 0
-    /// 前に届いた、エージェントの居場所。
+    /// 前に届いた、エージェントのロケーション。
     known: Map<str, Haunt>
-    /// ここで開いている口。
+    /// ここで開いているMTP。
     gates: Vec<Gate> = []
-    /// 閉じかけている口。
+    /// 閉じかけているMTP。
     shutting: Vec<Gate> = []
     routes: Vec<Route> = []
     claims: Vec<Claim> = []
@@ -112,10 +112,10 @@ pub struct Member {
     errands: std.sync.Channel<Ask>
     /// バックアップへの通知。
     news: std.sync.Channel<News>
-    /// 開けたい口と、それを知らせる鈴。
+    /// 開けたいMTPと、それがあることの通知。
     doors: std.sync.Channel<Doorway>
     bells: std.sync.Channel<()>
-    /// 口を1つ閉じた通知。
+    /// MTPを1つ閉じた通知。
     shut_doors: std.sync.Channel<()>
     /// 移動の頼み。
     travels: std.sync.Channel<Travel>

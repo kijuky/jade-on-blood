@@ -7,7 +7,7 @@ namespace jade.internal.giop
 
 /// FIPAの、メッセージを受け取るオブジェクトの型。
 const MTS: str = "IDL:FIPA/MTS:1.0"
-/// `corbaloc`で、省かれたときの口。
+/// `corbaloc`で、省かれたときのポート。
 priv const PORT_DEFAULT: u64 = 2809
 /// アドレスの長さの上限。JavaのORBのIORには、クラスパスが丸ごと入ることがある。
 priv const LENGTH_MAX: u64 = 256 * 1024
@@ -44,7 +44,7 @@ priv fn read_ior(hex: str) -> Address fails { jade.acl.Bad } {
     fail jade.acl.Bad { what: "no IIOP profile in the IOR" }
 }
 
-/// `[版@]ホスト[:ポート][,ほかのアドレス]/鍵`。
+/// `[バージョン@]ホスト[:ポート][,ほかのアドレス]/鍵`。
 priv fn read_url(rest: str, whole: str) -> Address fails { jade.acl.Bad } {
     let slash = std.text.find(rest, "/") catch { std.NotFound {} => fail jade.acl.Bad { what: "no object key: $whole" } }
     let places = rest[..slash].clone()
@@ -86,7 +86,7 @@ priv fn unescape(s: str) -> Vec<u8> fails { jade.acl.Bad } {
 /// `IOR:`の形。JADEに合わせて、大文字で書く。
 pub fn Address.write(a: Address) -> str {
     let profile = std.bytes.Bytes.new()
-    // 桁の順（上の桁が先）と、IIOPの版。
+    // 桁の順（上の桁が先）と、IIOPのバージョン。
     profile.push_bytes(b"\x00\x01\x00")
     put_ascii(mut profile, a.host)
     put_u16(mut profile, a.port)

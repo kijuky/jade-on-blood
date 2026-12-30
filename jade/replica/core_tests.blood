@@ -82,7 +82,7 @@ test "replaying the events gives the same copy" {
     kept.sum = done.digest()
     let back = kept.replay({ s, e => step(s, e) })?
     assert back.core == done.core && back.wants == done.wants && back.finish && back.seq == 4 && back.log.len() == 0
-    // 同じ出来事に違う結果を返す`step`は、続けない。
+    // 同じイベントに違う結果を返す`step`は、続けない。
     let other = try kept.replay({ s, _ => .Ok(Turn { state: s.clone(), wants: [] }) })
     assert other is .Err(_)
 }

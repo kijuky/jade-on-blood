@@ -22,7 +22,7 @@ class DropDownSuite extends FunSuite {
       })
     })
 
-  test("何も流れなければ休み、送るときにつなぎ直して、たまったメッセージも受け取る") {
+  test("何も流れなければ休み、送るときに再接続して、たまったメッセージも受け取る") {
     withResting()((platform, relay, blood) => {
       platform.tell("blood", "wait 2500")
       blood.await("connection dropped")
@@ -47,7 +47,7 @@ class DropDownSuite extends FunSuite {
     })
   }
 
-  test("つなぎ直した返事より先にコマンドが届いても、応えて、たまったメッセージを受け取る") {
+  test("再接続した返事より先にコマンドが届いても、応えて、たまったメッセージを受け取る") {
     withResting()((platform, relay, blood) => {
       platform.tell("blood", "nap 1500")
       blood.await("connection dropped")

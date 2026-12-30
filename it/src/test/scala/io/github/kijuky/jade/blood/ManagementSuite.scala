@@ -6,7 +6,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** 本物の JADE の AMS から、Blood で書いたエージェントを管理します。 */
+/** オリジナルの JADE の AMS から、Blood で書いたエージェントを管理します。 */
 class ManagementSuite extends ManagementTests(JadePlatform(), Joining.Split)
 
 /** 同じことを、通常のコンテナーで確かめます。 */
@@ -70,7 +70,7 @@ abstract class ManagementTests(start: => JadeDesk, joining: Joining)
     })
   }
 
-  test("種類の名前に付けた条件が合えば作り、合わなければわけを付けて断る") {
+  test("種類の名前に付けた条件が合えば作り、合わなければ理由を付けて拒否する") {
     Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "blood"))(_ => {
         def create(kind: String) = {

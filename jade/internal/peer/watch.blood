@@ -1,4 +1,4 @@
-/// メインコンテナーであり続けることと、参加したコンテナーの見張り。
+/// メインコンテナーであり続けることと、参加したコンテナーの監視。
 ///
 /// JADEのメインコンテナーは、相手が終わるまで返らない問い合わせを1つ置く。ここでは、すぐに返る問い合わせを繰り返す。
 /// 相手の端末ごと消えても、接続が切れるのを待たずに気付ける。
@@ -10,7 +10,7 @@ namespace jade.internal.peer
 
 /// 問い合わせの間隔。
 priv const PULSE_MS: i64 = 500
-/// 見張りの数。コンテナーを分け合うので、参加した数だけスレッドが増えることはない。
+/// 監視の数。コンテナーを分け合うので、参加した数だけスレッドが増えることはない。
 priv const WATCHERS: u64 = 8
 
 /// 終わりを頼まれるか、ほかのコンテナーが代わりを務めるまで、メインコンテナーを続ける。
@@ -44,7 +44,7 @@ fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.
     next
 }
 
-/// `shares`で受け取った番号の分を見張り、終わるか答えなくなったコンテナーを、名簿から外す。
+/// `shares`で受け取った番号の分を監視し、終わるか答えなくなったコンテナーを、レジストリから外す。
 priv fn Member.watch(m: Member, shares: std.sync.Channel<u64>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let mine = shares.recv() catch { std.sync.ChannelClosed {} => return }
     loop {

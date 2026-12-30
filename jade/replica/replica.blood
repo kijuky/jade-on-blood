@@ -12,7 +12,7 @@ namespace jade.replica
 pub struct Pair {
     /// エージェントの名前。`@`より前。空なら、AMSから`kind`で作成されるまで待ち、そのときの名前になる。
     pub name: str
-    /// エージェントの種類と版。状態の形や`step`を変えたら、これも変える。違うものどうしは組まない。
+    /// エージェントの種類とバージョン。状態の形や`step`を変えたら、これも変える。違うものどうしは組まない。
     pub kind: str
     /// ほかのプロセスからの接続を待つところ。
     pub listen: std.sys.SocketAddr
@@ -29,8 +29,8 @@ pub struct Pair {
     /// プロセスの間の接続に封をする、32バイトの乱数の鍵。持たない相手とは話さない。省くと、`listen`に届くだれもが
     /// 状態を読み書きできるので、信用できるネットワークだけで使う。
     pub key: Option<[u8; 32]> = .None
-    /// 状態を丸ごと預ける間隔。2以上なら、その間は出来事だけを預け、レプリカは代わるときに`step`をやり直して追いつく。
-    /// 状態が大きいときに使う。`step`は、同じ状態と出来事には、いつも同じ結果を返すこと。
+    /// 状態を丸ごと預ける間隔。2以上なら、その間はイベントだけを預け、レプリカは代わるときに`step`をやり直して追いつく。
+    /// 状態が大きいときに使う。`step`は、同じ状態とイベントには、いつも同じ結果を返すこと。
     pub snapshot_every: u64 = 1
 }
 
@@ -45,17 +45,17 @@ pub enum Event {
 
 /// してほしいこと。
 pub enum Want {
-    /// 送り主が空なら、このエージェントから送る。自分あてなら、次に[[Event.Message]]として起きる。
+    /// 送信者が空なら、このエージェントから送る。自分あてなら、次に[[Event.Message]]として起きる。
     Send(jade.acl.Message),
     /// 送って、メインコンテナーの側が作り直されたら、もう1度送る。DFの購読のように、相手が覚えている頼みに使う。
     /// `conversation_id`が要る。
     SendStanding(jade.acl.Message),
-    /// もう送り直さない。相手には何も知らせない。
+    /// もう送り直さない。相手には何も通知しない。
     EndStanding { conversation: str },
     /// `topic`あてのメッセージを受け取る。[[jade.Config]]の`topics`が要る。
     Subscribe(jade.acl.Aid),
     Unsubscribe(jade.acl.Aid),
-    /// `after_ms`たったら知らせてほしい。同じ名前のものがあれば、置き換える。
+    /// `after_ms`たったら通知してほしい。同じ名前のものがあれば、置き換える。
     SetAlarm { name: str, after_ms: u64 },
     ClearAlarm { name: str },
     /// ほかの`Want`を済ませてから、エージェントを終える。

@@ -4,7 +4,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** FrontEnd の証明書を求める、`BEManagementService` の口につなぎます。 */
+/** FrontEnd の証明書を求める、`BEManagementService` のポートにつなぎます。 */
 class MutualTlsSuite extends FunSuite with TlsTests {
   private lazy val me = KeyStore("blood.test")
 
@@ -26,12 +26,12 @@ class MutualTlsSuite extends FunSuite with TlsTests {
     })
   }
 
-  test("証明書を見せなければ、JADE が断る") {
+  test("証明書を見せなければ、JADE が拒否する") {
     // certificate_required
     assertRefused(Nil, "Alert { code: 116")
   }
 
-  test("JADE の信用しない証明書を見せれば、断られる") {
+  test("JADE の信用しない証明書を見せれば、拒否される") {
     val stranger = Some(KeyStore("blood.test"))
     // certificate_unknown
     assertRefused(shownBy(stranger, stranger), "Alert { code: 46")

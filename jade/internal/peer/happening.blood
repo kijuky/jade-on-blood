@@ -1,6 +1,6 @@
-/// メインコンテナーで起きたこと。AMSが、監視ツールに知らせる。
+/// メインコンテナーで起きたこと。AMSが、監視ツールに通知する。
 ///
-/// 名簿を変える間に並べるので、起きた順に並ぶ。
+/// レジストリを変える間に並べるので、起きた順に並ぶ。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.ams, jade.core.event.PlatformEvent).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -11,7 +11,7 @@ namespace jade.internal.peer
 @derive(std.Eq)
 pub struct Dweller { pub name: str, pub at: Site, pub suspended: bool = false }
 
-/// ほかのプラットフォームへの口のアドレスと、それのあるコンテナー。
+/// ほかのプラットフォームへのMTPのアドレスと、それのあるコンテナー。
 @derive(std.Eq)
 pub struct Opening { pub address: str, pub at: Site }
 
@@ -39,7 +39,7 @@ pub fn Member.next_happening(m: Member) -> Happening { m.happenings.recv() catch
 
 pub fn Member.happen(m: Member, x: Happening) { let _ = m.happenings.send(x.clone()) }
 
-/// 名簿を変える間に、起きたことを並べる。
+/// レジストリを変える間に、起きたことを並べる。
 fn Member.note(m: Member, s: State, x: Happening) { if s.reigning { m.happen(x) } }
 
 fn Member.site(m: Member, s: State, name: str) -> Site {

@@ -73,7 +73,7 @@ test "broken messages are refused" {
     long.push_bytes(good)
     let r: Option<Option<Incoming>> = try take_message(mut long, 10)
     assert r is .None
-    // どこで切れても、読み過ぎずに断る。
+    // どこで切れても、読み過ぎずに拒否する。
     let call = write_message(letter(), letter().to[0], [9])?
     for n in 0..call.len() {
         let cut = Arguments { rest: Cdr { bytes: call.view_range(0, n).to_vec(), little: false } }

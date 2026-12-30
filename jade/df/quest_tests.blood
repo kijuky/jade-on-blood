@@ -38,7 +38,7 @@ test "a deep search also asks the other directories, and answers once all of the
     let done = near.answer(told[0], 0)
     assert done.len() == 1 && done[0].receivers[0].name == "b@p"
     assert names(done[0])? == ["a@p", "z@q"]
-    // 同じ検索が戻ってきたら、断る。
+    // 同じ検索が戻ってきたら、拒否する。
     assert near.answer(ask, 0)[0].performative == .Failure
 }
 

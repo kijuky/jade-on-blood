@@ -1,6 +1,6 @@
-/// JADEのコンテナーどうしの、エージェントの移動と複製に立ち会う。
+/// JADEのコンテナーどうしの、エージェントの移動とクローンに立ち会う。
 ///
-/// メインコンテナーは、居場所を書き換える。運ぶ中身は見ない。
+/// メインコンテナーは、ロケーションを書き換える。運ぶ中身は見ない。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.mobility.AgentMobilityService).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -38,7 +38,7 @@ priv fn Member.is_ready(m: Member, container: str) -> bool needs { jade.wire.Wir
     answer == .Some(.Flag(true))
 }
 
-/// 名簿に、`container`の`name`を加える。
+/// レジストリに、`container`の`name`を加える。
 fn Member.house(m: Member, name: str, container: str) -> Value fails { jade.acl.Bad } {
     let .Some(owner) = m.may_settle(name, container) else { return forbidden("$name may not run in $container")? }
     let (here, new) = (false, false)

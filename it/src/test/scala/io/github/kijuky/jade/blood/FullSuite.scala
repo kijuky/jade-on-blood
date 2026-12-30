@@ -6,7 +6,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたエージェントが、通常のコンテナーとして、本物の JADE に参加します。分割コンテナーと違うところだけを確かめます。 */
+/** Blood で書いたエージェントが、通常のコンテナーとして、オリジナルの JADE に参加します。分割コンテナーと違うところだけを確かめます。 */
 class FullSuite extends FunSuite {
   private def ask(
       platform: JadePlatform,

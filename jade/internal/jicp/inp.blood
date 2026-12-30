@@ -1,6 +1,6 @@
-/// INPの受け持ち。メインコンテナーからのコマンドに応え、切れたらつなぎ直す。
+/// INPの受け持ち。メインコンテナーからのコマンドに応え、切れたら再接続する。
 ///
-/// 接続を持つのはここだけで、ほかからは`refresh`でつなぎ直しを頼む。
+/// 接続を持つのはここだけで、ほかからは`refresh`で再接続を頼む。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.BIFEDispatcher).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -10,11 +10,11 @@ namespace jade.internal.jicp
 fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if !l.ready.wait_cancel(.None) { return }
     let served = false
-    // 取り消しは、待っている1つの読み書きの失敗としてしか届かない。終わったあとにつなぎ直すと、
+    // 取り消しは、待っている1つの読み書きの失敗としてしか届かない。終わったあとに再接続すると、
     // 終わりかけのBackEndが終われなくなる。
     while !l.orders.is_closed() {
         if l.resting() || l.waiting() { let _ = l.refresh.recv() catch { std.sync.ChannelClosed {} => return } }
-        // ここまでの通知は、これからのつなぎ直しで満たされる。
+        // ここまでの通知は、これからの再接続で満たされる。
         while l.refresh.try_recv() is .Ok(_) { continue }
         try {
             let (fd, rest) = l.join_back_end(INP)?
@@ -52,14 +52,14 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
             Refused { .. } => order(l, .Rejoin { out: l.outs() }) ?? (),
             jade.acl.Bad { what } => fail jade.acl.Bad { what },
         }
-        // 使えていた接続が切れたのなら、1度はすぐにつなぎ直す。
+        // 使えていた接続が切れたのなら、1度はすぐに再接続する。
         if served {
             served = false
             continue
         }
         if l.refresh.recv_timeout(nanos(l.settings.retry_ms)) is .Err(.Closed) { return }
     }
-    // 終わったわけを知っているのはOUTの受け持ちなので、先に戻らずに、取り消されるのを待つ。
+    // 終わった理由を知っているのはOUTの受け持ちなので、先に戻らずに、取り消されるのを待つ。
     loop { std.tasks.sleep(duration(60_000)) catch { std.tasks.Cancelled {} => return } }
 }
 

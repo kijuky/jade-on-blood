@@ -1,4 +1,4 @@
-/// ほかのプロセスとの、やり取りの口。
+/// ほかのプロセスとの、やり取りのエンドポイント。
 namespace jade.replica
 
 /// リーダーとレプリカのうちの1つ。使い終えたら[[Node.close]]する。
@@ -10,9 +10,9 @@ struct Node {
 
 /// 仕事どうしの呼び鈴。鳴っているものを、もう1度鳴らしても変わらない。
 priv struct Room {
-    /// 相手の1人ずつの受け持ちに、言うことができたと知らせる。
+    /// 相手の1人ずつの受け持ちに、言うことができたと通知する。
     bells: Vec<std.sync.Channel<bool>>
-    /// 相手のだれかが返事をしたと知らせる。
+    /// 相手のだれかが返事をしたと通知する。
     answered: std.sync.Channel<bool>
 }
 
@@ -29,7 +29,7 @@ fn Node.new(pair: Pair) -> Node {
     }
 }
 
-/// 同じ役を見る、もう1つの口。
+/// 同じ役を見る、もう1つのハンドル。
 fn Node.share(n: Node) -> Node { Node { pair: n.pair.clone(), place: n.place.share(), room: n.room.share() } }
 
 fn Node.close(move n: Node) {

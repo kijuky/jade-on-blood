@@ -1,6 +1,6 @@
 /// 分割コンテナーのFrontEndとの、2本の接続の受け持ち。
 ///
-/// OUTはFrontEndからのコマンド、INPはFrontEndへのコマンドを運ぶ。どちらも、切れたらFrontEndがつなぎ直しに来る。
+/// OUTはFrontEndからのコマンド、INPはFrontEndへのコマンドを運ぶ。どちらも、切れたらFrontEndが再接続しに来る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPServer, BIBEDispatcher, jade.imtp.leap.nio.NIOBEDispatcher).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -138,7 +138,7 @@ priv fn Member.hold_out(m: Member, conn: jade.wire.Conn, seat: u32, first: jade.
         }
         let state = m.fronts.with({ mut s => s.at(seat) { mut f => (f.outs == mine, f.bell.len() > 0) } })
         let .Some((true, reachable)) = state else { return }
-        // INPがなければ、つなぎ直してもらう。
+        // INPがなければ、再接続してもらう。
         let flags: u8 = if reachable { 0 } else { jade.internal.jicp.RECONNECT }
         if p.has(jade.internal.jicp.TERMINATED) { return m.vacate(seat) }
         match p.kind {

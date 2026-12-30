@@ -3,8 +3,8 @@ namespace jade.tls
 
 /// [[Secure]]と同じで、待ち受けもする[[jade.Container.main]]と[[jade.Container.full]]のためのもの。
 ///
-/// コンテナーは、どれも同じ`name`の載った証明書を見せること。ほかのプラットフォームとの`https`の口には、[[Https]]と同じように
-/// 応える。`http`とIIOPの口は、平文のまま。
+/// コンテナーは、どれも同じ`name`の載った証明書を見せること。ほかのプラットフォームとの`https`のMTPには、[[Https]]と同じように
+/// 応える。`http`とIIOPのMTPは、平文のまま。
 pub layer SecureDoors(move name: tls.ServerName, move trusted: tls.TrustStore): jade.wire.Wire needs { tls.Tls, jade.tls.host.Host, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random } {
     let sessions: Mutex<Vec<Session>> = no_sessions()
     let roots: std.sync.Shared<tls.TrustStore> = share_roots(move trusted)

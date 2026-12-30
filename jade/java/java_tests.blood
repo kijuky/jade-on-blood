@@ -1,4 +1,4 @@
-/// 本物のJava（25）が書いたデータを読む。読み書きの往復と、本物のJavaが読めることは`it/`でも確かめる。
+/// 実際のJava（25）が書いたデータを読む。読み書きの往復と、実際のJavaが読めることは`it/`でも確かめる。
 namespace jade.java
 
 priv fn unhex(s: str) -> Vec<u8> {

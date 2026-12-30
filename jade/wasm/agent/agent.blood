@@ -1,6 +1,6 @@
 /// WebAssemblyのモジュールになるエージェント。
 ///
-/// エージェントは、状態と、出来事を受けて次の状態を返す`step`で書く。移動すると、状態だけが運ばれ、移動先で続きをする。
+/// エージェントは、状態と、イベントを受けて次の状態を返す`step`で書く。移動すると、状態だけが運ばれ、移動先で続きをする。
 /// 使う側のモジュールは、次の4つを公開する。
 ///
 ///     @export("start") pub fn start(arguments: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.start(arguments, Count {}, step) }
@@ -38,7 +38,7 @@ pub enum Event {
     Message(jade.acl.Message),
     /// タイマーの時刻が来た。[[jade.wasm.agent.timer]]で頼んだときだけ届く。
     Woke,
-    /// 前の`step`で頼んだことを、ホストが断った。
+    /// 前の`step`で頼んだことを、ホストが拒否した。
     Declined { want: Want, reason: Declined },
 }
 
@@ -54,9 +54,9 @@ pub enum Declined {
 
 /// してほしいこと。`step`が戻り、呼び出しが無事に終わってから行われる。
 pub enum Want {
-    /// 送り主は、いつもこのエージェントになる。
+    /// 送信者は、いつもこのエージェントになる。
     Send(jade.acl.Message),
-    /// `dock`の居るプラットフォームへ移動する。`dock`は、行き先の受け入れ係。
+    /// `dock`の居るプラットフォームへ移動する。`dock`は、行き先の受け入れエージェント。
     Move(jade.acl.Aid),
     Quit,
     Log(str),
@@ -72,7 +72,7 @@ pub struct Place {
 /// 1つ片づけた結果。
 pub struct Next<S> { pub state: S, pub wants: Vec<Want> = [] }
 
-/// ホストが断ったことを、続けて知らせる回数。断られては頼み直すエージェントが、止まらなくならないように。
+/// ホストが拒否したことを、続けて通知する回数。拒否されては頼み直すエージェントが、止まらなくならないように。
 priv const ROUNDS: u64 = 8
 
 pub fn start<S: bind.Pack + std.Storable>(arguments: [u8], move first: S, step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
@@ -80,7 +80,7 @@ pub fn start<S: bind.Pack + std.Storable>(arguments: [u8], move first: S, step: 
     turn(.Started { arguments: std.text.from_utf8_lossy(arguments) }, step)
 }
 
-/// 読めない状態では動けないので、止まる。ホストは、移動を断る。
+/// 読めない状態では動けないので、止まる。ホストは、移動を拒否する。
 pub fn resume<S: bind.Pack + std.Storable>(data: [u8], step: (S, Event, Place) -> Next<S> from { step }) needs { Host } {
     let .Ok(state) = try jade.internal.bytes.unpack<S>(data) else {
         Host.trap()

@@ -4,10 +4,10 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood で書いたエージェントが、本物の JADE の DF を使います。 */
+/** Blood で書いたエージェントが、オリジナルの JADE の DF を使います。 */
 class DfSuite extends DfTests(JadePlatform(), Joining.Split) {
 
-  test("接続が切れている間の通知も、つなぎ直して届く") {
+  test("接続が切れている間の通知も、再接続して届く") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(Relay(platform.port))(relay => {
         Using.resource(Program.probe(relay.port, "buyer"))(_ => {
@@ -76,7 +76,7 @@ abstract class DfTests(start: => JadeDesk, joining: Joining) extends FunSuite {
     })
   }
 
-  test("二重の登録は断られる") {
+  test("二重の登録は拒否される") {
     Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         platform.tell("seller", "df register a a")

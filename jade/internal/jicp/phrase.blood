@@ -5,7 +5,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.jicp
 
-/// トピックを使うために、BackEndに読み込ませるサービスのクラス。
+/// トピックを使うために、BackEndにロードさせるサービスのクラス。
 pub const TOPIC_SERVICE: str = "jade.core.messaging.TopicManagementService"
 
 pub fn born(name: str) -> Command { Command { code: BORN_AGENT, params: [.Text(name.clone())] } }
@@ -21,7 +21,7 @@ pub fn topic_command(name: str, method: str, topic: jade.acl.Aid) -> Command {
     Command { code: SERVICE_INVOCATION, params: [.Text(name.clone()), .Text(service), .Text(method.clone()), .Id(topic.clone())] }
 }
 
-/// 送り主と、宛先のプラットフォームを補う。
+/// 送信者と、宛先のプラットフォームを補う。
 pub fn addressed(platform: str, from: jade.acl.Aid, m: jade.acl.Message) -> jade.acl.Message {
     let out = m.clone()
     if out.sender is .None { out.sender = .Some(from.clone()) }

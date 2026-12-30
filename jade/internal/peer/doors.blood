@@ -1,4 +1,4 @@
-/// ほかのプラットフォームへの口を、開け閉めする。
+/// MTPを追加し、取り外す。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.messaging.MessagingService, jade.mtp.http.MessageTransportProtocol).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -7,12 +7,12 @@ namespace jade.internal.peer
 
 /// 閉じられたかを確かめる間隔。
 priv const GLANCE_MS: i64 = 50
-/// 頼まれて開ける口の、受け取る長さの上限。
+/// 頼まれて開けるMTPの、受け取る長さの上限。
 priv const BYTES_MAX: u64 = 10_485_760
 const IIOP_CLASS: str = "jade.mtp.iiop.MessageTransportProtocol"
 priv const HTTP_CLASS: str = "jade.mtp.http.MessageTransportProtocol"
 
-/// 口の種類。
+/// MTPの種類。
 @derive(Copy, std.Eq)
 pub enum Way { Http, Https, Iiop }
 
@@ -26,7 +26,7 @@ pub struct Gate {
     pub max_bytes: u64 = BYTES_MAX
 }
 
-/// 口を開ける頼みと、その返事（開けられなかったわけ）の入れ先。
+/// MTPを開ける頼みと、その返事（開けられなかった理由）の入れ先。
 linear struct Doorway { gate: Gate, answer: std.sync.Sink<str> }
 
 fn drop_doorway(move d: Doorway) {
@@ -46,10 +46,10 @@ priv fn Gate.mtp(g: Gate) -> Mtp {
     Mtp { name: "fipa.mts.mtp.http.std", class: HTTP_CLASS, addresses: ["$scheme://$host:${g.listen.port()}/acc"], protocols: [scheme] }
 }
 
-/// 自分の持つ口。
+/// 自分の持つMTP。
 fn State.own_routes(s: State, container: str) -> Vec<Route> { s.gates.map({ g => Route { mtp: g.mtp(), container: container.clone() } }) }
 
-/// 待ち受け始める。メインコンテナーには、まだ知らせない。
+/// 待ち受け始める。メインコンテナーには、まだ通知しない。
 fn Member.open_gate(m: Member, gate: Gate) fails { jade.wire.Broken } {
     let answer = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move answer)
@@ -59,12 +59,12 @@ fn Member.open_gate(m: Member, gate: Gate) fails { jade.wire.Broken } {
     if what.len() > 0 { fail jade.wire.Broken { what } }
 }
 
-/// はじめから開ける口。
+/// はじめから開けるMTP。
 fn Member.open_gates(m: Member) fails { Lost } {
     for g in m.settings.gates { m.open_gate(g) catch { jade.wire.Broken { what } => fail Lost { what: "cannot listen on ${g.listen}: $what" } } }
 }
 
-/// 開いた口を、取り消されるまで受け持つ。
+/// 開いたMTPを、取り消されるまで受け持つ。
 fn Member.mind_doors(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     scope {
         let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -97,7 +97,7 @@ priv fn Member.mind_door(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.t
     }
 }
 
-/// 開ける口の種類とアドレス。IIOPでは、アドレスの鍵は使わない。
+/// 開けるMTPの種類とアドレス。IIOPでは、アドレスの鍵は使わない。
 priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fails { jade.acl.Bad } {
     match class {
         s if s == HTTP_CLASS => {
@@ -114,7 +114,7 @@ priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fa
     }
 }
 
-/// `class`の種類の口を開けて、メインコンテナーに知らせる。`address`が空なら、既定のアドレスにする。
+/// `class`の種類のMTPを開けて、メインコンテナーに通知する。`address`が空なら、デフォルトのアドレスにする。
 fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     try {
         let (way, host, port) = m.placed(address, class)?

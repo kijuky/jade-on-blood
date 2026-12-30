@@ -12,7 +12,7 @@ struct Held {
     /// 状態が変わるたびに増える番号。
     seq: u64
     core: Core
-    /// `core`のあとに片づけた出来事。あれば、`wants`と`finish`は[[Held.replay]]するまで分からない。
+    /// `core`のあとに片づけたイベント。あれば、`wants`と`finish`は[[Held.replay]]するまで分からない。
     log: Vec<Entry> = []
     /// `log`を片づけたときの[[Held.digest]]。
     sum: Vec<u8> = []
@@ -42,7 +42,7 @@ fn Have.reaches(a: Have, b: Have) -> bool {
 enum Role {
     /// 状態を持たない。起動したばかりか、リーダーを降りた。
     Blank,
-    /// 写しは持ったが、起動し直す前に誰を選んだかを忘れているので、まだ選べない。
+    /// コピーは持ったが、起動し直す前に誰を選んだかを忘れているので、まだ選べない。
     Learning,
     Standby,
     Leading,
@@ -52,11 +52,11 @@ enum Role {
 enum Ask {
     /// 今の役を尋ねる。何も変えない。
     Status,
-    /// リーダーが生きていることを知らせる。
+    /// リーダーが生きていることを通知する。
     Beat { epoch: u64 },
-    /// 写しを預ける。
+    /// コピーを預ける。
     Keep(Held),
-    /// `seq`の出来事だけを預ける。
+    /// `seq`のイベントだけを預ける。
     Add { epoch: u64, seq: u64, sent: u64, entry: Entry, sum: Vec<u8>, seat: jade.internal.jicp.Seat },
     /// `seq`の`wants`のうち、`sent`個はJADEが受け取った。
     Sent { epoch: u64, seq: u64, sent: u64 },
@@ -76,7 +76,7 @@ enum Answer {
     Learning,
     /// 尋ねた側の番号は、もう古い。`epoch`が今の番号。
     Stale { epoch: u64 },
-    /// 写しを持っていないので、丸ごと預けてほしい。
+    /// コピーを持っていないので、丸ごと預けてほしい。
     Unknown,
     For,
     Against { epoch: u64 },

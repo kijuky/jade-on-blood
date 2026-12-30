@@ -18,7 +18,7 @@ fn wrap(m: jade.acl.Message) -> Parcel fails { jade.acl.Bad } {
 /// ほかのプラットフォームの`to`へ送る、エンベロープと中身。`from`には、返事の届くアドレスを付けておくこと。
 fn seal(m: jade.acl.Message, from: jade.acl.Aid, to: jade.acl.Aid, date: u64) -> (jade.internal.mtp.Envelope, Vec<u8>) {
     let payload = std.bytes.of_str(jade.acl.text.write(m))
-    // JADEの既定に合わせ、要るときだけ変える。
+    // JADEのデフォルトに合わせ、要るときだけ変える。
     let encoding = if payload.all({ b => b < 0x80 }) { "US-ASCII" } else { "UTF-8" }
     (jade.internal.mtp.Envelope { to: [to.clone()], from: .Some(from.clone()), representation: TEXT, encoding, length: payload.len(), date }, payload)
 }
@@ -27,7 +27,7 @@ fn Parcel.open(p: Parcel) -> jade.acl.Message fails { jade.acl.Bad } {
     let .Some(e) = p.envelope else { return read_leap(p.payload)? }
     let kind = std.text.ascii_lower_str(e.representation)
     let m = if kind == TEXT { jade.acl.text.read(decode(p.payload, e.encoding))? } else if kind == LEAP { read_leap(p.payload)? } else { fail jade.acl.Bad { what: "unknown message form $kind" } }
-    // 中の送り主にアドレスがなければ、エンベロープのものを使う。
+    // 中の送信者にアドレスがなければ、エンベロープのものを使う。
     if e.from is .Some(from) {
         let known = m.sender is .Some(s) && s.addresses.len() > 0
         if !known { m.sender = .Some(from.clone()) }
@@ -45,7 +45,7 @@ priv fn decode(payload: Vec<u8>, encoding: str) -> str {
     jade.internal.mtp.latin1(payload)
 }
 
-/// `to`へ届かなかったことを、AMSの名前で送り主に知らせる。知らせなくてよければ`.None`。
+/// `to`へ届かなかったことを、AMSの名前で送信者に通知する。通知しなくてよければ`.None`。
 fn bounce(platform: str, m: jade.acl.Message, to: jade.acl.Aid, why: str) -> Option<jade.acl.Message> {
     let .Some(from) = m.sender else { return .None }
     let ams = "ams@$platform"

@@ -5,7 +5,7 @@ namespace jade.tls.mutual
 const MORE: i32 = 0
 const DONE: i32 = 1
 const CLOSED: i32 = 2
-/// 1つの記録に入る、いちばん長い中身。
+/// 1つのレコードに入る、いちばん長い中身。
 const ROOM: u64 = 16384
 
 fn broken(rule: tls.Rule, at: tls.Phase) -> tls.Error { tls.Error.Protocol { rule, at } }
@@ -43,7 +43,7 @@ fn name_bytes(name: tls.ServerName) -> (u32, Vec<u8>) {
     (1, std.bytes.Bytes.into_vec(move out))
 }
 
-/// OSが「信用しない」とした証明書の一覧があれば、確かめられないので断る。
+/// OSが「信用しない」とした証明書の一覧があれば、確かめられないので拒否する。
 fn trust_all(raw: u64, store: tls.TrustStore) -> bool needs { Sys } {
     if store.has_denied() { return false }
     for a in store.anchors() { if Sys.trust(raw, a.der) != DONE { return false } }

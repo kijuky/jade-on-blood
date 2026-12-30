@@ -4,14 +4,14 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** メインコンテナーとそのバックアップを、本物の JADE と Blood のどちらでも組み合わせて、順に落とします。 */
+/** メインコンテナーとそのバックアップを、オリジナルの JADE と Blood のどちらでも組み合わせて、順に落とします。 */
 class BackupSuite extends FunSuite {
 
   /** 1 つ目がメインコンテナーで、残りはそのバックアップです。 */
   private enum Main {
     case Blood, Jade
 
-    /** `ports` の `index` 番の口で動かします。 */
+    /** `ports` の `index` 番のポートで動かします。 */
     def start(ports: Seq[Int], index: Int): Program = {
       val port = ports(index)
       this match {
@@ -147,7 +147,7 @@ class BackupSuite extends FunSuite {
     })
   }
 
-  test("名簿を写し合わない JADE のバックアップにはなれず、わけを知らせて終わる") {
+  test("レジストリを同期しない JADE のバックアップにはなれず、理由を通知して終わる") {
     Using.resource(JadePlatform())(platform => {
       val others = Map("JADE_OTHERS" -> s"${platform.port}")
       Using.resource(

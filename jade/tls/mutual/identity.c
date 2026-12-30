@@ -20,7 +20,7 @@ static int use_chain(SSL_CTX *ctx, const uint8_t *pem, size_t length) {
   X509_free(leaf);
   X509 *next;
   while (ok && (next = PEM_read_bio_X509(in, NULL, no_password, NULL))) {
-    ok = SSL_CTX_add_extra_chain_cert(ctx, next) == 1; // 持ち主が移る
+    ok = SSL_CTX_add_extra_chain_cert(ctx, next) == 1; // 所有権が移る
     if (!ok) X509_free(next);
   }
   BIO_free(in);

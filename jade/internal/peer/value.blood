@@ -5,11 +5,11 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// コンテナーの口。
+/// コンテナーのエンドポイント。
 @derive(std.Eq, std.Show)
 pub struct Spot { pub host: str, pub port: u16 }
 
-/// コンテナーを指すもの。`id`は、その口でコンテナーを見分ける番号。
+/// コンテナーを指すもの。`id`は、そのエンドポイントでコンテナーを見分ける番号。
 @derive(std.Eq, std.Show)
 struct Node {
     name: str
@@ -28,7 +28,7 @@ struct Order {
     requester: Option<(Value, Value)> = .None
 }
 
-/// ほかのプラットフォームへ届ける口（MTP）。
+/// ほかのプラットフォームへ届けるMTP。
 @derive(std.Eq)
 struct Mtp { name: str, class: str, addresses: Vec<str>, protocols: Vec<str> }
 
@@ -102,7 +102,7 @@ const MESSAGING: str = "jade.core.messaging.Messaging"
 const MOBILITY: str = "jade.core.mobility.AgentMobility"
 const NOTIFICATION: str = "jade.core.event.Notification"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
-/// メインコンテナーとそのバックアップが、名簿を写し合うためのもの。
+/// メインコンテナーとそのバックアップが、レジストリを同期するためのもの。
 const REPLICATION: str = "jade.core.replication.MainReplication"
 /// メインコンテナーの分を指す名前。
 const MAIN: str = "$$$$$$Main-Slice$$$$$$"

@@ -24,13 +24,13 @@ enum Handoff {
     Transfer,
     Transferred,
     Cancelled,
-    /// 受け入れを断る。
+    /// 受け入れを拒否する。
     Refused { reason: str },
     /// 作れなかった、または届かなかった。
     Failed { reason: str },
     /// 元の名前に届いたメッセージを、移動先に転送する。
     Forwarded(jade.acl.Message),
-    /// 受け入れ係が、同じプラットフォームに残る転送係に、戻ってきたことを知らせる。通信では使わない。
+    /// 受け入れエージェントが、同じプラットフォームに残る転送エージェントに、戻ってきたことを通知する。通信では使わない。
     Returned,
     /// 同じコンテナーのホストが、エージェントに、[[Host.orders]]のとおりに移るよう伝える。通信では使わない。
     Depart,

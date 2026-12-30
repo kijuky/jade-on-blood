@@ -6,7 +6,7 @@ enum Soul { Dock(Dock), Resident(Resident) }
 /// 登録まで済んだ、まだ誰も動かしていないエージェント。
 linear struct Birth { agent: jade.Agent, soul: Soul, arguments: str }
 
-/// `code`を`name`で起動する。自分で起動するものなので、申告した権限をすべて渡す。`arguments`は、改行でつないで
+/// `code`を`name`で起動する。自分で起動するものなので、宣言した権限をすべて渡す。`arguments`は、改行でつないで
 /// モジュールの`start`に渡す。動かすのは[[Host.run]]。
 pub fn Host.start(h: Host, c: jade.Container, name: str, code: Code, arguments: Vec<str>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken, jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let agent = c.register(name)?
@@ -17,7 +17,7 @@ pub fn Host.start(h: Host, c: jade.Container, name: str, code: Code, arguments: 
     h.bear(c, move Birth { agent: move agent, soul, arguments: std.text.join(arguments, "\n") })
 }
 
-/// 受け入れ係を`name`で置く。`wasm-dock`を勧める。
+/// 受け入れエージェントを`name`で置く。`wasm-dock`を勧める。
 pub fn Host.open_dock(h: Host, c: jade.Container, name: str) needs { jade.wasm.engine.Engine } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let agent = c.register(name)?
     let own = addressed(c, agent.aid)

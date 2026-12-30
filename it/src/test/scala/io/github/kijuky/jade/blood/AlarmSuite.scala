@@ -10,7 +10,7 @@ class AlarmSuite extends FunSuite, WasmHosts {
   private val alarm =
     Path.of(System.getProperty("blood.build"), "alarm.wasm")
 
-  /** `wanted` が届くまでに、数を何回知らせたかです。 */
+  /** `wanted` が届くまでに、数を何回通知したかです。 */
   @tailrec
   private def beatsUntil(desk: JadeDesk, wanted: String, beats: Int = 0): Int =
     desk.nextContent() match {
@@ -20,7 +20,7 @@ class AlarmSuite extends FunSuite, WasmHosts {
       case other => fail(s"$wanted の前に $other が届きました")
     }
 
-  test("決まった間隔で知らせ、移っても、移れなくても続ける") {
+  test("決まった間隔で通知し、移っても、移れなくても続ける") {
     withHosts(Lead.Jade, alarm)((desk, _, second) => {
       desk.tell("counter", "every 300")
       assertEquals(beatsUntil(desk, "beat 3"), 2)

@@ -31,7 +31,7 @@ pub fn Kind.text(k: Kind) -> str {
     "${k.name}[runtime=wasm,${version}sha256=${k.sha256}]"
 }
 
-/// 知らない項目があれば断る。無視すると、求められたものと違うものを動かしてしまう。
+/// 知らない項目があれば拒否する。無視すると、求められたものと違うものを動かしてしまう。
 pub fn Kind.read(text: str) -> Kind fails { jade.acl.Bad } {
     let k = jade.internal.kind.Kind.read(text)?
     let seen: Vec<str> = []

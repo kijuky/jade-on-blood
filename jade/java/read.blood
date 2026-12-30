@@ -42,7 +42,7 @@ fn bad(what: str) -> jade.acl.Bad { jade.acl.Bad { what: "serialized object: $wh
 
 /// シリアライズされたオブジェクトを1つ読む。クラスを作ったり、クラスのメソッドを動かしたりはしない。
 ///
-/// JDK 1.1の形の`Externalizable`は、クラスを知らないと読み飛ばせないので断る。
+/// JDK 1.1の形の`Externalizable`は、クラスを知らないと読み飛ばせないので拒否する。
 pub fn read(data: [u8]) -> Document fails { jade.acl.Bad } {
     let r = std.bytes.Reader.new(data)
     if jade.internal.bytes.get_u32(mut r)? != MAGIC { fail bad("no stream header") }

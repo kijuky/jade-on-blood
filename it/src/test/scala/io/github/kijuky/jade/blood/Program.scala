@@ -142,7 +142,7 @@ object Program {
   def asker(port: Int, to: String, content: String): Program =
     asker(port, to, content, Nil, Nil)
 
-  /** [[asker]] と同じ JADE に、`keys` の鍵を持たせ、`port` に TLS で待ち受けさせます。`keys` が相手の証明書を求めるなら、`BEManagementService` の口になります。 */
+  /** [[asker]] と同じ JADE に、`keys` の鍵を持たせ、`port` に TLS で待ち受けさせます。`keys` が相手の証明書を求めるなら、`BEManagementService` のポートになります。 */
   def secureAsker(
       port: Int,
       to: String,

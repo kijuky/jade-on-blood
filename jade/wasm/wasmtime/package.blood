@@ -1,6 +1,6 @@
 /// `jade.wasm.wasmtime`: [[jade.wasm.engine.Engine]]を、WasmtimeのC APIで動かすレイヤー。
 ///
-/// `wasmtime.h`と`libwasmtime`が、`/usr/local`の下に要る。版は48。
+/// `wasmtime.h`と`libwasmtime`が、`/usr/local`の下に要る。バージョンは48。
 Package {
     name: "jade.wasm.wasmtime"
     caps: []

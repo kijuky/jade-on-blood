@@ -60,7 +60,7 @@ fn Resident.follow(mut r: Resident, h: Host, away: Away, mut out: Vec<Effect>) {
 
 fn forward(m: jade.acl.Message, away: Away) -> Effect { .Send(Handoff.Forwarded(m.clone()).to(away.to, away.conversation)) }
 
-/// 移動をやめて、ここで続ける。モジュールには、最初に理由を知らせる。
+/// 移動をやめて、ここで続ける。モジュールには、最初に理由を通知する。
 fn Resident.stay(mut r: Resident, h: Host, guest: Guest, trip: Trip, reason: str, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     out.push(.Send(Handoff.Cancelled.to(trip.dock, trip.conversation)))
     r.go_on(h, guest, trip.conversation, reason, mut out)

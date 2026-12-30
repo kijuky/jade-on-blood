@@ -33,7 +33,7 @@ class Yellow extends Agent {
         (found.getName.getLocalName, found.getAllServices.hasNext)
       })
 
-  /** エージェントのスレッドで `body` を動かし、その結果を待ちます。DF に断られたら、その理由です。 */
+  /** エージェントのスレッドで `body` を動かし、その結果を待ちます。DF に拒否されたら、その理由です。 */
   private def run[A](body: => A): Either[String, A] = {
     val result = LinkedBlockingQueue[Either[String, A]]()
     addBehaviour(new OneShotBehaviour(this) {
@@ -59,7 +59,7 @@ class Yellow extends Agent {
 
   def deregister(): Either[String, Unit] = run(DFService.deregister(this))
 
-  /** 見つかったエージェントの名前と、サービスの版です。 */
+  /** 見つかったエージェントの名前と、サービスのバージョンです。 */
   def search(kind: String): Either[String, Seq[(String, String)]] =
     run(
       DFService

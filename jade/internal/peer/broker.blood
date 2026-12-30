@@ -1,4 +1,4 @@
-/// ほかのプラットフォームとの間の、IIOPの口（MTP）。
+/// ほかのプラットフォームとの間の、IIOPのMTP。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.iiop.MessageTransportProtocol).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -50,7 +50,7 @@ priv fn Member.invoke(m: Member, id: u32, key: Vec<u8>, operation: str, mut body
                 .None
             } catch { jade.acl.Bad { what } => .Some(what) }
             let .Some(what) = refused else { return jade.internal.giop.write_reply(id, .None) }
-            // 片道の頼みなので、断っても、ふつうは相手に伝わらない。
+            // 片道の頼みなので、拒否しても、ふつうは相手に伝わらない。
             std.Log.warn("declined a message from outside: $what")
             jade.internal.giop.write_trouble(id, "BAD_PARAM")?
         },

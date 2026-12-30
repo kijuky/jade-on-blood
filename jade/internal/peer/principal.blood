@@ -33,7 +33,7 @@ priv fn field(mut out: std.bytes.Bytes, name: str, kind: str) fails { jade.acl.B
     put_string(mut out, kind)?
 }
 
-/// `owned`が`owner`のものである証明。署名はない。JADE-Sは、持ち主だけを読む。
+/// `owned`が`owner`のものである証明。署名はない。JADE-Sは、所有者だけを読む。
 fn ownership(owned: str, owner: str) -> Value fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"\xac\xed\x00\x05\x73")

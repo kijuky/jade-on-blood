@@ -1,14 +1,14 @@
-/// AMSの名簿。メインコンテナーの名簿と、頼まれて載せた、よそのエージェントからなる。
+/// AMSのレジストリ。メインコンテナーのレジストリと、頼まれて載せた、よそのエージェントからなる。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.ams, AMSFipaAgentManagementBehaviour).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade
 
-/// 検索で、数を決めずに頼まれたときの上限。JADEの既定と同じ。
+/// 検索で、数を決めずに頼まれたときの上限。JADEのデフォルトと同じ。
 priv const PLENTY: u64 = 100
 
-/// 名簿の1件。`register`で加えられた、このプラットフォームにいないエージェントにも使う。
+/// レジストリの1件。`register`で加えられた、このプラットフォームにいないエージェントにも使う。
 @derive(std.Eq)
 struct Listing { aid: jade.acl.Aid, state: str, ownership: str }
 
@@ -56,7 +56,7 @@ fn describe_platform(c: Container) -> jade.internal.sl.Term {
     f.term()
 }
 
-/// 名簿だけで答えられる頼み。
+/// レジストリだけで答えられる頼み。
 fn look_up(c: Container, line: jade.internal.peer.Member, mut others: Vec<Listing>, m: jade.acl.Message, p: jade.internal.sl.Plea) -> jade.acl.Message {
     match p.name() {
         "search" => {
@@ -85,7 +85,7 @@ fn look_up(c: Container, line: jade.internal.peer.Member, mut others: Vec<Listin
     }
 }
 
-/// 名簿への書き込み。このプラットフォームにいるエージェントは、動いている間ずっと載っている。
+/// レジストリへの書き込み。このプラットフォームにいるエージェントは、動いている間ずっと載っている。
 priv fn enter(c: Container, mut others: Vec<Listing>, m: jade.acl.Message, p: jade.internal.sl.Plea) -> jade.acl.Message {
     let x = Listing.read(p.body.at(1))
     if x.aid.name == "" { return p.fault(m, .Refuse, ["missing-parameter", "ams-agent-description", "name"]) }

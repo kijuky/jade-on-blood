@@ -3,7 +3,7 @@ namespace jade.replica
 
 /// つなぐ直前に、まだリーダーかを相手に確かめる。
 ///
-/// BackEndは、あとからつないだほうを選んで、前の接続を切る。前のリーダーがつなぎ直すと、今のリーダーの接続が切れるので、
+/// BackEndは、あとからつないだほうを選んで、前の接続を切る。前のリーダーが再接続すると、今のリーダーの接続が切れるので、
 /// 確かめられない間はつながない。
 layer Fence(move node: Node): jade.wire.Wire needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let n: Node = keep_node(move node)

@@ -44,7 +44,7 @@ pub fn Message.text(m: Message) -> str {
     match m.content { .Text(s) => s.clone(), _ => "" }
 }
 
-/// `m`への返事。JADEの`createReply`と同じく、宛先は`reply_to`、なければ送り主。
+/// `m`への返事。JADEの`createReply`と同じく、宛先は`reply_to`、なければ送信者。
 pub fn Message.reply(m: Message, performative: Performative) -> Message {
     let to: Vec<Aid> = m.reply_to.clone()
     if to.len() == 0 {

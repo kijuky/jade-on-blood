@@ -5,7 +5,7 @@ namespace jade.wasm.engine
 @derive(Copy, std.Eq, std.Show)
 pub enum Import { Send, Move, Now, Quit, State, Log, WakeAfter }
 
-/// 実体に許す大きさ。
+/// インスタンスに許す大きさ。
 pub struct Room {
     /// 自分の`agent-identifier`。
     pub own: str
@@ -26,13 +26,13 @@ pub enum Turn {
     Asked { what: Import, data: Vec<u8> },
 }
 
-/// モジュールを読み込めない、または途中で止まった。その実体は、もう使えない。
+/// モジュールをロードできない、または途中で止まった。そのインスタンスは、もう使えない。
 @derive(std.Eq, std.Show)
 pub struct Broken { pub what: str }
 
-/// 1つの実体を、2つの仕事が同時に使うことはない。
+/// 1つのインスタンスを、2つの仕事が同時に使うことはない。
 pub shareable service Engine {
-    /// 実体を作り始める。`Done`まで進めたら、呼び出せる。プロトコルに無いものを取り込むモジュールは断る。
+    /// インスタンスを作り始める。`Done`まで進めたら、呼び出せる。プロトコルに無いものをインポートするモジュールは拒否する。
     fn open(code: [u8], room: Room) -> u64 fails { Broken }
     fn has_memory(id: u64) -> bool
     /// `i32`を`params`個取り、`results`個返す`name`を公開しているか。

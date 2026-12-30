@@ -41,7 +41,7 @@ static conn *begin(identity *id, int64_t now) {
   return NULL;
 }
 
-// 受けた側。`ask`なら、相手にも証明書を求め、見せなければ断る。
+// 受けた側。`ask`なら、相手にも証明書を求め、見せなければ拒否する。
 conn *jade_tls_visit(identity *id, uint32_t ask, int64_t now) {
   ERR_clear_error();
   conn *c = id ? begin(id, now) : NULL;
@@ -137,7 +137,7 @@ int jade_tls_take(conn *c, uint8_t *out, size_t length) {
   return BIO_read_ex(c->out, out, length, &taken) == 1 && taken == length ? DONE : BROKEN;
 }
 
-// 失敗のわけ。種類と、その番号（証明書なら`X509_V_ERR_*`、警告ならその番号）。
+// 失敗の理由。種類と、その番号（証明書なら`X509_V_ERR_*`、警告ならその番号）。
 uint32_t jade_tls_fault(conn *c, uint32_t *code) {
   long verified = SSL_get_verify_result(c->ssl);
   if (c->alert >= 0) {

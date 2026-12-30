@@ -57,7 +57,7 @@ priv fn rivals() -> Vec<std.sys.SocketAddr> needs { std.sys.Env } {
     out
 }
 
-/// ほかのプラットフォームとの、HTTPの口。
+/// ほかのプラットフォームとの、HTTPのMTP。
 priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     let .Some(text) = std.sys.Env.var("JADE_HTTP") else { return .None }
     let port: Option<u64> = try std.text.parse_u64(text)
@@ -66,7 +66,7 @@ priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0, secure: std.sys.Env.var("JADE_HTTPS_OWN") is .Some(_) && std.sys.Env.var("JADE_HTTPS_PLAIN") is .None, host: std.sys.Env.var("JADE_HTTP_HOST") ?? "" })
 }
 
-/// ほかのプラットフォームとの、IIOPの口。
+/// ほかのプラットフォームとの、IIOPのMTP。
 priv fn broker() -> Option<jade.Iiop> needs { std.sys.Env } {
     let port: Option<u64> = try std.text.parse_u64(std.sys.Env.var("JADE_IIOP") ?? "")
     let .Some(p) = port else { return .None }

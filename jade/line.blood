@@ -47,21 +47,21 @@ fn Line.run(l: Line) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std
     if l.is_full() { l.full[0].run()? } else { l.split[0].run()? }
 }
 
-/// ほかのプラットフォームとの、HTTPの口（MTP）。JADEや、FIPAのHTTPの形で話すものとやり取りできる。
+/// ほかのプラットフォームとの、HTTPのMTP。JADEや、FIPAのHTTPの形で話すものとやり取りできる。
 ///
 /// `secure`でなければ、暗号化はしない。だれがつないできたかも確かめないので、信用できるネットワークだけで待ち受けること。
 pub struct Http {
-    /// 待ち受けるアドレス。ポートに0は使えない。JADEの既定のポートは7778。
+    /// 待ち受けるアドレス。ポートに0は使えない。JADEのデフォルトのポートは7778。
     pub listen: std.sys.SocketAddr
     /// ほかのプラットフォームから届く、この端末の名前かアドレス。省くと`listen`のアドレス。
     pub host: str = ""
-    /// 受け取る1通の長さの上限。超えたら断る。
+    /// 受け取る1通の長さの上限。超えたら拒否する。
     pub max_bytes: u64 = 10_485_760
     /// TLSで包むか（HTTPS）。[[jade.wire.Wire]]に、証明書を持つレイヤー（`jade.tls.mutual.Https`）を使うこと。
     pub secure: bool = false
 }
 
-/// ほかのプラットフォームとの、IIOPの口（MTP）。JADEの`jade.mtp.iiop.MessageTransportProtocol`とやり取りできる。
+/// ほかのプラットフォームとの、IIOPのMTP。JADEの`jade.mtp.iiop.MessageTransportProtocol`とやり取りできる。
 ///
 /// アドレスは`IOR:`の長い文字列で、`listen`と`host`から決まる。相手には`corbaloc::ホスト:ポート/jade-on-blood`とも書ける。
 /// エージェントの名前とアドレスには、ISO-8859-1の文字だけが使える。暗号化はしないことも、[[Http]]と同じ。
@@ -81,7 +81,7 @@ fn gates(http: Option<Http>, iiop: Option<Iiop>) -> Vec<jade.internal.peer.Gate>
 /// 省かれていれば、待ち受けるアドレス。
 fn host_of(host: str, listen: std.sys.SocketAddr) -> str { if host.len() > 0 { host.clone() } else { "${listen.ip()}" } }
 
-/// 通常のコンテナーの、待ち受ける口。
+/// 通常のコンテナーの、待ち受けるエンドポイント。
 pub struct Door {
     /// 待ち受けるアドレス。ポートに0は使えない。ほかのコンテナーに教えるため。
     pub listen: std.sys.SocketAddr
@@ -89,7 +89,7 @@ pub struct Door {
     pub host: str = ""
     /// コンテナーの名前。省くか、もう使われていると、メインコンテナーが決める。
     pub name: str = ""
-    /// ほかのプラットフォームとの口。省くと、口のあるコンテナーに任せる。
+    /// ほかのプラットフォームとのMTP。省くと、MTPのあるコンテナーに任せる。
     pub http: Option<Http> = .None
     pub iiop: Option<Iiop> = .None
     /// ほかのコンテナーとの間の、エージェントの移動とクローンに応えるか。応えるのは、[[jade.wasm]]のホストなど。

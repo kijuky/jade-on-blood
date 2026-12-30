@@ -1,4 +1,4 @@
-/// 時間が来たら知らせる、WebAssemblyのエージェント。
+/// 時間が来たら通知する、WebAssemblyのエージェント。
 Package {
     name: "alarm"
     caps: []

@@ -32,7 +32,7 @@ priv fn here() -> Place needs { Host } {
     Place { me: me ?? jade.acl.Aid.of(""), now_ms: if now < 0 { .None } else { .Some(now.to_u64()) } }
 }
 
-/// 断られたら、そのわけ。
+/// 拒否されたら、その理由。
 priv fn ask(w: Want) -> Option<Declined> needs { Host } {
     let code = match w {
         .Send(m) => Host.send(std.bytes.of_str(jade.acl.text.write(m))),

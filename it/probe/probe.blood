@@ -68,7 +68,7 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.t
     }
 }
 
-/// `df unsubscribe`が届くまで、通知を`order`の送り主へ伝え、その`df unsubscribe`を返す。ほかの依頼も、その間に片づける。
+/// `df unsubscribe`が届くまで、通知を`order`の送信者へ伝え、その`df unsubscribe`を返す。ほかの依頼も、その間に片づける。
 priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let template = jade.df.Description { services: [jade.df.Service { kind: word(split(order.text()), 2) }] }
     let news = jade.df.subscribe(c, me, template)?
@@ -107,7 +107,7 @@ priv fn split(text: str) -> Vec<str> {
     words
 }
 
-/// 依頼を片づけて、結果か、失敗のわけを返す。
+/// 依頼を片づけて、結果か、失敗の理由を返す。
 priv fn answer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     if m.performative is .Failure | .NotUnderstood { return }
     let words = split(m.text())

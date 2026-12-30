@@ -95,7 +95,7 @@ fn Trail.drop_cursor(mut t: Trail, who: str, m: jade.acl.Message) { t.cursors.re
 /// 子に尋ねたことへの返事か。
 fn Trail.is_asking(t: Trail, m: jade.acl.Message) -> bool { t.quests.any({ q => m.conversation_id == Option.Some(q.id.clone()) }) }
 
-/// 子の返事を加える。揃えば、頼んだ相手への返事を返す。読めない返事や断りは、何も見つからなかったとみなす。
+/// 子の返事を加える。揃えば、頼んだ相手への返事を返す。読めない返事や拒否は、何も見つからなかったとみなす。
 fn Trail.heard(mut t: Trail, m: jade.acl.Message) -> Vec<jade.acl.Message> {
     let .Some(at) = t.quests.find_index({ q => m.conversation_id == Option.Some(q.id.clone()) }) else { return [] }
     let .Some(q) = Vec.try_remove(mut t.quests, at) else { return [] }

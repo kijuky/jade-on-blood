@@ -1,6 +1,6 @@
 /// エンベロープのXMLの読み取り。
 ///
-/// DTDは断るので、外のファイルやURLを読むことも、短いXMLが膨らむこともない。
+/// DTDは拒否するので、外のファイルやURLを読むことも、短いXMLが膨らむこともない。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.http.XMLCodec).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.

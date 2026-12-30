@@ -1,6 +1,6 @@
-/// 決まった間隔で、数を知らせるエージェント。
+/// 決まった間隔で、数を通知するエージェント。
 ///
-///     every <ミリ秒>  この間隔で数え、頼んだ相手に知らせる。0なら止める
+///     every <ミリ秒>  この間隔で数え、頼んだ相手に通知する。0なら止める
 ///     go <行き先>     行き先の受け入れエージェントに移り、着いた先で続ける
 namespace alarm
 
@@ -9,7 +9,7 @@ namespace alarm
 struct Beat {
     n: u64
     every: u32
-    /// 知らせる相手の、agent-identifier。
+    /// 通知する相手の、agent-identifier。
     asker: str
 }
 

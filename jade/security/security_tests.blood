@@ -1,7 +1,7 @@
 namespace jade.security
 
 priv const TEXT: str = """
-/* 持ち主と客 */
+/* 所有者と客 */
 grant principal jade.security.Name "alice" {
   permission jade.security.PlatformPermission "", "create,kill";
   permission jade.security.AgentPermission;
@@ -28,7 +28,7 @@ test "a policy of JADE-S is read" {
     assert p.allows(bob, on(.Agent, "kill", [("agent-name", "bob-1@net"), ("agent-owner", "alice")]))
     assert p.allows(bob, on(.Agent, "kill", [("agent-name", "guest")]))
     assert !p.allows(bob, on(.Agent, "kill", [("agent-name", "other")]))
-    // 条件の名前を知らせなければ、問われない。
+    // 条件の名前を通知しなければ、問われない。
     assert p.allows(bob, on(.Agent, "kill", []))
     assert p.allows(.None, on(.Message, "send-to", [("agent-name", "ams@net")]))
     assert !p.allows(.None, on(.Message, "send-to", [("agent-name", "x@net")]))

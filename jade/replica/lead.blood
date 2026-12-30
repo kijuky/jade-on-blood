@@ -48,7 +48,7 @@ fn Node.step_down(n: Node, epoch: u64, newer: u64) needs { std.sys.Clock, std.Lo
     if role == .Standby { std.Log.info("now a standby") }
 }
 
-/// `h`を、要るだけのレプリカが受け取るまで待つ。レプリカが足りなければ、戻るまで待つ。`entry`は、1つ前からの出来事。
+/// `h`を、要るだけのレプリカが受け取るまで待つ。レプリカが足りなければ、戻るまで待つ。`entry`は、1つ前からのイベント。
 fn Node.commit(n: Node, l: jade.internal.jicp.Link, h: Held, entry: Option<Entry>) needs { std.sys.Clock, std.Log } fails { Fallen } {
     let now = std.sys.Clock.now()
     let led = n.see { mut p =>

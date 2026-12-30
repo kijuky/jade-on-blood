@@ -1,4 +1,4 @@
-/// 期待する文字列は、本物のJADE 4.6.0の`StringACLCodec`が書いたもの。
+/// 期待する文字列は、オリジナルのJADE 4.6.0の`StringACLCodec`が書いたもの。
 namespace jade.acl.text
 
 priv fn full() -> jade.acl.Message {

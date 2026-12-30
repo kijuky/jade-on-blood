@@ -2,7 +2,7 @@ package io.github.kijuky.jade.blood
 
 /** リーダーとレプリカの 2 つのプロセスで動く、日記のエージェント `blood`。
   *
-  * リーダーは `main` の口から、レプリカは JADE に直につなぎます。`toStandby` は、リーダーからレプリカへの口です。
+  * リーダーは `main` のポートから、レプリカは JADE に直につなぎます。`toStandby` は、リーダーからレプリカへのポートです。
   *
   * `environment` は、両方に渡す環境変数です。`created` なら、AMS から作成されるのを待ちます。
   */

@@ -1,4 +1,4 @@
-/// 期待するバイト列は、本物のJADE 4.6.0と会話できたクライアントが送ったもの。
+/// 期待するバイト列は、オリジナルのJADE 4.6.0と会話できたクライアントが送ったもの。
 namespace jade.internal.jicp
 
 priv fn hello() -> jade.acl.Message {

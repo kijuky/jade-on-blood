@@ -21,7 +21,7 @@ struct Post { sender: str, message: jade.acl.Message }
 
 struct Reply { session: u8, packet: jade.internal.jicp.Packet }
 
-/// 1つのFrontEndとの、つなぎ直しをまたいで覚えておくこと。
+/// 1つのFrontEndとの、再接続をまたいで覚えておくこと。
 linear struct Front {
     /// 代わりのコンテナーの番号。
     seat: u32
@@ -37,7 +37,7 @@ linear struct Front {
     up: bool = true
     /// OUTが切れたことに気付いた時刻。
     lost_at: Option<u64> = .None
-    /// FrontEndが、生きていることを知らせてくる間隔。0なら知らせてこない。
+    /// FrontEndが、生きていることを通知してくる間隔。0なら通知してこない。
     alive_ms: u64 = 60_000
     /// 休むと伝えて切ったまま。
     resting: bool = false
@@ -91,7 +91,7 @@ fn drop_fronts(move s: Fronts) {
     Vec.drain_with(move all) { move f => drop_front(move f) }
 }
 
-/// 頼んで、返事を待つ。つながっていなければ、取っておいて[[later]]を返すか、断る。
+/// 頼んで、返事を待つ。つながっていなければ、取っておいて[[later]]を返すか、拒否する。
 fn Member.ask_front(m: Member, seat: u32, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command {
     let answer = std.sync.Channel.new<jade.internal.jicp.Command>(1)
     defer std.sync.Channel.release(move answer)
@@ -103,7 +103,7 @@ fn Member.ask_front(m: Member, seat: u32, command: jade.internal.jicp.Command) -
             f.jobs.push_linear(Job { command: command.clone(), session: .None, answer: move waiting })
             f.ring()
         }
-        // 休んでいるFrontEndがつなぎ直すまでの時間を、ここから数える。
+        // 休んでいるFrontEndが再接続するまでの時間を、ここから数える。
         if !up { f.resting = false }
         up
     } })
@@ -125,7 +125,7 @@ fn Front.take_inp(mut f: Front, move bell: std.sync.Sink<()>) -> u64 {
     f.inps
 }
 
-/// INPを手放す。待っている人には、あとで届くことを通知、続けて頼めないものは断る。
+/// INPを手放す。待っている人には、あとで届くことを通知し、続けて頼めないものは拒否する。
 fn Front.drop_inp(mut f: Front) {
     while Vec.try_pop(mut f.bell) is .Some(old) { std.sync.Sink.release(move old) }
     f.inps += 1

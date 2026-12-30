@@ -12,7 +12,7 @@ pub linear struct Agent {
     /// 条件に合わずに取り置いたメッセージ。届いた順に並ぶ。
     priv aside: Vec<jade.acl.Message>
     priv gate: jade.internal.Gate
-    /// 取り出したことを知らせる先。分割コンテナーでは空。
+    /// 取り出したことを通知する先。分割コンテナーでは空。
     priv taps: Vec<jade.internal.peer.Tap>
 }
 
@@ -67,10 +67,10 @@ pub fn Container.deregister(c: Container, move a: Agent) {
     let _ = call(c, jade.internal.jicp.Command { code: jade.internal.jicp.DEAD_AGENT, params: [.Text(name)] }) ?? Vec.new<jade.internal.jicp.Param>()
 }
 
-/// メインコンテナーに、はじめから名簿にいる`name`の受け口を作る。
+/// メインコンテナーに、はじめからレジストリにいる`name`のエンドポイントを作る。
 fn Container.appoint(c: Container, name: str) -> Agent { c.seat(name, true) }
 
-/// 相手に知らせずに、受け口だけを作る。`born`は、もう登録されているか。
+/// 相手に通知せずに、エンドポイントだけを作る。`born`は、もう登録されているか。
 fn Container.seat(c: Container, name: str, born: bool) -> Agent {
     let inbox = std.sync.Channel.new<jade.acl.Message>(0)
     let gate = jade.internal.Gate.new()
@@ -93,7 +93,7 @@ fn release_agent(move a: Agent) {
     jade.internal.Gate.release(move gate)
 }
 
-/// `m`を送る。送り主が空なら`from`、`@`のない宛先は同じプラットフォームのエージェントとみなす。
+/// `m`を送る。送信者が空なら`from`、`@`のない宛先は同じプラットフォームのエージェントとみなす。
 ///
 /// 同じコンテナーの中の宛先には、ここで届ける。通常のコンテナーでは、ほかの宛先へも届け終えるまで戻らない。
 /// 届かなければ、AMSの名前の`FAILURE`が`from`に届く。
@@ -103,7 +103,7 @@ fn Container.post(c: Container, from: jade.acl.Aid, m: jade.acl.Message) fails {
     let platform = c.platform()
     let out = jade.internal.jicp.addressed(platform, from, m)
     let done: Vec<str> = []
-    // 見ているツールがあれば、起きた順に知らせてもらうために、任せる。権限を確かめるときも。
+    // 見ているツールがあれば、起きた順に通知してもらうために、任せる。権限を確かめるときも。
     let watched = c.line.is_full() && (c.line.full[0].is_watched() || c.line.full[0].is_guarded())
     for to in out.receivers {
         let name = to.local_name()

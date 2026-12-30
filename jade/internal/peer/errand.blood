@@ -63,7 +63,7 @@ fn Member.give_name(m: Member, asked: str, seat: u32) -> jade.internal.jicp.Comm
     jade.internal.jicp.Command { code: jade.internal.jicp.OK, params: [.Text(name)] }
 }
 
-/// 消えたことを1度だけ知らせる。2度知らせると、同じ名前で作り直された、よそのエージェントを消してしまう。
+/// 消えたことを1度だけ通知する。2度通知すると、同じ名前で作り直された、よそのエージェントを消してしまう。
 fn Member.bury(m: Member, name: str, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let lived = m.see { mut s =>
         s.folk(seat) { mut all =>
@@ -81,7 +81,7 @@ fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.ta
     let _ = m.order_main(Order { service: MANAGEMENT, name: verb.clone(), params: [.Id(m.aid(name))] })?
 }
 
-/// トピックの購読は、どのコンテナーも、すべてを覚えている。だから、すべてに知らせる。
+/// トピックの購読は、どのコンテナーも、すべてを覚えている。だから、すべてに通知する。
 fn Member.spread_topic(m: Member, name: str, topic: jade.acl.Aid, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let me = m.aid(name)
     m.note_topic(me, topic, on)
@@ -91,7 +91,7 @@ fn Member.spread_topic(m: Member, name: str, topic: jade.acl.Aid, on: bool) need
         let .Slice { node: .Some(n), .. } = x else { continue }
         if n.id == m.id() || m.seats(n.id) { continue }
         let _ = m.order(n, order) catch { jade.wire.Broken { what } => {
-            // JADEと同じく、届かないコンテナーがあっても、残りには知らせる。
+            // JADEと同じく、届かないコンテナーがあっても、残りには通知する。
             std.Log.warn("cannot tell ${n.name} about ${topic.name}: $what")
             .Null
         }, _ => ? }

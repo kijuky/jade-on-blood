@@ -23,9 +23,9 @@ priv const ERROR: u8 = 6
 pub enum Incoming {
     /// `body`は、引数の並び。
     Call { id: u32, answer: bool, key: Vec<u8>, operation: str, body: Arguments },
-    /// 居場所を尋ねられた。
+    /// ロケーションを尋ねられた。
     Locate { id: u32, key: Vec<u8> },
-    /// 返事。断られていれば、`trouble`がそのわけ。
+    /// 返事。拒否されていれば、`trouble`がその理由。
     Reply { id: u32, trouble: Option<str> },
     /// 答えなくてよいもの。
     Nothing,
@@ -84,7 +84,7 @@ priv fn Cdr.skip_contexts(mut c: Cdr) fails { jade.acl.Bad } {
     }
 }
 
-/// 返事の種類が、うまくいったもの（0）でなければ、そのわけ。
+/// 返事の種類が、うまくいったもの（0）でなければ、その理由。
 priv fn Cdr.trouble(mut c: Cdr) -> Option<str> fails { jade.acl.Bad } {
     let status = c.u32()?
     if status == 0 { return .None }
@@ -123,7 +123,7 @@ pub fn write_reply(id: u32, result: Option<bool>) -> Vec<u8> {
     sealed(REPLY, out)
 }
 
-/// 断る返事。`what`は、CORBAの決まった例外の名前。
+/// 拒否する返事。`what`は、CORBAの決まった例外の名前。
 pub fn write_trouble(id: u32, what: str) -> Vec<u8> fails { jade.acl.Bad } {
     let out = reply_head(id, 2)
     put_string(mut out, "IDL:omg.org/CORBA/$what:1.0")?

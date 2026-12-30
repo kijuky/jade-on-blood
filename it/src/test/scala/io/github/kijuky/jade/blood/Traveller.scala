@@ -4,7 +4,7 @@ import jade.core.Agent
 import jade.core.behaviours.CyclicBehaviour
 import jade.lang.acl.ACLMessage
 
-/** 受け取った数と、今いるコンテナーを答える、JADE のエージェント。数は、移っても写されても引き継ぎます。 */
+/** 受け取った数と、今いるコンテナーを答える、JADE のエージェント。数は、移っても、クローンになっても引き継ぎます。 */
 class Traveller extends Agent {
   private var count = 0
 

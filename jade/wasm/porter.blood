@@ -136,7 +136,7 @@ priv fn seat(c: jade.Container, name: str, copy: bool) -> jade.Agent fails { jad
     }
 }
 
-/// 居場所が書き換わったので、動かし始める。
+/// ロケーションが書き換わったので、動かし始める。
 priv fn Host.touch_down(h: Host, c: jade.Container, move l: Landing, held: Vec<jade.acl.Message>) needs { jade.wasm.engine.Engine } {
     let Landing { birth, .. } = move l
     let Birth { agent, soul, arguments } = move birth
@@ -145,7 +145,7 @@ priv fn Host.touch_down(h: Host, c: jade.Container, move l: Landing, held: Vec<j
         for m in held { r.held.push_back(m.clone()) }
         soul = .Resident(r)
     }
-    // 知らせられなければ、接続が戻ったときに登録し直す。
+    // 通知できなければ、接続が戻ったときに登録し直す。
     c.welcome(agent) ?? ()
     h.bear(c, move Birth { agent: move agent, soul, arguments })
 }
@@ -158,7 +158,7 @@ priv fn Host.turn_back(h: Host, c: jade.Container, move l: Landing) needs { jade
     c.forgo(move agent)
 }
 
-/// 移動元が、結果を知らせないまま落ちたものを、居場所から決める。
+/// 移動元が、結果を通知しないまま落ちたものを、ロケーションから決める。
 priv fn Host.chase(h: Host, c: jade.Container, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.Log } {
     let now = std.sys.Clock.now()
     while landings.find_index({ l => l.until <= now }) is .Some(at) {

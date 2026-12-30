@@ -1,4 +1,4 @@
-/// 出来事に対して、ホストにしてほしいこと。通信も時間待ちもしない側が、順に並べて返す。
+/// イベントに対して、ホストにしてほしいこと。通信もタイマーの管理もしない側が、順に並べて返す。
 namespace jade.wasm
 
 enum Effect {
@@ -27,7 +27,7 @@ struct Away { conversation: str, to: jade.acl.Aid, confirmed: bool }
 
 /// 同じプラットフォームの中の行き先。
 enum Goal {
-    /// この受け入れ係のいるコンテナー。
+    /// この受け入れエージェントのいるコンテナー。
     Dock(str),
     Container(str),
 }

@@ -1,7 +1,7 @@
-/// メインコンテナーとの1本の接続と、既定のTCP。
+/// メインコンテナーとの1本の接続と、デフォルトのTCP。
 namespace jade.wire
 
-/// 接続が使えなくなったわけ。人が読むための文面。
+/// 接続が使えなくなった理由。人が読むための文面。
 @derive(std.Eq, std.Show)
 pub struct Broken { pub what: str }
 
@@ -36,9 +36,9 @@ pub shareable service Wire default Tcp {
     fn listen(_addr: std.sys.SocketAddr) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
     /// `door`への、次の接続を待つ。
     fn accept(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
-    /// ほかのプラットフォームとの、平文の口のためのもの。[[Wire.connect]]と違って、コンテナーどうしの暗号化はしない。
+    /// ほかのプラットフォームとの、平文のMTPのためのもの。[[Wire.connect]]と違って、コンテナーどうしの暗号化はしない。
     fn connect_plain(addr: std.sys.SocketAddr, limit_ms: u64) -> Conn fails { Broken } { Wire.connect(addr, limit_ms)? }
-    /// [[Wire.accept]]と同じで、平文の口のためのもの。
+    /// [[Wire.accept]]と同じで、平文のMTPのためのもの。
     fn accept_plain(door: Conn) -> Conn fails { Broken } { Wire.accept(door)? }
     /// [[Wire.connect]]と同じで、TLSで包む。相手の証明書が`host`のものかも確かめる。TLSのないレイヤーでは失敗する。
     fn connect_private(_host: str, _addr: std.sys.SocketAddr, _limit_ms: u64) -> Conn fails { Broken } { fail Broken { what: "this wire has no TLS" } }

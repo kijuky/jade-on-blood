@@ -116,7 +116,7 @@ priv fn handshake(fd: std.os.Fd, mut s: Session) needs { std.sys.Net, tls.Tls } 
     while !s.established {
         let step = tls.Tls.step(s.conn, mut s.rx, mut s.tx) catch {
             e => {
-                // 断るわけを相手にも伝える。
+                // 拒否する理由を相手にも伝える。
                 flush(fd, mut s) ?? ()
                 fail refused(e)
             },

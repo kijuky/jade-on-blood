@@ -10,7 +10,7 @@ namespace jade.internal.mtp
 /// 見出しの長さの上限。
 priv const HEAD_MAX: u64 = 16 * 1024
 
-/// 断る応答。`code`は状態の番号。
+/// 拒否する応答。`code`は状態の番号。
 @derive(std.Eq, std.Show)
 pub struct Declined { pub code: u32, pub what: str }
 

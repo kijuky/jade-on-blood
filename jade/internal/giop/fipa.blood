@@ -98,7 +98,7 @@ pub fn write_message(e: jade.internal.mtp.Envelope, receiver: jade.acl.Aid, payl
     put_date(mut out, e.date)
     put_u32(mut out, 0)
     put_parties(mut out, [receiver.clone()])?
-    // 途中で受け取った記録、運び方、独自の項目。
+    // 途中の受信の記録、運び方、独自の項目。
     for _ in 0..3 { put_u32(mut out, 0) }
     put_octets(mut out, payload)
     out
