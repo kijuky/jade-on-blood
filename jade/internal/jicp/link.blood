@@ -79,6 +79,8 @@ struct Session {
     busy_at: u64 = 0
     /// 休みに入ろうとしている、または休んでいる。
     resting: bool = false
+    /// BackEndを作り直してから、まだ登録し直しを求められていない。
+    unsynced: bool = false
     /// 引き取ったBackEndが、前の所有者のINPを手放すのを待っている。
     waiting: bool = false
 }

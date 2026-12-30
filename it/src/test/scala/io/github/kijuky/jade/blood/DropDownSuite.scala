@@ -47,6 +47,15 @@ class DropDownSuite extends FunSuite {
     })
   }
 
+  test("起きたあとに何も流れなくても、また休む") {
+    withResting()((platform, _, blood) => {
+      platform.tell("blood", "nap 1000")
+      blood.await("connection dropped")
+      blood.await("INP connected")
+      blood.await("connection dropped", 5)
+    })
+  }
+
   test("再接続した返事より先にコマンドが届いても、応えて、たまったメッセージを受け取る") {
     withResting()((platform, relay, blood) => {
       platform.tell("blood", "nap 1500")
@@ -92,6 +101,7 @@ class DropDownSuite extends FunSuite {
       Iterator.continually(platform.stateOf("blood")).find(_.nonEmpty)
       platform.tell("blood", "hello")
       assertEquals(platform.nextContent(), Some("heard:hello"))
+      blood.await("connection dropped")
     })
   }
 }

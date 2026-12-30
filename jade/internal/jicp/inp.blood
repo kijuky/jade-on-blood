@@ -24,6 +24,7 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
                 s.inp = s.inps
             }
             defer l.lose_inp()
+            l.recount()
             l.linked.notify_all()
             served = true
             std.Log.info("INP connected")
@@ -92,7 +93,7 @@ priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Ou
             },
             .None => l.answer(p, session)?,
         }
-        if p.kind == COMMAND { l.touch() }
+        if p.kind == COMMAND { l.heed() }
         transmit(fd, reply)?
         if reply.has(TERMINATED) { return .Finished }
     }

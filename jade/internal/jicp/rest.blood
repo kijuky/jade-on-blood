@@ -18,11 +18,25 @@ fn Link.touch(l: Link) needs { std.sys.Clock } {
     l.session.with { mut s => s.busy_at = now }
 }
 
-/// 休みに入るまでの残り。休まない設定か、INPがつながっていなければ`.None`。
+/// INPでコマンドを受けた。作り直したBackEndからの最初のコマンドは、登録し直しを求めるもの。
+fn Link.heed(l: Link) needs { std.sys.Clock } {
+    l.touch()
+    let first = l.session.with { mut s =>
+        let was = s.unsynced
+        s.unsynced = false
+        was
+    }
+    if first { l.recount() }
+}
+
+/// OUTの受け持ちに、休みに入るまでを数え直させる。
+fn Link.recount(l: Link) { if l.settings.drop_down_ms is .Some(_) { l.wake() } }
+
+/// 休みに入るまでの残り。休まない設定か、INPがつながっていないか、登録し直しを待っていれば`.None`。
 fn Link.until_rest(l: Link) -> Option<u64> needs { std.sys.Clock } {
     let .Some(ms) = l.settings.drop_down_ms else { return .None }
-    let (inp, busy_at) = l.session.with { mut s => (s.inp, s.busy_at) }
-    if inp == 0 { .None } else { .Some(left(busy_at, ms)) }
+    let (awake, busy_at) = l.session.with { mut s => (s.inp == 0 || s.unsynced, s.busy_at) }
+    if awake { .None } else { .Some(left(busy_at, ms)) }
 }
 
 /// `from`から`ms`が過ぎるまでの残り。
