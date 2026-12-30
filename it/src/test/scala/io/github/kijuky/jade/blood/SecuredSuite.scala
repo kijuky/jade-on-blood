@@ -5,7 +5,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood のコンテナーどうしを、互いに証明書を確かめる TLS でつなぎます。ほかのプラットフォームとの HTTP の MTPは、平文のままです。 */
+/** Blood のコンテナーどうしを、互いに証明書を確かめる TLS でつなぎます。ほかのプラットフォームとの HTTP の MTP は、平文のままです。 */
 class SecuredSuite extends FunSuite {
   private val host = "blood.test"
   private val keys = KeyStore(host)

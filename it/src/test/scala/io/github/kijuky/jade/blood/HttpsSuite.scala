@@ -15,7 +15,7 @@ import scala.util.Using
 
 /** HTTPS の MTP で、ほかのプラットフォームのオリジナルの JADE とやり取りします。
   *
-  * JADE は、一度 HTTPS の MTPを開けると、同じ JVM では HTTP の MTPを開けられなくなるので、相手は別の JVM で動かします。
+  * JADE は、一度 HTTPS の MTP を開けると、同じ JVM では HTTP の MTP を開けられなくなるので、相手は別の JVM で動かします。
   */
 class HttpsSuite extends FunSuite {
   private val net = KeyStore("localhost")

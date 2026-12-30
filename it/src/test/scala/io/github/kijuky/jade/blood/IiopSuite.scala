@@ -33,7 +33,7 @@ class IiopSuite extends FunSuite {
       )
     )(body)
 
-  /** JADE の側に、IIOP の MTPを開けます。 */
+  /** JADE の側に、IIOP の MTP を開けます。 */
   private def withJade(body: JadePlatform => Unit): Unit =
     Using.resource(JadePlatform())(platform => {
       val address = Doors(platform, "Main-Container").open(None, Doors.Iiop)
@@ -41,7 +41,7 @@ class IiopSuite extends FunSuite {
       body(platform)
     })
 
-  /** Blood の MTPの IOR です。JADE は、32767 より大きいポートの `corbaloc` を読めません。 */
+  /** Blood の MTP の IOR です。JADE は、32767 より大きいポートの `corbaloc` を読めません。 */
   private def ior(lead: Program): String =
     lead.output
       .collectFirst({ case s"${_}opened IOR:$hex" => s"IOR:$hex" })
@@ -79,7 +79,7 @@ class IiopSuite extends FunSuite {
     })
   }
 
-  test("動いている Blood のコンテナーに、IIOP の MTPを足したり、外したりする") {
+  test("動いている Blood のコンテナーに、IIOP の MTP を足したり、外したりする") {
     val port = JadePlatform.freePort()
     val to =
       blood("blood", s"corbaloc::127.0.0.1:$port/jade-on-blood")

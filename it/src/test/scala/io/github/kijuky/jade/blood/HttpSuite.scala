@@ -174,7 +174,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("参加している JADE のコンテナーも、Blood の MTPを通して、ほかのプラットフォームとやり取りする") {
+  test("参加している JADE のコンテナーも、Blood の MTP を通して、ほかのプラットフォームとやり取りする") {
     val (main, other) = (JadePlatform.freePort(), JadePlatform.freePort())
     val http = Map("JADE_HTTP" -> net.port.toString)
     Using.resource(Joining.lead(main, "blood", http))(_ => {

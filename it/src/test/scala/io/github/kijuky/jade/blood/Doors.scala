@@ -10,7 +10,7 @@ import jade.domain.JADEAgentManagement.JADEManagementOntology
 import jade.domain.JADEAgentManagement.UninstallMTP
 import jade.lang.acl.ACLMessage
 
-/** AMS に頼んで、コンテナー `container` の、MTPを開け閉めします。頼み方は、JADE の RMA と同じです。 */
+/** AMS に頼んで、コンテナー `container` の、MTP を開け閉めします。頼み方は、JADE の RMA と同じです。 */
 class Doors(desk: JadeDesk, container: String) {
   import Doors.Http
 
