@@ -84,6 +84,16 @@ pub fn Member.set_suspended(m: Member, name: str, on: bool) needs { jade.wire.Wi
     m.command_about(name, MANAGEMENT, "3", [.Int(if on { SUSPENDED } else { ACTIVE })])?
 }
 
+/// 監視の道具の頼みで、エージェントを見始めるか、やめる。`tool`と`targets`は、道具と、見られるエージェントの項目の名前。
+pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets: str, verb: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let who = jade.internal.sl.read_aid(body.field(tool))
+    for t in body.field(targets).items() {
+        let target = jade.internal.sl.read_aid(t)
+        let .Some(x) = m.resident(target.local_name()) else { fail Refused { class: "jade.core.NotFoundException", message: target.name } }
+        let _ = m.command(x.container, Order { service: NOTIFICATION, name: verb.clone(), params: [.Id(who.clone()), .Id(m.aid(x.name))] })?
+    }
+}
+
 /// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしだけでできる。
 pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     // 受け入れられないところへ送り出させても、送り出す側は、それを知らせてこない。

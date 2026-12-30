@@ -1,0 +1,97 @@
+/// AMSが、監視の道具（RMAなど）に、プラットフォームで起きたことを知らせる。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.ams, jade.domain.introspection.AMSSubscriber).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// 道具が、プラットフォームを見始めるか、やめる。
+fn watch_platform(main: jade.internal.peer.Member, m: jade.acl.Message) {
+    if m.performative is .Subscribe { main.watched(m) } else if m.sender is .Some(who) { main.happen(.Unwatched { tool: who.local_name() }) }
+}
+
+/// 起きたことを、AMSが務めを終えるまで、起きた順に知らせ続ける。
+fn herald(c: Container, out: Outbox) {
+    // 道具の名前と、知らせに使う、中身のないメッセージ。
+    let tools: Vec<(str, jade.acl.Message)> = []
+    loop {
+        let x = c.line.full[0].next_happening()
+        match x {
+            .Quiet => return,
+            .Watched { ask, sites, openings, dwellers } => {
+                let .Some(who) = ask.sender else { continue }
+                let blank = ask.reply(.Inform)
+                blank.properties.push(jade.acl.Property { key: "JADE-ignore-failure", value: "true" })
+                tell(out, blank, jade.internal.sl.frame("meta_reset-events").term())
+                for s in sites { tell(out, blank, about("added-container", "container", s)) }
+                for o in openings { tell(out, blank, about_opening("added-mtp", o)) }
+                for d in dwellers { tell(out, blank, about_dweller(c, "born-agent", d)) }
+                let f = jade.internal.sl.frame("platform-description")
+                f.put("platform", describe_platform(c))
+                tell(out, blank, f.term())
+                tools.retain({ t => t.0 != who.local_name() })
+                tools.push((who.local_name(), blank))
+            },
+            .Unwatched { tool } => tools.retain({ t => t.0 != tool }),
+            _ => {
+                if x is .Dead(d) { tools.retain({ t => t.0 != d.name }) }
+                if tools.is_empty() { continue }
+                let what = describe(c, x)
+                for (_name, blank) in tools { tell(out, blank, what) }
+            },
+        }
+    }
+}
+
+priv fn tell(out: Outbox, blank: jade.acl.Message, what: jade.internal.sl.Term) {
+    let m = blank.clone()
+    m.content = .Text(jade.internal.sl.occurred(what))
+    out.put(m)
+}
+
+priv fn about(event: str, key: str, s: jade.internal.peer.Site) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame(event)
+    f.put(key, write_site(s))
+    f.term()
+}
+
+priv fn about_opening(event: str, o: jade.internal.peer.Opening) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame(event)
+    f.put_text("address", o.address)
+    f.put("where", write_site(o.at))
+    f.term()
+}
+
+/// エージェントに起きたこと。
+priv fn about_agent(c: Container, event: str, d: jade.internal.peer.Dweller) -> jade.internal.sl.Frame {
+    let f = jade.internal.sl.frame(event)
+    f.put("agent", jade.internal.sl.write_aid(jade.acl.Aid { name: "${d.name}@${c.platform()}", addresses: c.addresses() }))
+    f
+}
+
+priv fn about_dweller(c: Container, event: str, d: jade.internal.peer.Dweller) -> jade.internal.sl.Term {
+    let f = about_agent(c, event, d)
+    f.put("where", write_site(d.at))
+    if event == "born-agent" { f.put_text("state", if d.suspended { "suspended" } else { "active" }) }
+    f.term()
+}
+
+priv fn describe(c: Container, x: jade.internal.peer.Happening) -> jade.internal.sl.Term {
+    match x {
+        .Joined(s) => about("added-container", "container", s),
+        .Left(s) => about("removed-container", "container", s),
+        .Opened(o) => about_opening("added-mtp", o),
+        .Shut(o) => about_opening("removed-mtp", o),
+        .Born(d) => about_dweller(c, "born-agent", d),
+        .Dead(d) => about_dweller(c, "dead-agent", d),
+        .Rested(d) => about_dweller(c, if d.suspended { "suspended-agent" } else { "resumed-agent" }, d),
+        .Moved { from, to } => {
+            let f = about_agent(c, "moved-agent", from)
+            f.put("from", write_site(from.at))
+            f.put("to", write_site(to))
+            f.term()
+        },
+        .EndAsked(.Some(s)) => about("kill-container-requested", "container", s),
+        _ => jade.internal.sl.frame("shutdown-platform-requested").term(),
+    }
+}

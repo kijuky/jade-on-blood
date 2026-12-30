@@ -12,6 +12,8 @@ pub linear struct Agent {
     /// 条件に合わずに取り置いたメッセージ。届いた順に並ぶ。
     priv aside: Vec<jade.acl.Message>
     priv gate: jade.internal.Gate
+    /// 取り出したことを知らせる先。分割コンテナーでは空。
+    priv taps: Vec<jade.internal.peer.Tap>
 }
 
 /// `name`で登録する。まだつながっていなければ、つながるまで待つ。
@@ -54,7 +56,7 @@ pub fn Container.register(c: Container, name: str) -> Agent fails { Disconnected
         }
     }
     let platform = c.platform()
-    Agent { aid: jade.acl.Aid.of("$actual@$platform"), inbox: move inbox, aside: [], gate: move gate }
+    Agent { aid: jade.acl.Aid.of("$actual@$platform"), inbox: move inbox, aside: [], gate: move gate, taps: move taps(c) }
 }
 
 /// 登録を消す。接続が終わっていれば、手元を片づけるだけ。
@@ -72,11 +74,18 @@ fn Container.appoint(c: Container, name: str) -> Agent {
     let sink = inbox.sink()
     let other = gate.share()
     c.inboxes.with { mut all => all.push_linear(Inbox { name: name.clone(), sink: move sink, born: true, topics: [], standing: [], gate: move other, suspended: false }) }
-    Agent { aid: jade.acl.Aid.of("$name@${c.platform()}"), inbox: move inbox, aside: [], gate: move gate }
+    Agent { aid: jade.acl.Aid.of("$name@${c.platform()}"), inbox: move inbox, aside: [], gate: move gate, taps: move taps(c) }
+}
+
+priv fn taps(c: Container) -> Vec<jade.internal.peer.Tap> {
+    let out = Vec.new_linear<jade.internal.peer.Tap>()
+    if c.line.is_full() { out.push_linear(c.line.full[0].tap()) }
+    out
 }
 
 fn release_agent(move a: Agent) {
-    let Agent { inbox, gate, .. } = move a
+    let Agent { inbox, gate, taps, .. } = move a
+    Vec.drain_with(move taps) { move t => jade.internal.peer.Tap.release(move t) }
     std.sync.Channel.release(move inbox)
     jade.internal.Gate.release(move gate)
 }
@@ -91,9 +100,11 @@ fn Container.post(c: Container, from: jade.acl.Aid, m: jade.acl.Message) fails {
     let platform = c.platform()
     let out = jade.internal.jicp.addressed(platform, from, m)
     let done: Vec<str> = []
+    // 見ている道具があれば、起きた順に知らせてもらうために、任せる。
+    let watched = c.line.is_full() && c.line.full[0].is_watched()
     for to in out.receivers {
         let name = to.local_name()
-        if to.name == "$name@$platform" && deliver(c, name, out) { done.push(to.name.clone()) }
+        if !watched && to.name == "$name@$platform" && deliver(c, name, out) { done.push(to.name.clone()) }
     }
     if done.len() == out.receivers.len() { return }
     let command = jade.internal.jicp.message_out(from.local_name(), out)
@@ -131,18 +142,26 @@ priv fn expel(c: Container, name: str) -> bool {
 pub fn Agent.receive(mut a: Agent) -> jade.acl.Message fails { Disconnected } {
     if a.aside.len() > 0 {
         a.gate.pass()
-        return a.aside.remove(0) catch { std.NotFound {} => fail Disconnected {} }
+        let m = a.aside.remove(0) catch { std.NotFound {} => fail Disconnected {} }
+        a.took(m)
+        return m
     }
     let m = a.inbox.recv() catch { std.sync.ChannelClosed {} => fail Disconnected {} }
     a.gate.pass()
+    a.took(m)
     m
 }
+
+priv fn Agent.took(a: Agent, m: jade.acl.Message) { for t in a.taps { t.took(a.aid.local_name(), m) } }
 
 /// `wanted`に合う最初のメッセージを、長くても`wait_ms`だけ待つ。合わないものは順番のまま取り置く。
 pub fn Agent.receive_where(mut a: Agent, wait_ms: u64, wanted: jade.acl.Message -> bool) -> jade.acl.Message needs { std.sys.Clock } fails { Disconnected, NoMessage } {
     if a.aside.find_index(wanted) is .Some(at) {
         a.gate.pass()
-        if Vec.try_remove(mut a.aside, at) is .Some(m) { return m }
+        if Vec.try_remove(mut a.aside, at) is .Some(m) {
+            a.took(m)
+            return m
+        }
     }
     let limit = std.sys.Clock.now() + wait_ms * 1_000_000
     loop {
@@ -150,7 +169,10 @@ pub fn Agent.receive_where(mut a: Agent, wait_ms: u64, wanted: jade.acl.Message 
         let left = if now < limit { limit - now } else { 0 }
         let m = next(a.inbox, left)?
         a.gate.pass()
-        if wanted(m) { return m }
+        if wanted(m) {
+            a.took(m)
+            return m
+        }
         a.aside.push(m)
     }
 }

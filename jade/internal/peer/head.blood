@@ -91,6 +91,7 @@ priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.
     let guest = Guest { node: node.clone(), host: host.clone(), services: services_of(params) }
     m.tell_ring { mut s =>
         if settled { s.registry.keep(guest) } else { guest.node.name = s.registry.admit(guest, s.name) }
+        m.note(s, .Joined(m.site(s, guest.node.name)))
         let others: Vec<Replica> = []
         for r in mut s.ring.behind {
             if guest.serves(REPLICATION) && guest.node.spots.any({ x => url_of(x) == r.url }) {
@@ -121,7 +122,12 @@ fn Member.part(m: Member, node: Node) needs { jade.wire.Wire, std.tasks.Tasks, s
     let left: Option<Vec<str>> = .None
     m.announce { mut s =>
         let .Some(guest) = s.registry.guest(node.name) else { return [] }
+        let site = m.site(s, node.name)
+        let dwellers: Vec<Dweller> = []
+        for x in s.registry.residents.values_view() { if x.container == node.name { dwellers.push(m.dweller(s, x)) } }
         let .Some(gone) = s.registry.dismiss(node.name, node.id) else { return [] }
+        for x in dwellers { m.note(s, .Dead(x.clone())) }
+        m.note(s, .Left(site))
         let notices: Vec<Notice> = []
         for x in gone { notices.push(m.death(s, x)) }
         notices.push(departure(guest))
@@ -148,6 +154,8 @@ fn Member.unsubscribe(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Ta
 fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     m.announce { mut s =>
         s.set_route(route, on)
+        // コンテナーごとなくなったときは、口のことは知らせない。
+        if route.container == s.name || s.registry.guest(route.container) is .Some(_) { for x in m.openings(s, route) { m.note(s, if on { .Opened(x.clone()) } else { .Shut(x.clone()) }) } }
         [m.opening(s, route, on)]
     }
     let guests = m.see { mut s => s.registry.guests.filter({ g => g.node.name != route.container }) }
@@ -170,6 +178,7 @@ priv fn Member.rule_agent(m: Member, o: Order, name: str, place: str) -> Option<
         "4" => .Some(m.house(name, place)?),
         "5" => {
             m.announce { mut s =>
+                m.note_death(s, name)
                 s.registry.forget(name)
                 [m.death(s, name)]
             }
@@ -179,6 +188,7 @@ priv fn Member.rule_agent(m: Member, o: Order, name: str, place: str) -> Option<
         "6" | "7" => {
             m.announce { mut s =>
                 s.registry.suspend(name, o.name == "6")
+                if s.registry.resident(name) is .Some(x) { m.note(s, .Rested(m.dweller(s, x))) }
                 [m.rest(s, name, o.name == "6")]
             }
             .Some(.Null)

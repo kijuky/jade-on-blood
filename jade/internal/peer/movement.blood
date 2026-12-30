@@ -18,7 +18,9 @@ fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jad
             let moved = false
             if ready {
                 m.announce { mut s =>
+                    let before = s.registry.resident(name)
                     moved = s.registry.rehouse(name, to)
+                    if moved && before is .Some(x) { m.note(s, .Moved { from: m.dweller(s, x), to: m.site(s, to) }) }
                     if moved { [m.death(s, name), m.birth(s, name, to)] } else { [] }
                 }
             }
@@ -42,6 +44,7 @@ fn Member.house(m: Member, name: str, container: str) -> Value fails { jade.acl.
     m.announce { mut s =>
         here = container == s.name || s.registry.guest(container) is .Some(_)
         new = here && s.registry.settle(name, container)
+        if new && s.registry.resident(name) is .Some(x) { m.note(s, .Born(m.dweller(s, x))) }
         if new { [m.birth(s, name, container)] } else { [] }
     }
     if new { .Null } else if here { name_clash(name)? } else { not_found("container $container")? }

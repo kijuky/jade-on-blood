@@ -15,6 +15,7 @@ fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, 
     match o.service {
         s if s == MANAGEMENT => m.manage_agent(o, seat)?,
         s if s == MESSAGING => m.pass_on(o, seat)?,
+        s if s == NOTIFICATION => m.gaze(o)?,
         s if s == MOBILITY && m.is_main() => m.rule(o)? ?? unable(o)?,
         s if s == REPLICATION && m.is_office() => m.copy_roster(o)?,
         s if s == TOPICS => {
@@ -89,6 +90,7 @@ priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wir
                     std.Log.warn("dropped a message to $name: $what")
                     continue
                 } }
+                m.saw(POSTED, text, m.aid(name))
                 let done = m.request(seat, jade.internal.jicp.MESSAGE_IN, [.Acl(text), .Text(name.clone())])?
                 if !(done is .Null) { return done }
             }

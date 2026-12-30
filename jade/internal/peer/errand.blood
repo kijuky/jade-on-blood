@@ -76,6 +76,7 @@ fn Member.bury(m: Member, name: str, seat: u32) needs { jade.wire.Wire, std.task
 
 fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     m.see { mut s => s.note_state(name, verb) }
+    if verb == "5" { m.look_away(name) } else { m.saw_state(name, verb == "6") }
     let _ = m.order_main(Order { service: MANAGEMENT, name: verb.clone(), params: [.Id(m.aid(name))] })?
 }
 

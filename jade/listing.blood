@@ -39,14 +39,9 @@ priv fn listings(c: Container, others: Vec<Listing>) -> Vec<Listing> {
     out
 }
 
-priv fn write_site(x: jade.internal.peer.Site) -> jade.internal.sl.Term {
-    let f = jade.internal.sl.frame("container-ID")
-    f.put_text("name", x.name)
-    f.put_text("address", x.host)
-    f.term()
-}
+fn write_site(x: jade.internal.peer.Site) -> jade.internal.sl.Term { jade.internal.sl.write_place(x.name, x.host) }
 
-priv fn describe_platform(c: Container) -> jade.internal.sl.Term {
+fn describe_platform(c: Container) -> jade.internal.sl.Term {
     let services: Vec<jade.internal.sl.Term> = []
     for (kind, addresses) in c.line.full[0].gates() {
         let f = jade.internal.sl.frame("ap-service")

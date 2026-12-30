@@ -74,7 +74,7 @@ fn Member.perch(m: Member, wanted: str, topical: bool) -> (u32, str) needs { jad
 
 /// 参加し、決まった名前を覚える。
 priv fn Member.admit_perch(m: Member, id: u32, wanted: str, topical: bool) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }]
+    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }, .Service { name: NOTIFICATION }]
     if topical { services.push(.Service { name: TOPICS }) }
     let .Text(name) = m.manage(ADD_NODE, [m.portrait_of(wanted, id), .Many(services), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
     m.see { mut s => for p in mut s.perches { if p.id == id { p.name = name.clone() } } }

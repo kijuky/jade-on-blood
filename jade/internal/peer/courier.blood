@@ -14,7 +14,11 @@ priv const KNOWN_MAX: u64 = 1000
 /// `x`を、`done`のほかの宛先へ届ける。自分のコンテナーの宛先へも、頼みとして回す。
 fn Member.send(m: Member, x: jade.acl.Message, done: Vec<str>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     for to in x.receivers {
-        if done.any({ d => d == to.name }) { continue }
+        m.saw(SENT, x, to)
+        if done.any({ d => d == to.name }) {
+            m.saw(POSTED, x, to)
+            continue
+        }
         if !std.text.ends_with(to.name, "@TOPIC_") {
             m.carry(x, to)
             continue
@@ -43,7 +47,7 @@ priv fn Member.interested(m: Member, topic: str) -> Vec<jade.acl.Aid> {
 
 fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let why = try {
-        if m.is_ours(to.name) { m.deliver(x, to)? } else { m.route(x, to)? }
+        m.hand_over(x, to)?
         return
     } catch {
         Refused { message, .. } => "Agent not found: $message",
@@ -54,6 +58,9 @@ fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.w
     m.give_back(x, to, why)
 }
 
+/// `to`のいるところへ届ける。
+fn Member.hand_over(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } { if m.is_ours(to.name) { m.deliver(x, to)? } else { m.route(x, to)? } }
+
 /// 送り主に、届かなかったことを知らせる。
 fn Member.give_back(m: Member, x: jade.acl.Message, to: jade.acl.Aid, why: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let .Some(f) = bounce(m.platform(), x, to, why) else { return }
@@ -62,6 +69,7 @@ fn Member.give_back(m: Member, x: jade.acl.Message, to: jade.acl.Aid, why: str) 
 
 /// 自分のコンテナーの`name`へ。
 priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
+    m.saw(POSTED, x, m.aid(name))
     m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(name.clone())] })
 }
 
@@ -85,6 +93,7 @@ priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs {
         return
     }
     if m.seat_of(name) is .Some(seat) {
+        m.saw(POSTED, x, to)
         let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(to.local_name())] })
         if reply.code != jade.internal.jicp.OK { fail Refused { class: "jade.core.NotFoundException", message: jade.internal.jicp.text_at(reply.params, 2) } }
         return

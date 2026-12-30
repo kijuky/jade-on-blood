@@ -1,0 +1,68 @@
+/// メインコンテナーで起きたこと。AMSが、監視の道具に知らせる。
+///
+/// 名簿を変える間に並べるので、起きた順に並ぶ。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.ams, jade.core.event.PlatformEvent).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// エージェントと、そのいるコンテナー。
+@derive(std.Eq)
+pub struct Dweller { pub name: str, pub at: Site, pub suspended: bool = false }
+
+/// ほかのプラットフォームへの口の住所と、それのあるコンテナー。
+@derive(std.Eq)
+pub struct Opening { pub address: str, pub at: Site }
+
+@derive(std.Eq)
+pub enum Happening {
+    /// `ask`で、道具が見始めた。そのときのようすが付く。
+    Watched { ask: jade.acl.Message, sites: Vec<Site>, openings: Vec<Opening>, dwellers: Vec<Dweller> },
+    Unwatched { tool: str },
+    Joined(Site),
+    Left(Site),
+    Opened(Opening),
+    Shut(Opening),
+    Born(Dweller),
+    Dead(Dweller),
+    Moved { from: Dweller, to: Site },
+    Rested(Dweller),
+    /// コンテナーを終わらせるように頼まれた。なければ、プラットフォームごと。
+    EndAsked(Option<Site>),
+    /// AMSが、務めを終える。
+    Quiet,
+}
+
+/// 次に起きたことを待つ。
+pub fn Member.next_happening(m: Member) -> Happening { m.happenings.recv() catch { std.sync.ChannelClosed {} => .Quiet } }
+
+pub fn Member.happen(m: Member, x: Happening) { let _ = m.happenings.send(x.clone()) }
+
+/// 名簿を変える間に、起きたことを並べる。
+fn Member.note(m: Member, s: State, x: Happening) { if s.reigning { m.happen(x) } }
+
+fn Member.site(m: Member, s: State, name: str) -> Site {
+    let (at, host) = m.place(s, name)
+    Site { name: at, host }
+}
+
+fn Member.dweller(m: Member, s: State, x: Resident) -> Dweller { Dweller { name: x.name.clone(), at: m.site(s, x.container), suspended: x.suspended } }
+
+/// 道具が、プラットフォームを見始める。
+pub fn Member.watched(m: Member, ask: jade.acl.Message) {
+    m.see { mut s =>
+        let sites: Vec<Site> = [m.site(s, s.name)]
+        for g in s.registry.guests { sites.push(m.site(s, g.node.name)) }
+        let openings: Vec<Opening> = []
+        for r in s.routes { for x in m.openings(s, r) { openings.push(x.clone()) } }
+        let dwellers: Vec<Dweller> = []
+        for x in s.registry.residents.values_view() { dwellers.push(m.dweller(s, x)) }
+        m.note(s, .Watched { ask: ask.clone(), sites, openings, dwellers })
+    }
+}
+
+fn Member.openings(m: Member, s: State, r: Route) -> Vec<Opening> { r.mtp.addresses.map({ a => Opening { address: a.clone(), at: m.site(s, r.container) } }) }
+
+/// `name`を消す前に呼ぶ。
+fn Member.note_death(m: Member, s: State, name: str) { if s.registry.resident(name) is .Some(x) { m.note(s, .Dead(m.dweller(s, x))) } }

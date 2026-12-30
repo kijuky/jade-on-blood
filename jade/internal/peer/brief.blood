@@ -6,7 +6,7 @@
 namespace jade.internal.peer
 
 /// このコンテナーの動かすサービス。
-priv const MINE: [str; 5] = [MANAGEMENT, MESSAGING, TOPICS, MOBILITY, REPLICATION]
+priv const MINE: [str; 6] = [MANAGEMENT, MESSAGING, NOTIFICATION, TOPICS, MOBILITY, REPLICATION]
 
 fn is_mine(service: str) -> bool { MINE.any({ s => s == service }) }
 
@@ -18,7 +18,7 @@ fn Member.self_portrait(m: Member, s: State) -> Guest {
 }
 
 /// ほかのコンテナーから見た、`name`のいる端末。
-priv fn Member.place(m: Member, s: State, name: str) -> (str, str) {
+fn Member.place(m: Member, s: State, name: str) -> (str, str) {
     (name.clone(), if s.registry.guest(name) is .Some(g) { g.host } else { m.settings.host.clone() })
 }
 

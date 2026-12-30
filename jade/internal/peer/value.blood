@@ -98,6 +98,7 @@ const MANAGER_DEAD: u32 = 16
 const MANAGEMENT: str = "jade.core.management.AgentManagement"
 const MESSAGING: str = "jade.core.messaging.Messaging"
 const MOBILITY: str = "jade.core.mobility.AgentMobility"
+const NOTIFICATION: str = "jade.core.event.Notification"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
 /// メインコンテナーとその予備が、名簿を写し合うためのもの。
 const REPLICATION: str = "jade.core.replication.MainReplication"

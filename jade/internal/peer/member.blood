@@ -73,6 +73,8 @@ struct State {
     known: Map<str, Node>
     routes: Vec<Route> = []
     subscriptions: Vec<Subscription> = []
+    /// 監視の道具と、それの見ているエージェント。
+    gazes: Vec<Gaze> = []
     /// メインコンテナーを務めているか。
     reigning: bool = false
     /// メインコンテナーか、その予備のときだけ使う。
@@ -97,6 +99,12 @@ pub struct Member {
     errands: std.sync.Channel<Ask>
     /// 予備への知らせ。
     news: std.sync.Channel<News>
+    /// 監視の道具への知らせ。
+    sights: std.sync.Channel<Sight>
+    /// メッセージを取り出したことまで見ている道具があるか。
+    deep: std.sync.Shared<std.sync.Atomic<bool>>
+    /// メインコンテナーで起きたこと。
+    happenings: std.sync.Channel<Happening>
     fronts: Mutex<Fronts>
     /// 参加できた、または、もう参加できない知らせ。
     joined: std.sync.WaitFlag
@@ -112,6 +120,9 @@ pub fn Member.new(settings: Settings) -> Member {
         asks: std.sync.Channel.new<Ask>(0),
         errands: std.sync.Channel.new<Ask>(0),
         news: std.sync.Channel.new<News>(0),
+        sights: std.sync.Channel.new<Sight>(0),
+        deep: std.sync.Shared.new(std.sync.Atomic.new<bool>(false)),
+        happenings: std.sync.Channel.new<Happening>(0),
         fronts: Mutex.new(Fronts { all: Vec.new_linear<Front>() }),
         joined: std.sync.WaitFlag.new(),
         gone: std.sync.WaitFlag.new(),
@@ -119,12 +130,15 @@ pub fn Member.new(settings: Settings) -> Member {
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, news, fronts, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, sights, deep, happenings, fronts, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move errands) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move news) { move n => drop_news(move n) }
+    std.sync.Channel.release(move sights)
+    std.sync.Shared.release(move deep)
+    std.sync.Channel.release(move happenings)
     drop_fronts(Mutex.into_inner(move fronts))
     std.sync.WaitFlag.close(move joined)
     std.sync.WaitFlag.close(move gone)

@@ -104,7 +104,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
     // この返事の前に、これまでのコンテナーと、ほかの予備を教えられる。
     let _ = m.manage(ADD_REPLICA, [.Text(m.url()), .Flag(false)])?
     let services: Vec<Value> = []
-    for x in [MANAGEMENT, MESSAGING, TOPICS, REPLICATION] { services.push(.Service { name: x.clone() }) }
+    for x in [MANAGEMENT, MESSAGING, NOTIFICATION, TOPICS, REPLICATION] { services.push(.Service { name: x.clone() }) }
     let .Text(name) = m.manage(ADD_NODE, [m.portrait(before), .Many(services.clone()), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
     let mates = m.find_mates(name)?
     let label = m.see { mut s =>

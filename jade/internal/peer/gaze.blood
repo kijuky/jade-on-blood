@@ -1,0 +1,154 @@
+/// SnifferやIntrospectorに、ここにいるエージェントのようすを知らせる。
+///
+/// JADEは、道具ごとに知らせる役のエージェントを作る。ここでは、AMSの名前で知らせる。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.event.NotificationService, jade.tools.ToolNotifier).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 送った、届いた、取り出した。
+const SENT: str = "sent-message"
+const POSTED: str = "posted-message"
+priv const TAKEN: str = "received-message"
+
+/// `tool`が、ここにいる`target`を見ている。
+struct Gaze {
+    target: str
+    tool: jade.acl.Aid
+    /// Introspectorのように、取り出したことや状態の変化も見るか。
+    deep: bool
+}
+
+/// 知らせる仕事に渡すもの。
+pub enum Sight {
+    Letter(jade.acl.Message),
+    /// `name`が、届いていた`message`を取り出した。
+    Taken { name: str, message: jade.acl.Message },
+}
+
+/// エージェントが、メッセージを取り出したことを知らせる口。
+pub linear struct Tap { deep: std.sync.Shared<std.sync.Atomic<bool>>, sink: std.sync.Sink<Sight> }
+
+pub fn Member.tap(m: Member) -> Tap { Tap { deep: m.deep.share(), sink: m.sights.sink() } }
+
+pub fn Tap.release(move t: Tap) {
+    let Tap { deep, sink } = move t
+    std.sync.Shared.release(move deep)
+    std.sync.Sink.release(move sink)
+}
+
+/// 見ている道具がなければ、何もしない。
+pub fn Tap.took(t: Tap, name: str, x: jade.acl.Message) { if t.deep.with({ d => std.sync.Atomic.load(d, .Acquire) }) { let _ = t.sink.send(.Taken { name: name.clone(), message: x.clone() }) } }
+
+/// ここにいるエージェントを、見ている道具があるか。
+pub fn Member.is_watched(m: Member) -> bool { m.see { mut s => !s.gazes.is_empty() } }
+
+/// 見始めるか、やめる。`o`の1つ目は道具、2つ目は見られるエージェント。
+fn Member.gaze(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+    if o.params.len() < 2 { return unable(o)? }
+    let .Id(tool) = o.params[0] else { return unable(o)? }
+    let .Id(target) = o.params[1] else { return unable(o)? }
+    let deep = o.name == "3" || o.name == "4"
+    let on = o.name == "1" || o.name == "3"
+    let name = target.local_name()
+    m.change_gazes { mut all =>
+        all.retain({ g => g.target != name || g.tool.name != tool.name || g.deep != deep })
+        if on { all.push(Gaze { target: name.clone(), tool: tool.clone(), deep }) }
+    }
+    if on {
+        let done = jade.internal.sl.frame("start-notify")
+        done.put("observed", jade.internal.sl.write_aid(target))
+        let action: jade.internal.sl.Term = .List([.Word("action"), jade.internal.sl.write_aid(m.aid("ams")), done.term()])
+        m.inform(tool, "control", jade.internal.sl.Term.List([.List([.Word("done"), action])]).write())
+        if deep { m.inform(tool, "event", jade.internal.sl.occurred(state_change(target, "Active", "Active"))) }
+    }
+    .Null
+}
+
+priv fn Member.change_gazes(m: Member, f: |mut Vec<Gaze>| -> () from { f }) {
+    let deep = m.see { mut s =>
+        f(mut s.gazes)
+        s.gazes.any({ g => g.deep })
+    }
+    m.deep.with { d => std.sync.Atomic.store(d, deep, .Release) }
+}
+
+/// `name`がいなくなったので、もう見ない。
+fn Member.look_away(m: Member, name: str) { if m.is_watched() { m.change_gazes { mut all => all.retain({ g => g.target != name }) } } }
+
+priv fn state_change(who: jade.acl.Aid, from: str, to: str) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("changed-agent-state")
+    f.put("agent", jade.internal.sl.write_aid(who))
+    for (key, state) in [("from", from.clone()), ("to", to.clone())] {
+        let x = jade.internal.sl.frame("agent-state")
+        x.put_text("name", state)
+        f.put(key, x.term())
+    }
+    f.term()
+}
+
+fn Member.saw_state(m: Member, name: str, suspended: bool) {
+    let (from, to) = if suspended { ("Active", "Suspended") } else { ("Suspended", "Active") }
+    m.show(name, true) { jade.internal.sl.occurred(state_change(m.aid(name), from, to)) }
+}
+
+/// `x`が、`to`へ送られたか、`to`に届いたか、`to`に取り出された。それへの返事より先に知らせるために、届ける前に呼ぶ。監視の知らせそのものは、数えない。
+fn Member.saw(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) {
+    if jade.internal.sl.is_introspection(x) { return }
+    let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
+    let who = if event == SENT { from } else { to }
+    m.show(who.local_name(), event == TAKEN) {
+        let carried = jade.internal.sl.frame("acl-message")
+        carried.put_text("acl-representation", "fipa.acl.rep.string.std")
+        carried.put_text("payload", jade.acl.text.write(x))
+        let f = jade.internal.sl.frame(event)
+        f.put("sender", jade.internal.sl.write_aid(from))
+        f.put("receiver", jade.internal.sl.write_aid(to))
+        f.put("message", carried.term())
+        jade.internal.sl.occurred(f.term())
+    }
+}
+
+/// `name`を見ている道具があれば、`content`を知らせる。`deep`なら、詳しく見ているものにだけ。
+priv fn Member.show(m: Member, name: str, deep: bool, content: || -> str from { content }) {
+    let tools = m.see { mut s =>
+        let out: Vec<jade.acl.Aid> = []
+        for g in s.gazes { if g.target == name && (g.deep || !deep) && !out.any({ a => a.name == g.tool.name }) { out.push(g.tool.clone()) } }
+        out
+    }
+    if tools.is_empty() { return }
+    let text = content()
+    for t in tools { m.inform(t, "event", text) }
+}
+
+priv fn Member.inform(m: Member, tool: jade.acl.Aid, topic: str, content: str) {
+    let x = jade.acl.Message {
+        performative: .Inform,
+        sender: .Some(m.aid("ams")),
+        receivers: [tool.clone()],
+        content: .Text(content.clone()),
+        language: .Some(jade.internal.sl.LANGUAGE.clone()),
+        ontology: .Some(jade.internal.sl.INTROSPECTION.clone()),
+        conversation_id: .Some("${tool.name}-$topic"),
+        properties: [jade.acl.Property { key: "JADE-ignore-failure", value: "true" }],
+    }
+    let _ = m.sights.send(.Letter(x))
+}
+
+/// 知らせを、起きた順に送り続ける。
+fn Member.run_sights(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    loop {
+        match m.sights.recv() catch { std.sync.ChannelClosed {} => return } {
+            .Taken { name, message } => m.saw(TAKEN, message, m.aid(name)),
+            .Letter(x) => {
+                let to = x.receivers[0].clone()
+                m.hand_over(x, to) catch {
+                    // 道具はもういない。
+                    Refused { .. } => m.change_gazes { mut all => all.retain({ g => g.tool.name != to.name }) },
+                    jade.wire.Broken { what } | jade.acl.Bad { what } => std.Log.warn("cannot tell ${to.name} what happened: $what"),
+                }
+            },
+        }
+    }
+}

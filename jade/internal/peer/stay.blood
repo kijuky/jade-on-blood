@@ -17,6 +17,8 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         m.asks.close()
         m.errands.close()
         m.news.close()
+        m.sights.close()
+        m.happenings.close()
         while m.errands.try_recv() is .Ok(a) { drop_ask(move a) }
     }
     if m.settings.listen.port() == 0 || m.settings.host == "0.0.0.0" || m.settings.host == "::" {
@@ -37,13 +39,21 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
             { m.receive_all(doors[0], false) },
             { if doors.len() > 1 { m.receive_all(doors[1], true) } else { let _ = m.gone.wait_cancel(.None) } },
             { if m.is_office() { m.preside()? } else { m.stay()? } },
-            { m.run_news() },
+            { m.run_notices() },
             { m.run_errands() },
         }
     } catch {
         Lost { what } => fail jade.internal.jicp.Ended.Unreachable { what },
         Refused { class, message } => fail jade.internal.jicp.Ended.Refused { what: "$class $message" },
         jade.acl.Bad { what } => fail jade.internal.jicp.Ended.Garbled { what },
+    }
+}
+
+/// 予備と、監視の道具への知らせ。
+priv fn Member.run_notices(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    race {
+        { m.run_news() },
+        { m.run_sights() },
     }
 }
 
@@ -146,7 +156,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
         s.routes = []
         s.main = .None
     }
-    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }]
+    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }, .Service { name: NOTIFICATION }]
     if m.settings.link.services.len() > 0 { services.push(.Service { name: TOPICS }) }
     let given = m.manage(ADD_NODE, [m.portrait(name), .Many(services), .Flag(false)])?
     let .Text(actual) = given else { fail jade.acl.Bad { what: "no container name" } }

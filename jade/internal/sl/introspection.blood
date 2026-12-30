@@ -1,0 +1,25 @@
+/// 監視の道具（RMA、Sniffer、Introspector）への知らせの書き方。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.introspection.IntrospectionOntology).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.sl
+
+pub const INTROSPECTION: str = "JADE-Introspection"
+
+/// 道具からの頼みと、道具への知らせか。
+pub fn is_introspection(m: jade.acl.Message) -> bool { m.ontology is .Some(o) && std.text.eq_ignore_ascii_case(o, INTROSPECTION) }
+
+/// `what`が起きた、という内容。述語の引数は、名前を付けずに並べる。
+pub fn occurred(what: Term) -> str {
+    let record = frame("event-record")
+    record.put("what", what)
+    Term.List([.List([.Word("occurred"), record.term()])]).write()
+}
+
+pub fn write_place(name: str, host: str) -> Term {
+    let f = frame("container-ID")
+    f.put_text("name", name)
+    f.put_text("address", host)
+    f.term()
+}
