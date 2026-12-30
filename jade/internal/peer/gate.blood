@@ -12,8 +12,9 @@ priv const RECEIVERS_MAX: u64 = 100
 
 // 受け取る ----------------------------------------------------------------------------------------------
 
-fn turn_away(move conn: jade.wire.Conn) needs { jade.wire.Wire, std.Log } {
-    decline(conn, 503, "too many connections")
+fn turn_away(move conn: jade.wire.Conn, g: Gate) needs { jade.wire.Wire, std.Log } {
+    // わけを伝えるのは、待たずに書ける相手にだけ。
+    if g.way == .Http { decline(conn, 503, "too many connections") } else { std.Log.warn("too many connections from outside") }
     jade.wire.Wire.close(move conn)
 }
 

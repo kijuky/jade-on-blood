@@ -97,7 +97,12 @@ object Program {
       environment: Map[String, String] = Map.empty
   ): Program =
     Program(
-      blood("probe", port, name),
+      // OpenSSL の要るものは、分けてある
+      blood(
+        if (environment.contains("JADE_HTTPS_OWN")) "probe_https" else "probe",
+        port,
+        name
+      ),
       Map("JADE_RETRY_MS" -> "300") ++ environment
     )
 

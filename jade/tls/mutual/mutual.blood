@@ -12,6 +12,15 @@ namespace jade.tls.mutual
 pub struct Identity {
     priv chain: Vec<u8>
     priv key: Vec<u8>
+    /// 待ち受けるとき、相手に求める証明書。空なら、求めない。
+    priv visitors: Vec<Vec<u8>> = []
+}
+
+/// `https`で待ち受けるとき、`trusted`の証明書を見せない相手を断る。
+pub fn Identity.only(id: Identity, trusted: tls.TrustStore) -> Identity {
+    let out = id.clone()
+    for a in trusted.anchors() { out.visitors.push(std.slice.to_vec(a.der)) }
+    out
 }
 
 /// 証明書か鍵が読めないか、2つが合わない。
@@ -29,7 +38,7 @@ pub fn Identity.from_pem(chain: [u8], key: [u8]) -> Identity needs { Sys } fails
 /// 使えるのはTLS 1.3だけ。相手が証明書を求めなければ、見せずにつなぐ。
 ///
 /// `alpn`と`sig_schemes`は選べない。何か渡されたら断る。
-pub layer Live(move id: Identity): tls.Tls needs { Sys } {
+pub layer Live(move id: Identity): tls.Tls, jade.tls.host.Host needs { Sys } {
     let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
     let own: u64 = hold(id)
     defer release(own)
@@ -44,6 +53,16 @@ pub layer Live(move id: Identity): tls.Tls needs { Sys } {
             Sys.conn_free(raw)
             fail broken(.InternalError, .ClientHello)
         }
+        tls.Conn.mint(issuer, (raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32())
+    }
+
+    fn open_server(now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+        let raw = Sys.visit(own, if id.visitors.is_empty() { 0 } else { 1 }, now.ns / 1_000_000_000)
+        if raw == 0 { fail broken(.InternalError, .ClientHello) }
+        for der in id.visitors { if Sys.trust(raw, der) != DONE {
+            Sys.conn_free(raw)
+            fail broken(.InternalError, .ClientHello)
+        } }
         tls.Conn.mint(issuer, (raw & 0xffff_ffff).to_u32(), (raw >> 32).to_u32())
     }
 

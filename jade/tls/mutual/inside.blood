@@ -97,9 +97,13 @@ priv fn fault_of(code: u32) -> tls.CertError {
 fn describe(raw: u64) -> tls.PeerInfo needs { Sys } fails { tls.Error } {
     let (suite, group, scheme): (u16, u16, u16) = (0, 0, 0)
     Sys.agreed(raw, mut suite, mut group, mut scheme)
-    let (.Some(suite), .Some(group), .Some(scheme)) = (tls.CipherSuite.from_code(suite), tls.Group.from_code(group), tls.SigScheme.from_code(scheme)) else { fail broken(.InternalError, .Finished) }
+    let (.Some(suite), .Some(group)) = (tls.CipherSuite.from_code(suite), tls.Group.from_code(group)) else { fail broken(.InternalError, .Finished) }
     let none: Vec<u8> = []
-    let leaf = Vec.filled(Sys.chain(raw, 0, mut none), 0u8)
+    let size = Sys.chain(raw, 0, mut none)
+    // 待ち受けていて、証明書を求めなかったとき。証明書の項目には、意味がない。
+    if size == 0 && scheme == 0 { return tls.PeerInfo { suite, group, scheme: .Ed25519, alpn: .None, chain_len: 0, not_after: 0 } }
+    let .Some(scheme) = tls.SigScheme.from_code(scheme) else { fail broken(.InternalError, .Finished) }
+    let leaf = Vec.filled(size, 0u8)
     let _ = Sys.chain(raw, 0, mut leaf)
     let cert = tls.Cert.parse(leaf) catch { _ => fail broken(.Decode, .Certificate) }
     // 最後の1枚は、信用する証明書そのもの。

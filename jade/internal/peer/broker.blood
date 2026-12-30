@@ -13,8 +13,7 @@ fn Member.attend_orb(m: Member, conn: jade.wire.Conn, g: Gate) needs { jade.wire
     let rest: Vec<u8> = []
     try {
         loop {
-            let before = rest.clone()
-            let (x, after) = with_timeout(std.time.millis(PATIENCE_MS)) { read_giop(conn, before, g.max_bytes)? }
+            let (x, after) = next_giop(conn, rest, g.max_bytes)?
             rest = after
             let answer = match x {
                 .Bye => return,
@@ -58,6 +57,9 @@ priv fn Member.invoke(m: Member, id: u32, key: Vec<u8>, operation: str, mut body
         _ => jade.internal.giop.write_trouble(id, "BAD_OPERATION")?,
     }
 }
+
+/// 黙っている相手を、いつまでも待たない。
+priv fn next_giop(conn: jade.wire.Conn, before: Vec<u8>, max_bytes: u64) -> (jade.internal.giop.Incoming, Vec<u8>) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad, std.tasks.Timeout } { with_timeout(std.time.millis(PATIENCE_MS)) { read_giop(conn, before, max_bytes)? } }
 
 priv fn read_giop(conn: jade.wire.Conn, before: Vec<u8>, max_bytes: u64) -> (jade.internal.giop.Incoming, Vec<u8>) needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
     let buf = std.bytes.Bytes.new()

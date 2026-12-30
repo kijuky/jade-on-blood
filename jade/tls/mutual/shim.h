@@ -1,4 +1,4 @@
-// OpenSSL 3で、メモリーの上だけでTLS 1.3のクライアントを動かす。通信はしない。
+// OpenSSL 3で、メモリーの上だけでTLS 1.3を動かす。通信はしない。
 #pragma once
 #include <openssl/bio.h>
 #include <openssl/err.h>

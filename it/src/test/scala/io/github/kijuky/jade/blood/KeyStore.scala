@@ -28,6 +28,21 @@ class KeyStore(host: String, visitor: Option[KeyStore] = None) {
       s"javax.net.ssl.${name}Password" -> password
     )
 
+  /** 同じ鍵を、JADE の HTTPS の MTP に渡す、起動の引数です。 */
+  def door: Seq[String] = {
+    val prefix = "-jade_mtp_http_https"
+    val own =
+      Seq(s"${prefix}_keyStoreFile", file.toString) ++
+        Seq(s"${prefix}_keyStorePass", password)
+    val friendList = "jade.mtp.http.https.FriendListAuthentication"
+    own ++ visitor.fold(Nil)(_ => {
+      Seq(s"${prefix}_needClientAuth", "yes") ++
+        Seq(s"${prefix}_trustManagerClass", friendList) ++
+        Seq(s"${prefix}_friendListFile", friends.toString) ++
+        Seq(s"${prefix}_friendListFilePass", password)
+    })
+  }
+
   def needsVisitor: Boolean = visitor.nonEmpty
 
   /** PEM にした鍵です。 */

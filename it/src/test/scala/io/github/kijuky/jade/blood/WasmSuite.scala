@@ -3,15 +3,10 @@ package io.github.kijuky.jade.blood
 import io.github.kijuky.jade.wasm.WasmAgent
 import io.github.kijuky.jade.wasm.WasmDock
 import io.github.kijuky.jade.wasm.common.Admission
-import io.github.kijuky.jade.wasm.common.AgentCode
 import io.github.kijuky.jade.wasm.common.Limits
-import io.github.kijuky.jade.wasm.common.Need
-import io.github.kijuky.jade.wasm.common.Permission
 import io.github.kijuky.jade.wasm.common.WasmHost
 import io.github.kijuky.jade.wasm.common.runtime.EndiveRuntime
 import io.github.kijuky.jade.common.model.PlatformName
-import jade.core.AID
-import jade.lang.acl.ACLMessage
 import munit.FunSuite
 import scodec.bits.ByteVector
 
