@@ -3,4 +3,4 @@
 	url = https://github.com/kijuky/jade.git
 [submodule "wiki"]
 	path = wiki
-	url = https://github.com/kijuky/jade-on-blood.wiki.git
+	url = git@github.com:kijuky/jade-on-blood.wiki.git
