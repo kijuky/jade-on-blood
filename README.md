@@ -65,7 +65,7 @@ build/echo_tcp 127.0.0.1 1099 blood
 | [できること](https://github.com/kijuky/jade-on-blood/wiki/できること) | 対応している機能と、JADE の側の注意 |
 | [通常のコンテナー](https://github.com/kijuky/jade-on-blood/wiki/通常のコンテナー) | BackEnd を挟まずに参加し、ほかのコンテナーと直接やり取りする |
 | [メインコンテナー](https://github.com/kijuky/jade-on-blood/wiki/メインコンテナー) | JVM なしで、プラットフォームを受け持つ |
-| [ほかのプラットフォームとのやり取り](https://github.com/kijuky/jade-on-blood/wiki/ほかのプラットフォームとのやり取り) | HTTP の MTP |
+| [ほかのプラットフォームとのやり取り](https://github.com/kijuky/jade-on-blood/wiki/ほかのプラットフォームとのやり取り) | HTTP、HTTPS、IIOP の MTP |
 | [TLS](https://github.com/kijuky/jade-on-blood/wiki/TLS) | 接続を TLS で包む。こちらの証明書も見せられる |
 | [接続の一時休止](https://github.com/kijuky/jade-on-blood/wiki/接続の一時休止) | 何も流れない間は、接続を切って休む |
 | [Java のオブジェクト](https://github.com/kijuky/jade-on-blood/wiki/Java-のオブジェクト) | JADE が送る Java のオブジェクトを読み書きする |
