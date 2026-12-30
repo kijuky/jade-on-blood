@@ -45,6 +45,13 @@ priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0 })
 }
 
+/// ほかのプラットフォームとの、IIOPの口。
+priv fn broker() -> Option<jade.Iiop> needs { std.sys.Env } {
+    let port: Option<u64> = try std.text.parse_u64(std.sys.Env.var("JADE_IIOP") ?? "")
+    let .Some(p) = port else { return .None }
+    .Some(jade.Iiop { listen: std.sys.SocketAddr.localhost(p.to_u16()) })
+}
+
 priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
     match std.sys.Env.var(name) { .Some(s) => std.text.parse_u64(s)?, .None => default }
 }
@@ -61,8 +68,8 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     let listen: Option<std.sys.SocketAddr> = try door()
     let compress = std.sys.Env.var("JADE_COMPRESS") is .Some(_)
     let c = if std.sys.Env.var("JADE_MAIN") is .Some(name) {
-        jade.Container.main(jade.Platform { listen: settings.addr, others: rivals(), name, classes: settings.classes, http: outside(), compress })
-    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, name: std.sys.Env.var("JADE_CONTAINER") ?? "", http: outside(), compress }) } else { jade.Container.new(settings) }
+        jade.Container.main(jade.Platform { listen: settings.addr, others: rivals(), name, classes: settings.classes, http: outside(), iiop: broker(), compress })
+    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, name: std.sys.Env.var("JADE_CONTAINER") ?? "", http: outside(), iiop: broker(), compress }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {
         let done = scope {

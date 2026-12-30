@@ -1,0 +1,90 @@
+namespace jade.internal.giop
+
+priv fn someone(name: str, address: str) -> jade.acl.Aid { jade.acl.Aid { name: name.clone(), addresses: [address.clone()] } }
+
+priv fn letter() -> jade.internal.mtp.Envelope {
+    jade.internal.mtp.Envelope { to: [someone("b@there", "IOR:00")], from: .Some(someone("é@here", "corbaloc::a:1/k")), representation: "fipa.acl.rep.string.std", encoding: "UTF-8", length: 3, date: 1_709_168_523_004 }
+}
+
+test "an address is written as an IOR and read back" {
+    let a = Address { host: "example.com", port: 7779, key: [1, 2, 3] }
+    let text = a.write()
+    assert std.text.starts_with(text, "IOR:000000000000001149444C3A464950412F4D54533A312E3000")
+    assert Address.read(text)? == a
+    assert Address.read(std.text.ascii_lower_str(text))? == a
+}
+
+test "an IOR of the ORB that JADE uses is read" {
+    // 下の桁が先の、IIOP 1.2のもの。はじめに、知らない種類の項目がある。
+    let ior = "IOR:010000001100000049444C3A464950412F4D54533A312E300000000002000000010000000400000001020304000000001300000001010200020000006800631E03000000414243"
+    assert Address.read(ior)? == Address { host: "h", port: 7779, key: std.bytes.of_str("ABC") }
+}
+
+test "a corbaloc is read" {
+    assert Address.read("corbaloc::h:7779/a%20b")? == Address { host: "h", port: 7779, key: std.bytes.of_str("a b") }
+    assert Address.read("CORBALOC:iiop:1.2@[::1],:other:1/k")? == Address { host: "::1", port: 2809, key: std.bytes.of_str("k") }
+}
+
+test "bad addresses are refused" {
+    let texts: Vec<str> = ["", "IOR:", "IOR:0", "IOR:zz", "IOR:00000000FFFFFFFF", "corbaloc::h:0/k", "corbaloc::h:70000/k", "corbaloc::h:1", "corbaloc::/k", "corbaloc::h:1/%2", "corbaloc::h:1/%zz", "corbaloc:rir:/k", "corbaname::h/k#x", "http://h/"]
+    for s in texts {
+        let r: Option<Address> = try Address.read(s)
+        assert r is .None
+    }
+}
+
+test "a message is written and read back" {
+    let request = write_call(7, [1, 2, 3, 4, 5], "message", write_message(letter(), letter().to[0], [9, 8, 7])?)?
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(request[..request.len() - 1])
+    assert take_message(mut buf, 10_000)? is .None
+    buf.push_bytes(request[request.len() - 1..])
+    buf.push_bytes(write_reply(8, .Some(true)))
+    let .Some(first) = take_message(mut buf, 10_000)? else { fail std.NotFound {} }
+    let .Call { id, answer, key, operation, body } = first else { fail std.NotFound {} }
+    assert id == 7 && answer && key == [1, 2, 3, 4, 5] && operation == "message"
+    let arguments = body.clone()
+    let (e, receivers, payload) = arguments.read_message()?
+    assert e == jade.internal.mtp.Envelope { date: 0, ..letter() }
+    assert receivers == letter().to
+    assert payload == [9, 8, 7]
+    assert take_message(mut buf, 10_000)? is .Some(.Reply { id: 8, trouble: .None })
+    assert buf.len() == 0
+}
+
+test "a refusal carries its reason" {
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(write_trouble(1, "BAD_PARAM")?)
+    assert take_message(mut buf, 10_000)? is .Some(.Reply { trouble: .Some(what), .. }) && what == "IDL:omg.org/CORBA/BAD_PARAM:1.0"
+    buf.push_bytes(write_located(1, false))
+    assert take_message(mut buf, 10_000)? is .Some(.Reply { trouble: .Some(_), .. })
+}
+
+test "broken messages are refused" {
+    let good = write_call(7, [1], "message", write_message(letter(), letter().to[0], [9])?)?
+    let texts: Vec<Vec<u8>> = [std.bytes.of_str("GET / HTTP/1.1"), std.bytes.of_str("GIOP\x01\x02\0\0\0\0\0\0"), std.bytes.of_str("GIOP\x01\0\0\x07\0\0\0\0"), std.bytes.of_str("GIOP\x01\0\0\0\0\0\0\x04\x7f\x7f\x7f\x7f")]
+    for raw in texts {
+        let buf = std.bytes.Bytes.new()
+        buf.push_bytes(raw)
+        let r: Option<Option<Incoming>> = try take_message(mut buf, 10_000)
+        assert r is .None
+    }
+    let long = std.bytes.Bytes.new()
+    long.push_bytes(good)
+    let r: Option<Option<Incoming>> = try take_message(mut long, 10)
+    assert r is .None
+    // どこで切れても、読み過ぎずに断る。
+    let call = write_message(letter(), letter().to[0], [9])?
+    for n in 0..call.len() {
+        let cut = Arguments { rest: Cdr { bytes: call.view_range(0, n).to_vec(), little: false } }
+        let r: Option<(jade.internal.mtp.Envelope, Vec<jade.acl.Aid>, Vec<u8>)> = try cut.read_message()
+        assert r is .None
+    }
+}
+
+test "letters outside of ISO-8859-1 are refused" {
+    let e = letter()
+    e.to = [jade.acl.Aid.of("花子@away")]
+    let r: Option<std.bytes.Bytes> = try write_message(e, e.to[0], [])
+    assert r is .None
+}

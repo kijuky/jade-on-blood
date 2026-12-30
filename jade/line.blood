@@ -61,10 +61,25 @@ pub struct Http {
     pub secure: bool = false
 }
 
-fn gates(http: Option<Http>) -> Vec<jade.internal.peer.Gate> {
-    let .Some(h) = http else { return [] }
-    [jade.internal.peer.Gate { way: if h.secure { .Https } else { .Http }, listen: h.listen, host: if h.host.len() > 0 { h.host.clone() } else { "${h.listen.ip()}" }, max_bytes: h.max_bytes }]
+/// ほかのプラットフォームとの、IIOPの口（MTP）。JADEの`jade.mtp.iiop.MessageTransportProtocol`とやり取りできる。
+///
+/// 住所は`IOR:`の長い文字列で、`listen`と`host`から決まる。相手には`corbaloc::ホスト:ポート/jade-on-blood`とも書ける。
+/// エージェントの名前と住所には、ISO-8859-1の文字だけが使える。暗号化はしないことも、[[Http]]と同じ。
+pub struct Iiop {
+    pub listen: std.sys.SocketAddr
+    pub host: str = ""
+    pub max_bytes: u64 = 10_485_760
 }
+
+fn gates(http: Option<Http>, iiop: Option<Iiop>) -> Vec<jade.internal.peer.Gate> {
+    let out: Vec<jade.internal.peer.Gate> = []
+    if http is .Some(h) { out.push(jade.internal.peer.Gate { way: if h.secure { .Https } else { .Http }, listen: h.listen, host: host_of(h.host, h.listen), max_bytes: h.max_bytes }) }
+    if iiop is .Some(i) { out.push(jade.internal.peer.Gate { way: .Iiop, listen: i.listen, host: host_of(i.host, i.listen), max_bytes: i.max_bytes }) }
+    out
+}
+
+/// 省かれていれば、待ち受ける住所。
+fn host_of(host: str, listen: std.sys.SocketAddr) -> str { if host.len() > 0 { host.clone() } else { "${listen.ip()}" } }
 
 /// 通常のコンテナーの、待ち受ける口。
 pub struct Door {
@@ -76,6 +91,7 @@ pub struct Door {
     pub name: str = ""
     /// ほかのプラットフォームとの口。省くと、口のあるコンテナーに任せる。
     pub http: Option<Http> = .None
+    pub iiop: Option<Iiop> = .None
     /// ほかのコンテナーへの命令を、縮むなら圧縮する。JADEは圧縮を読めないので、参加するコンテナーがどれも、この
     /// パッケージのものであること。圧縮されて届いたものは、設定によらず読む。
     pub compress: bool = false
@@ -87,7 +103,7 @@ pub struct Door {
 /// ネットワークだけで待ち受けること。[[Config]]の`addr`と`others`は、メインコンテナーと、その予備にする。
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
-    let host = if at.host.len() > 0 { at.host.clone() } else { "${at.listen.ip()}" }
-    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gates: gates(at.http) }
+    let host = host_of(at.host, at.listen)
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gates: gates(at.http, at.iiop) }
     assemble(config.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

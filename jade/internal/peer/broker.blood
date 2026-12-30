@@ -1,0 +1,107 @@
+/// ほかのプラットフォームとの間の、IIOPの口（MTP）。
+///
+/// Written with reference to JADE 4.6.0 (jade.mtp.iiop.MessageTransportProtocol).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// ここにあるオブジェクトの鍵。1つしかない。
+fn broker_key() -> Vec<u8> { std.bytes.of_str("jade-on-blood") }
+
+/// 相手が切るか、黙るか、読めないものを送るまで、続けて受け取る。
+fn Member.attend_orb(m: Member, conn: jade.wire.Conn, g: Gate) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let rest: Vec<u8> = []
+    try {
+        loop {
+            let before = rest.clone()
+            let (x, after) = with_timeout(std.time.millis(PATIENCE_MS)) { read_giop(conn, before, g.max_bytes)? }
+            rest = after
+            let answer = match x {
+                .Bye => return,
+                .Nothing | .Reply { .. } => [],
+                .Locate { id, key } => jade.internal.giop.write_located(id, key == broker_key()),
+                .Call { id, answer, key, operation, body } => {
+                    let arguments = body.clone()
+                    let said = m.invoke(id, key, operation, mut arguments)?
+                    if answer { said } else { [] }
+                },
+            }
+            if answer.len() > 0 { jade.wire.Wire.send(conn, answer)? }
+        }
+    } catch {
+        jade.wire.Broken { .. } | std.tasks.Timeout {} => return,
+        jade.acl.Bad { what } => {
+            std.Log.warn("declined a call from outside: $what")
+            jade.wire.Wire.send(conn, jade.internal.giop.write_error()) catch { e => std.Log.warn("cannot decline: ${e.what}") }
+        },
+    }
+}
+
+/// 頼まれたことをして、返事を作る。
+priv fn Member.invoke(m: Member, id: u32, key: Vec<u8>, operation: str, mut body: jade.internal.giop.Arguments) -> Vec<u8> needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    let here = key == broker_key()
+    if operation == "_non_existent" || operation == "_not_existent" { return jade.internal.giop.write_reply(id, .Some(!here)) }
+    if !here { return jade.internal.giop.write_trouble(id, "OBJECT_NOT_EXIST")? }
+    match operation {
+        "_is_a" => jade.internal.giop.write_reply(id, .Some(body.is_mts()?)),
+        "message" => {
+            let refused: Option<str> = try {
+                let (envelope, receivers, payload) = body.read_message()?
+                m.accept_letter(envelope, receivers, payload)?
+                .None
+            } catch { jade.acl.Bad { what } => .Some(what) }
+            let .Some(what) = refused else { return jade.internal.giop.write_reply(id, .None) }
+            // 片道の頼みなので、断っても、ふつうは相手に伝わらない。
+            std.Log.warn("declined a message from outside: $what")
+            jade.internal.giop.write_trouble(id, "BAD_PARAM")?
+        },
+        _ => jade.internal.giop.write_trouble(id, "BAD_OPERATION")?,
+    }
+}
+
+priv fn read_giop(conn: jade.wire.Conn, before: Vec<u8>, max_bytes: u64) -> (jade.internal.giop.Incoming, Vec<u8>) needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(before)
+    loop {
+        if jade.internal.giop.take_message(mut buf, max_bytes)? is .Some(x) { return (x, std.bytes.Bytes.into_vec(move buf)) }
+        more(conn, mut buf)?
+    }
+}
+
+/// `address`のオブジェクトへ1通送り、受け取られたことを確かめる。
+///
+/// `message`は片道の頼みだが、返事を求める。JADEのORBは、片道のものにも、求めれば返事をする。
+fn Member.call_out(m: Member, address: str, e: jade.internal.mtp.Envelope, to: jade.acl.Aid, payload: Vec<u8>) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken } {
+    let (a, request) = try {
+        let a = jade.internal.giop.Address.read(address)?
+        let request = jade.internal.giop.write_call(1, a.key, "message", jade.internal.giop.write_message(e, to, payload)?)?
+        (a, request)
+    } catch { jade.acl.Bad { what } => fail jade.wire.Broken { what } }
+    let limit = m.settings.link.response_ms
+    let addr = locate(a.host, a.port)?
+    let trouble = try {
+        with_timeout(std.time.millis(limit.to_i64())) { ask_orb(addr, limit, request)? }
+    } catch {
+        std.tasks.Timeout {} => fail jade.wire.Broken { what: "no answer from ${a.host}:${a.port} over IIOP" },
+        jade.acl.Bad { what } => fail jade.wire.Broken { what },
+        _ => ?,
+    }
+    if trouble is .Some(what) { fail jade.wire.Broken { what: "${a.host}:${a.port} refused over IIOP: $what" } }
+}
+
+priv fn ask_orb(addr: std.sys.SocketAddr, limit: u64, request: Vec<u8>) -> Option<str> needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+    let conn = jade.wire.Wire.connect(addr, limit)?
+    defer jade.wire.Wire.close(move conn)
+    jade.wire.Wire.send(conn, request)?
+    let rest: Vec<u8> = []
+    loop {
+        // 返事に、長いものはない。
+        let (x, after) = read_giop(conn, rest, 65536)?
+        rest = after
+        match x {
+            .Reply { trouble, .. } => return trouble.clone(),
+            .Bye => fail jade.wire.Broken { what: "the ORB has ended" },
+            _ => (),
+        }
+    }
+}

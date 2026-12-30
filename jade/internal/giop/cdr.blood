@@ -1,0 +1,97 @@
+/// CORBAの値の並べ方（CDR）。数は、その長さの倍数の位置から始まる。
+///
+/// 位置は、メッセージの本文の先頭から数える。8バイトの数は使わないので、見出しの12バイトは数えなくても同じになる。
+/// 文字列はISO-8859-1。JADEの使うORBも、GIOP 1.0ではそう読み書きする。
+///
+/// Written with reference to CORBA 2.3 (formal/98-12-01, 15.3 CDR Transfer Syntax).
+/// Copyright (C) 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.giop
+
+/// 読んでいるところ。`little`なら、下の桁が先。
+struct Cdr { bytes: Vec<u8>, at: u64 = 0, little: bool }
+
+fn short() -> jade.acl.Bad { jade.acl.Bad { what: "truncated CDR" } }
+
+fn Cdr.u8(mut c: Cdr) -> u8 fails { jade.acl.Bad } {
+    if c.at >= c.bytes.len() { fail short() }
+    c.at += 1
+    c.bytes[c.at - 1]
+}
+
+/// `size`バイトの、符号のない数。
+priv fn Cdr.number(mut c: Cdr, size: u64) -> u32 fails { jade.acl.Bad } {
+    c.at = (c.at + size - 1) / size * size
+    if c.at + size > c.bytes.len() { fail short() }
+    let n: u32 = 0
+    for i in 0..size {
+        let b = c.bytes[if c.little { c.at + size - 1 - i } else { c.at + i }]
+        n = (n << 8) | b.to_u32()
+    }
+    c.at += size
+    n
+}
+
+fn Cdr.u16(mut c: Cdr) -> u16 fails { jade.acl.Bad } { c.number(2)?.to_u16() }
+
+fn Cdr.u32(mut c: Cdr) -> u32 fails { jade.acl.Bad } { c.number(4)? }
+
+/// `sequence<octet>`。
+fn Cdr.octets(mut c: Cdr) -> Vec<u8> fails { jade.acl.Bad } {
+    let size = c.u32()?.to_u64()
+    if size > c.bytes.len() - c.at { fail short() }
+    let out = c.bytes[c.at..c.at + size].to_vec()
+    c.at += size
+    out
+}
+
+fn Cdr.string(mut c: Cdr) -> str fails { jade.acl.Bad } {
+    let raw = c.octets()?
+    // 空文字列でも、終わりの0がある。
+    if raw.len() == 0 || raw[raw.len() - 1] != 0 { fail jade.acl.Bad { what: "bad CDR string" } }
+    jade.internal.mtp.latin1(raw[..raw.len() - 1])
+}
+
+/// 中に入れ子で書かれた値。先頭に、桁の順がある。
+fn nested(bytes: Vec<u8>) -> Cdr fails { jade.acl.Bad } {
+    let c = Cdr { bytes: bytes.clone(), little: false }
+    c.little = c.u8()? & 1 == 1
+    c
+}
+
+// 書く --------------------------------------------------------------------------------------------------
+
+priv fn align(mut out: std.bytes.Bytes, size: u64) { while out.len() % size != 0 { out.push_byte(0) } }
+
+fn put_u16(mut out: std.bytes.Bytes, n: u16) {
+    align(mut out, 2)
+    out.push_u16_be(n)
+}
+
+fn put_u32(mut out: std.bytes.Bytes, n: u32) {
+    align(mut out, 4)
+    out.push_u32_be(n)
+}
+
+fn put_octets(mut out: std.bytes.Bytes, raw: [u8]) {
+    put_u32(mut out, raw.len.to_u32())
+    out.push_bytes(raw)
+}
+
+/// ASCIIだけの文字列。
+fn put_ascii(mut out: std.bytes.Bytes, s: str) {
+    let raw = std.bytes.of_str(s)
+    raw.push(0)
+    put_octets(mut out, raw)
+}
+
+fn put_string(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+    let raw: Vec<u8> = []
+    for c in std.text.chars(s) {
+        let code: u32 = c
+        if code == 0 || code > 0xff { fail jade.acl.Bad { what: "IIOP cannot carry this text: $s" } }
+        raw.push(code.to_u8())
+    }
+    raw.push(0)
+    put_octets(mut out, raw)
+}

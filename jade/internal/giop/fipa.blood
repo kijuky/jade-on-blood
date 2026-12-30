@@ -1,0 +1,124 @@
+/// FIPAの、封筒とメッセージの並べ方（FIPA SC00084、`fipa.idl`の`FipaMessage`）。
+///
+/// Written with reference to JADE 4.6.0 (jade.mtp.iiop.MessageTransportProtocol, fipa.idl).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.giop
+
+/// 入れ子のエージェントの名前（`resolvers`）を、読む深さの上限。
+priv const DEPTH_MAX: u64 = 16
+
+/// 封筒と、実際に届ける相手と、中身。封筒が並んでいれば、後ろのものの書いてある項目が勝つ。
+pub fn Arguments.read_message(mut a: Arguments) -> (jade.internal.mtp.Envelope, Vec<jade.acl.Aid>, Vec<u8>) fails { jade.acl.Bad } {
+    let e = jade.internal.mtp.Envelope { to: [], from: .None, representation: "", encoding: "", length: 0, date: 0 }
+    let intended: Vec<jade.acl.Aid> = []
+    let count = a.rest.u32()?
+    for _ in 0..count { a.rest.read_envelope(mut e, mut intended)? }
+    let payload = a.rest.octets()?
+    let receivers = if intended.len() > 0 { intended.clone() } else { e.to.clone() }
+    (e, receivers, payload)
+}
+
+/// `_is_a`の尋ねる型が、これか。
+pub fn Arguments.is_mts(mut a: Arguments) -> bool fails { jade.acl.Bad } {
+    let kind = a.rest.string()?
+    kind == MTS || kind == "IDL:omg.org/CORBA/Object:1.0"
+}
+
+priv fn Cdr.read_envelope(mut c: Cdr, mut e: jade.internal.mtp.Envelope, mut intended: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+    let to = c.parties(0)?
+    if to.len() > 0 { e.to = to }
+    let from = c.parties(0)?
+    if from.len() > 0 { e.from = .Some(from[0].clone()) }
+    // 注釈。
+    let _ = c.string()?
+    let representation = c.string()?
+    if representation.len() > 0 { e.representation = representation }
+    e.length = c.u32()?.to_u64()
+    let encoding = c.string()?
+    if encoding.len() > 0 { e.encoding = encoding }
+    let dates = c.u32()?
+    for _ in 0..dates { c.skip_date()? }
+    c.skip_strings()?
+    let receivers = c.parties(0)?
+    if receivers.len() > 0 { intended = receivers }
+    let stamps = c.u32()?
+    for _ in 0..stamps {
+        for _ in 0..2 { let _ = c.string()? }
+        c.skip_date()?
+        for _ in 0..2 { let _ = c.string()? }
+    }
+    let behaviours = c.u32()?
+    for _ in 0..behaviours { c.no_properties()? }
+    c.no_properties()?
+}
+
+/// `sequence<AgentID>`。
+priv fn Cdr.parties(mut c: Cdr, depth: u64) -> Vec<jade.acl.Aid> fails { jade.acl.Bad } {
+    if depth > DEPTH_MAX { fail jade.acl.Bad { what: "agent names are nested too deeply" } }
+    let out: Vec<jade.acl.Aid> = []
+    let count = c.u32()?
+    for _ in 0..count {
+        let name = c.string()?
+        let addresses: Vec<str> = []
+        let urls = c.u32()?
+        for _ in 0..urls { addresses.push(c.string()?) }
+        let _ = c.parties(depth + 1)?
+        c.no_properties()?
+        out.push(jade.acl.Aid { name, addresses })
+    }
+    out
+}
+
+/// 独自の項目。型を選ばない値（`any`）が入り、GIOP 1.0ではJADEも書けないので、読まない。
+priv fn Cdr.no_properties(mut c: Cdr) fails { jade.acl.Bad } { if c.u32()? > 0 { fail jade.acl.Bad { what: "user-defined properties are not supported over IIOP" } } }
+
+priv fn Cdr.skip_strings(mut c: Cdr) fails { jade.acl.Bad } {
+    let count = c.u32()?
+    for _ in 0..count { let _ = c.string()? }
+}
+
+/// 時刻。JADEは月を0から数え、時差も書かないので、使わない。
+priv fn Cdr.skip_date(mut c: Cdr) fails { jade.acl.Bad } {
+    for _ in 0..7 { let _ = c.u16()? }
+    let _ = c.u8()?
+}
+
+/// `receiver`へ届ける、1つの封筒と中身。
+pub fn write_message(e: jade.internal.mtp.Envelope, receiver: jade.acl.Aid, payload: Vec<u8>) -> std.bytes.Bytes fails { jade.acl.Bad } {
+    let out = std.bytes.Bytes.new()
+    put_u32(mut out, 1)
+    put_parties(mut out, e.to)?
+    put_parties(mut out, if e.from is .Some(a) { [a.clone()] } else { [] })?
+    put_string(mut out, "")?
+    put_string(mut out, e.representation)?
+    put_u32(mut out, e.length.to_u32())
+    put_string(mut out, e.encoding)?
+    put_u32(mut out, 1)
+    put_date(mut out, e.date)
+    put_u32(mut out, 0)
+    put_parties(mut out, [receiver.clone()])?
+    // 途中で受け取った記録、運び方、独自の項目。
+    for _ in 0..3 { put_u32(mut out, 0) }
+    put_octets(mut out, payload)
+    out
+}
+
+priv fn put_parties(mut out: std.bytes.Bytes, xs: Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+    put_u32(mut out, xs.len().to_u32())
+    for a in xs {
+        put_string(mut out, a.name)?
+        put_u32(mut out, a.addresses.len().to_u32())
+        for x in a.addresses { put_string(mut out, x)? }
+        for _ in 0..2 { put_u32(mut out, 0) }
+    }
+}
+
+/// 協定世界時。
+priv fn put_date(mut out: std.bytes.Bytes, ms: u64) {
+    let day_ms: u64 = 86_400_000
+    let d = std.time.civil_from_days((ms / day_ms).to_i64())
+    let t = ms % day_ms
+    for n in [d.year.to_u64(), d.month.to_u64(), d.day.to_u64(), t / 3_600_000, t / 60_000 % 60, t / 1000 % 60, t % 1000] { put_u16(mut out, n.to_u16()) }
+    out.push_byte('Z')
+}
