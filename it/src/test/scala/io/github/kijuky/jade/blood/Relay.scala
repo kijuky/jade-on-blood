@@ -6,6 +6,7 @@ import jade.imtp.leap.JICP.JICPProtocol
 
 import java.io.ByteArrayOutputStream
 import java.net.Socket
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,6 +21,7 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
   private val marks = ConcurrentHashMap[Side, Array[Byte] => Array[Byte]]()
   private val joining = AtomicBoolean(false)
   private val held = AtomicReference[Option[JICPPacket]](None)
+  private val unanswered = AtomicReference(Seq.empty[String])
   private val log = ConcurrentLinkedQueue[Passed]()
 
   /** 次のコマンドに、本文が圧縮されている印を付けます。本文は変えません。 */
@@ -35,13 +37,32 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
     */
   def holdNextJoin(): Unit = joining.set(true)
 
+  /** `words` をすべて含むコマンドを通したら、その返事をなくし、[[unblock]] するまで、新しい接続を通しません。通常のコンテナーのためのものです。
+    */
+  def isolateAfter(words: String*): Unit = unanswered.set(words)
+
+  private def isolate(packet: JICPPacket): Unit = {
+    val text = String(packet.getData, StandardCharsets.UTF_8)
+    val words = unanswered.get
+    if (
+      words.nonEmpty && words.forall(text.contains) &&
+      unanswered.compareAndSet(words, Nil)
+    ) {
+      block()
+      loseNextResponse(Side.Out)
+    }
+  }
+
   /** これまでに通ったパケットです。なくした返事は含みません。 */
   def passed: Seq[Passed] = log.asScala.toSeq
 
   override protected def identify(front: Socket, back: Socket): Side = {
     val first = JICPPacket.readFrom(front.getInputStream)
     // 通常のコンテナーは、1 つのコマンドごとにつなぐ
-    if (first.getType == JICPProtocol.COMMAND_TYPE) record(Side.Out, first)
+    if (first.getType == JICPProtocol.COMMAND_TYPE) {
+      record(Side.Out, first)
+      isolate(first)
+    }
     send(first, back)
     if (
       first.getType == JICPProtocol.CONNECT_MEDIATOR_TYPE &&

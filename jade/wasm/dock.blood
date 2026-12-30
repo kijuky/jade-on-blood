@@ -41,15 +41,8 @@ fn Dock.receive(mut d: Dock, h: Host, m: jade.acl.Message) -> Vec<Effect> needs 
     [.Send(answer.to(sender, conversation))]
 }
 
-priv fn refused(reason: str) -> Handoff { .Refused { reason: reason.clone() } }
-
 priv fn Dock.consider(mut d: Dock, h: Host, sender: jade.acl.Aid, conversation: str, p: Proposal) -> Handoff needs { std.sys.Clock } {
-    let .Some(offered) = admitted(h.admission, sender, p.kind.sha256) else { return refused(NOT_ALLOWED) }
-    let .Some(permissions) = granted(p.needs, offered) else { return refused(NOT_PERMITTED) }
-    if p.abi != ABI { return refused(UNSUPPORTED) }
-    if p.code_size > h.limits.code || p.data_size > h.limits.data { return refused(TOO_LARGE) }
-    if h.presence(p.identity) is .Some(known) && !known.away { return refused(ALREADY_PRESENT) }
-    if h.residents() + d.agreements.len() >= h.limits.residents { return refused(BUSY) }
+    let permissions = h.vet(sender, p, d.agreements.len()) catch { jade.wasm.engine.Broken { what } => return .Refused { reason: what } }
     d.agreements.push(Agreement { conversation: conversation.clone(), sender: sender.clone(), proposal: p.clone(), permissions, until: std.sys.Clock.now() + h.limits.answer_ms * 1_000_000 })
     .Agreed { needed: h.bytes_of(p.kind.sha256) is .None }
 }
@@ -62,18 +55,8 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     if data.len() > h.limits.data { fail jade.wasm.engine.Broken { what: TOO_LARGE.clone() } }
     let name = if known is .Some(k) { k.name.clone() } else { p.name.clone() }
     let own = jade.acl.Aid { name: "$name@${platform_of(d.own)}", addresses: d.own.addresses.clone() }
-    let bytes = sent ?? h.bytes_of(p.kind.sha256) ?? []
-    // 送られてきたものは、名乗ったとおりのモジュールかを、必ず確かめる。
-    if bytes.len() > h.limits.code || std.enc.hex_str(std.crypto.sha256(bytes)) != p.kind.sha256 { fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
-    let guest = Guest.load(bytes, h.reach(own, a.permissions), h.limits) catch { jade.wasm.engine.Broken { .. } => fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
     let meters = Meters {}
-    let first = guest.resume(data, mut meters) catch {
-        jade.wasm.engine.Broken { .. } => {
-            guest.close()
-            fail jade.wasm.engine.Broken { what: BAD_DATA.clone() }
-        },
-    }
-    h.keep(p.kind.sha256, bytes)
+    let (guest, first) = h.revive(p.kind, h.reach(own, a.permissions), sent, data, mut meters)?
     let arrival = Arrival { conversation: a.conversation.clone(), from: a.sender.clone(), guest, first }
     if known is .Some(_) {
         // 元の名前の転送係が残っているので、その名前に戻す。
@@ -86,4 +69,31 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     .Spawn { resident, refusal: Handoff.Failed { reason: ALREADY_PRESENT.clone() }.to(a.sender, a.conversation) }
 }
 
-priv fn platform_of(a: jade.acl.Aid) -> str { a.name[std.num.min(a.local_name().len() + 1, a.name.len())..a.name.len()].clone() }
+fn platform_of(a: jade.acl.Aid) -> str { a.name[std.num.min(a.local_name().len() + 1, a.name.len())..a.name.len()].clone() }
+
+/// 使わせてよいもの。受け入れられなければ、相手に返す理由の語で失敗する。`more`は、ほかに受け入れると答えた数。
+fn Host.vet(h: Host, sender: jade.acl.Aid, p: Proposal, more: u64) -> Vec<Permission> fails { jade.wasm.engine.Broken } {
+    let .Some(offered) = admitted(h.admission, sender, p.kind.sha256) else { fail jade.wasm.engine.Broken { what: NOT_ALLOWED.clone() } }
+    let .Some(permissions) = granted(p.needs, offered) else { fail jade.wasm.engine.Broken { what: NOT_PERMITTED.clone() } }
+    if p.abi != ABI { fail jade.wasm.engine.Broken { what: UNSUPPORTED.clone() } }
+    if p.code_size > h.limits.code || p.data_size > h.limits.data { fail jade.wasm.engine.Broken { what: TOO_LARGE.clone() } }
+    if h.presence(p.identity) is .Some(known) && !known.away { fail jade.wasm.engine.Broken { what: ALREADY_PRESENT.clone() } }
+    if h.residents() + more >= h.limits.residents { fail jade.wasm.engine.Broken { what: BUSY.clone() } }
+    permissions
+}
+
+/// 運ばれてきた状態で、続きを始めさせる。`sent`がなければ、持っているモジュールを使う。失敗は、相手に返す理由の語。
+fn Host.revive(h: Host, kind: Kind, reach: Reach, sent: Option<Vec<u8>>, data: Vec<u8>, mut meters: Meters) -> (Guest, Step) needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    let bytes = sent.clone() ?? h.bytes_of(kind.sha256) ?? []
+    // 送られてきたものは、名乗ったとおりのモジュールかを、必ず確かめる。
+    if bytes.len() > h.limits.code || std.enc.hex_str(std.crypto.sha256(bytes)) != kind.sha256 { fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
+    let guest = Guest.load(bytes, reach, h.limits) catch { jade.wasm.engine.Broken { .. } => fail jade.wasm.engine.Broken { what: BAD_CODE.clone() } }
+    let first = guest.resume(data, mut meters) catch {
+        jade.wasm.engine.Broken { .. } => {
+            guest.close()
+            fail jade.wasm.engine.Broken { what: BAD_DATA.clone() }
+        },
+    }
+    h.keep(kind.sha256, bytes)
+    (guest, first)
+}

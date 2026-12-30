@@ -2,8 +2,12 @@
 ///
 ///     wasm_host HOST PORT NAME MODULE [PLATFORM...]
 ///
-/// `MODULE`のファイルを、`NAME`で起動する。`NAME`が`-`なら、起動しない。`PLATFORM`から移動してくる、同じモジュールの
+/// `MODULE`のファイルを、`NAME`で起動する。`NAME`が`-`なら、起動しない。空なら、モジュールも持たずに始め、移動のときに送ってもらう。`PLATFORM`から移動してくる、同じモジュールの
 /// エージェントを、`wasm-dock`で受け入れる。モジュールには、送信と移動だけを、相手を選ばずに許す。
+///
+/// 環境変数`JADE_LISTEN`にポートを書くと、そこで待ち受ける通常のコンテナーになり、同じプラットフォームのほかのコンテナーとの間でも移動させる。
+/// `JADE_MAIN`に名前を書くと、その名前のプラットフォームのメインコンテナーになる。どちらも、受け入れ係の名前は
+/// `wasm-dock-コンテナーの名前`になり、`PLATFORM`に自分のプラットフォームも書く。
 ///
 /// AMSに頼んで起動することもできる。起動すると、その種類の名前を標準エラーに書く。
 namespace wasm_host
@@ -38,15 +42,15 @@ priv fn platforms() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: Vec<str>) needs { jade.wasm.engine.Engine, jade.wire.Wire, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
+priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: Vec<str>) needs { jade.wasm.engine.Engine, jade.wire.Wire, std.sys.Clock, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     let allowed: Vec<jade.wasm.Permission> = [jade.wasm.Permission { capability: "send" }, jade.wasm.Permission { capability: "move" }]
     let needs: Vec<jade.wasm.Need> = []
     for p in allowed { needs.push(jade.wasm.Need { permission: p.clone() }) }
     let code = jade.wasm.Code.new("Counter", "", move module, needs)
     let rules: Vec<jade.wasm.Rule> = []
     for platform in from { rules.push(jade.wasm.Rule { platform: platform.clone(), sha256: code.kind.sha256.clone(), permissions: allowed.clone() }) }
-    let host = jade.wasm.Host.new(jade.wasm.Limits {}, rules, [code.clone()])
-    let c = jade.Container.new(jade.Config { addr, classes: host.classes() })
+    let host = jade.wasm.Host.new(limits(), rules, if name == "" { [] } else { [code.clone()] })
+    let c = joining(jade.Config { addr, classes: host.classes() })
     defer {
         jade.wasm.Host.close(move host, c)
         jade.Container.close(move c)
@@ -56,8 +60,9 @@ priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: V
         let link = fork { c.run()? }
         let house = fork { host.run(c) }
         try {
-            host.open_dock(c, "wasm-dock")?
-            if name != "-" { host.start(c, name, code, [])? }
+            let here = c.name()?
+            host.open_dock(c, if here == "" { "wasm-dock" } else { "wasm-dock-$here" })?
+            if name != "-" && name != "" { host.start(c, name, code, [])? }
             std.Log.info("ready on ${c.platform()}")
         } catch {
             jade.wasm.engine.Broken { what } => give_up(c, what),
@@ -68,6 +73,22 @@ priv fn serve(addr: std.sys.SocketAddr, name: str, move module: Vec<u8>, from: V
         std.tasks.Task.join_ok(move house)
         std.tasks.Task.join(move link)?
     }
+}
+
+/// 環境変数`WASM_ANSWER_MS`に、移動の相手の返事を待つ時間を書ける。
+priv fn limits() -> jade.wasm.Limits needs { std.sys.Env } {
+    let limits = jade.wasm.Limits {}
+    let ms: Option<u64> = try std.text.parse_u64(std.sys.Env.var("WASM_ANSWER_MS") ?? "")
+    if ms is .Some(x) { limits.answer_ms = x }
+    limits
+}
+
+/// 環境変数で選んだ、プラットフォームへの参加のしかた。
+priv fn joining(config: jade.Config) -> jade.Container needs { std.sys.Env } {
+    if std.sys.Env.var("JADE_MAIN") is .Some(name) { return jade.Container.main(jade.Platform { listen: config.addr, name, classes: config.classes.clone(), mobile: true }) }
+    let port: Option<u64> = try std.text.parse_u64(std.sys.Env.var("JADE_LISTEN") ?? "")
+    let .Some(p) = port else { return jade.Container.new(config) }
+    jade.Container.full(config, jade.Door { listen: std.sys.SocketAddr.localhost(p.to_u16()), mobile: true })
 }
 
 priv fn give_up(c: jade.Container, why: str) needs { std.Log } {

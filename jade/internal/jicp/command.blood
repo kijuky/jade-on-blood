@@ -35,6 +35,8 @@ pub enum Param {
     Flag(bool),
     Int(i32),
     Id(jade.acl.Aid),
+    /// 通信では使わない。コンテナーの中での受け渡しのためのもの。
+    Bytes(Vec<u8>),
 }
 
 @derive(std.Eq)
@@ -79,6 +81,7 @@ priv fn put_param(mut out: std.bytes.Bytes, p: Param) fails { jade.acl.Bad } {
             out.push_byte(6)
             put_aid(a, mut out)?
         },
+        .Bytes(_) => fail jade.acl.Bad { what: "bytes cannot be sent to a BackEnd" },
     }
 }
 

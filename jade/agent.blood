@@ -68,12 +68,15 @@ pub fn Container.deregister(c: Container, move a: Agent) {
 }
 
 /// メインコンテナーに、はじめから名簿にいる`name`の受け口を作る。
-fn Container.appoint(c: Container, name: str) -> Agent {
+fn Container.appoint(c: Container, name: str) -> Agent { c.seat(name, true) }
+
+/// 相手に知らせずに、受け口だけを作る。`born`は、もう登録されているか。
+fn Container.seat(c: Container, name: str, born: bool) -> Agent {
     let inbox = std.sync.Channel.new<jade.acl.Message>(0)
     let gate = jade.internal.Gate.new()
     let sink = inbox.sink()
     let other = gate.share()
-    c.inboxes.with { mut all => all.push_linear(Inbox { name: name.clone(), sink: move sink, born: true, topics: [], standing: [], gate: move other, suspended: false }) }
+    c.inboxes.with { mut all => all.push_linear(Inbox { name: name.clone(), sink: move sink, born, topics: [], standing: [], gate: move other, suspended: false }) }
     Agent { aid: jade.acl.Aid.of("$name@${c.platform()}"), inbox: move inbox, aside: [], gate: move gate, taps: move taps(c) }
 }
 

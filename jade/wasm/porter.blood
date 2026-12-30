@@ -1,0 +1,181 @@
+/// 同じプラットフォームのほかのコンテナーとの、エージェントの受け渡し。
+namespace jade.wasm
+
+/// 移動先にモジュールがないときの語。送り直すと、受け入れられる。
+priv const NEEDED: str = "needed"
+/// 依頼を待つ間に、遅れているものを確かめる間隔。
+priv const GLANCE_MS: u64 = 1000
+
+/// 運んだ結果。
+enum Outcome { Shipped { to: str }, Stranded { reason: str } }
+
+/// `agent`を、ほかのコンテナーへ運ぶ。
+fn Host.ship(h: Host, c: jade.Container, agent: jade.Agent, luggage: Luggage, goal: Goal) -> Outcome {
+    try {
+        let to = match goal { .Container(x) => x.clone(), .Dock(d) => c.locate(d)? }
+        if to == "" { return .Stranded { reason: UNREACHABLE.clone() } }
+        c.carry(agent, to, luggage.pack(.None)) catch {
+            jade.Refused { message, .. } if message == NEEDED => c.carry(agent, to, luggage.pack(h.bytes_of(luggage.proposal.kind.sha256)))?,
+            _ => ?,
+        }
+        .Shipped { to }
+    } catch {
+        jade.Refused { message, .. } => .Stranded { reason: reason_in(message) },
+        jade.acl.Bad { .. } | jade.Disconnected {} => .Stranded { reason: UNREACHABLE.clone() },
+    }
+}
+
+/// モジュールに伝わる、決まった語にする。
+priv fn reason_in(text: str) -> str {
+    for r in [NOT_ALLOWED, UNSUPPORTED, NOT_PERMITTED, TOO_LARGE, BUSY, ALREADY_PRESENT, BAD_CODE, BAD_DATA] { if text == r { return r.clone() } }
+    UNREACHABLE.clone()
+}
+
+/// 移り終えたので、残っていたメッセージを渡し、ここにあるものを片づける。
+fn Host.see_off(h: Host, c: jade.Container, move agent: jade.Agent, soul: Soul, to: str) needs { jade.wasm.engine.Engine, std.Log } {
+    let name = agent.aid.name.clone()
+    let held: Vec<jade.acl.Message> = []
+    if soul is .Resident(was) {
+        let r = was.clone()
+        while r.held.pop_front() is .Some(m) { held.push(m) }
+        r.close(h)
+    }
+    let given: Option<()> = try c.hand_over(move agent, to, held)
+    if given is .Some(_) { std.Log.info("$name has moved to $to") } else { std.Log.warn("$name has moved to $to, but cannot be started there") }
+}
+
+fn Host.twin(h: Host, c: jade.Container, agent: jade.Agent, luggage: Luggage, to: str, twin: str) needs { std.Log } {
+    try {
+        c.duplicate(agent, to, luggage.pack(.None), twin) catch {
+            jade.Refused { message, .. } if message == NEEDED => c.duplicate(agent, to, luggage.pack(h.bytes_of(luggage.proposal.kind.sha256)), twin)?,
+            _ => ?,
+        }
+    } catch {
+        jade.Refused { message, .. } => std.Log.warn("cannot clone ${agent.aid.name}: $message"),
+        jade.Disconnected {} | jade.acl.Bad { .. } => std.Log.warn("cannot clone ${agent.aid.name}"),
+    }
+}
+
+// 頼まれる側 ----------------------------------------------------------------------------------------
+
+/// 移ってくる途中のもの。`until`は、単調な時計のナノ秒。
+priv linear struct Landing { birth: Birth, until: u64 }
+
+/// ほかのコンテナーからの依頼に、接続が終わるまで応える。
+fn Host.serve_travels(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.Log } {
+    let landings = Vec.new_linear<Landing>()
+    defer Vec.drain_with(move landings) { move l => h.turn_back(c, move l) }
+    loop {
+        let next = c.next_travel(GLANCE_MS) catch { jade.Disconnected {} => break }
+        if move next is .Some(t) { h.serve_travel(c, move t, mut landings) }
+        h.chase(c, mut landings)
+    }
+}
+
+priv fn Host.serve_travel(h: Host, c: jade.Container, move t: jade.Travel, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let request = t.request.clone()
+    let refusal: Option<str> = match request {
+        .Leave { name, to, twin } => h.dismiss(c, name, to, twin),
+        .Arrive { name, data, copy } => match try h.receive(c, name, data, copy) {
+            .Ok(birth) => {
+                if copy { h.bear(c, move birth) } else { landings.push_linear(move Landing { birth: move birth, until: std.sys.Clock.now() + h.limits.answer_ms * 1_000_000 }) }
+                .None
+            },
+            .Err(e) => .Some(e.what),
+        },
+        .Settled { name, done, held } => {
+            let at = landings.find_index({ l => std.text.eq_ignore_ascii_case(l.birth.agent.aid.local_name(), name) })
+            let found = if at is .Some(i) { Vec.try_remove(mut landings, i) } else { Option<Landing>.None }
+            match move found {
+                .Some(l) => {
+                    if done { h.touch_down(c, move l, held) } else { h.turn_back(c, move l) }
+                    .None
+                },
+                .None => .Some("no such agent"),
+            }
+        },
+    }
+    if refusal is .Some(why) { jade.Travel.refuse(move t, why) } else { jade.Travel.accept(move t) }
+}
+
+/// ここにいるエージェントに、移るように伝える。動いている途中かもしれないので、メッセージと同じ順番で届ける。
+priv fn Host.dismiss(h: Host, c: jade.Container, name: str, to: str, twin: str) -> Option<str> needs { std.sys.Random } {
+    let ticket: Option<str> = try fresh_id()
+    let .Some(ticket) = ticket else { return .Some("no randomness") }
+    h.place_order(Order { ticket: ticket.clone(), to: to.clone(), twin: twin.clone() })
+    if h.has(name) && c.nudge(name, Handoff.Depart.to(jade.acl.Aid.of(name), ticket)) { return .None }
+    let _ = h.take_order(ticket)
+    .Some("no such agent")
+}
+
+/// 移ってきた`name`を、動かさずに作る。失敗は、相手に返す理由の語。
+priv fn Host.receive(h: Host, c: jade.Container, name: str, bytes: Vec<u8>, copy: bool) -> Birth needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
+    let .Some((luggage, code)) = unpack(bytes) else { fail jade.wasm.engine.Broken { what: UNSUPPORTED.clone() } }
+    let p = luggage.proposal
+    // クローンは、別のエージェント。
+    if copy { p.identity = fresh_id()? }
+    let permissions = h.vet(jade.acl.Aid.of("$name@${c.platform()}"), p, 0)?
+    if luggage.data.len() > h.limits.data { fail jade.wasm.engine.Broken { what: TOO_LARGE.clone() } }
+    if code is .None && h.bytes_of(p.kind.sha256) is .None { fail jade.wasm.engine.Broken { what: NEEDED.clone() } }
+    let agent = seat(c, name, copy)?
+    let own = jade.acl.Aid { name: agent.aid.name.clone(), addresses: c.addresses() }
+    let meters = Meters {}
+    let (guest, first) = h.revive(p.kind, h.reach(own, permissions), code, luggage.data, mut meters) catch { e => {
+        if copy { c.deregister(move agent) } else { c.forgo(move agent) }
+        fail e
+    } }
+    h.mark(p.identity, name, false)
+    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Landed { guest, first }, held: std.VecDeque.new(), visits: if copy { [] } else { luggage.visits.clone() }, meters }
+    Birth { agent: move agent, soul: .Resident(resident), arguments: "" }
+}
+
+priv fn seat(c: jade.Container, name: str, copy: bool) -> jade.Agent fails { jade.wasm.engine.Broken } {
+    try { if copy { c.register(name)? } else { c.expect(name)? } } catch {
+        jade.Refused { .. } => fail jade.wasm.engine.Broken { what: ALREADY_PRESENT.clone() },
+        jade.Disconnected {} | jade.acl.Bad { .. } => fail jade.wasm.engine.Broken { what: UNREACHABLE.clone() },
+    }
+}
+
+/// 居場所が書き換わったので、動かし始める。
+priv fn Host.touch_down(h: Host, c: jade.Container, move l: Landing, held: Vec<jade.acl.Message>) needs { jade.wasm.engine.Engine } {
+    let Landing { birth, .. } = move l
+    let Birth { agent, soul, arguments } = move birth
+    if soul is .Resident(was) {
+        let r = was.clone()
+        for m in held { r.held.push_back(m.clone()) }
+        soul = .Resident(r)
+    }
+    // 知らせられなければ、接続が戻ったときに登録し直す。
+    c.welcome(agent) ?? ()
+    h.bear(c, move Birth { agent: move agent, soul, arguments })
+}
+
+/// 中止された移動を片づける。
+priv fn Host.turn_back(h: Host, c: jade.Container, move l: Landing) needs { jade.wasm.engine.Engine } {
+    let Landing { birth, .. } = move l
+    let Birth { agent, soul, .. } = move birth
+    if soul is .Resident(r) { r.close(h) }
+    c.forgo(move agent)
+}
+
+/// 移動元が、結果を知らせないまま落ちたものを、居場所から決める。
+priv fn Host.chase(h: Host, c: jade.Container, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.Log } {
+    let now = std.sys.Clock.now()
+    while landings.find_index({ l => l.until <= now }) is .Some(at) {
+        let .Some(l) = Vec.try_remove(mut landings, at) else { return }
+        let name = l.birth.agent.aid.local_name()
+        let place: Option<bool> = try { c.locate(name)? == c.name()? }
+        match place {
+            .Some(true) => {
+                std.Log.warn("$name was moved here, but its old container is gone")
+                h.touch_down(c, move l, [])
+            },
+            .Some(false) => h.turn_back(c, move l),
+            // メインコンテナーがいない間は、決めない。
+            .None => {
+                l.until = now + h.limits.answer_ms * 1_000_000
+                landings.push_linear(move l)
+            },
+        }
+    }
+}

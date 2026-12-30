@@ -17,6 +17,8 @@ pub struct Platform {
     /// ほかのプラットフォームとの口。省くと、参加したコンテナーに口があれば、それを使う。
     pub http: Option<Http> = .None
     pub iiop: Option<Iiop> = .None
+    /// ほかのコンテナーとの間の、エージェントの移動に応えるか。[[Door]]の`mobile`と同じ。
+    pub mobile: bool = false
     /// ほかのコンテナーへのコマンドを、縮むなら圧縮する。[[Door]]の`compress`と同じ。
     pub compress: bool = false
     /// 1つの返事を待つ長さ。
@@ -39,6 +41,6 @@ pub fn Container.main(p: Platform) -> Container {
     let host = host_of(p.host, p.listen)
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
     let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
-    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop), realm: p.realm.clone() }
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop), realm: p.realm.clone(), mobile: p.mobile }
     assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

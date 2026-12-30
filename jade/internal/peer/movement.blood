@@ -1,6 +1,6 @@
 /// JADEのコンテナーどうしの、エージェントの移動と複製に立ち会う。
 ///
-/// 運ぶのはJavaのクラスなので、送り出すのも受け入れるのも、JADEのコンテナーだけ。メインコンテナーは、居場所を書き換える。
+/// メインコンテナーは、居場所を書き換える。運ぶ中身は見ない。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.mobility.AgentMobilityService).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -14,7 +14,7 @@ fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jad
             if m.resident(name) is .None { return .Some(not_found(name)?) }
             let to = place_at(o, 2)
             // 元と先の両方が、まだ答えることを確かめる。
-            let ready = m.is_ready(place) && m.is_ready(to)
+            let ready = m.may_rehouse(name, to) && m.is_ready(place) && m.is_ready(to)
             let moved = false
             if ready {
                 m.announce { mut s =>

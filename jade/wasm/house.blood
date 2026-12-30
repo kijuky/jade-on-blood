@@ -26,10 +26,13 @@ pub fn Host.open_dock(h: Host, c: jade.Container, name: str) needs { jade.wasm.e
 
 /// 起動したものと、移動してきたもの、AMSから頼まれたものを動かす。接続が終わると戻る。
 ///
+/// 同じプラットフォームのほかのコンテナーとの間で移動させるには、`c`を、`mobile`を`true`にして作る。
+///
 /// AMSから頼まれたエージェントは、すべてこれが受け取る。WASMのほかの種類も作るなら、コンテナーを分けること。
 pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     scope {
         let midwife = fork { h.adopt_all(c) }
+        let porter = fork { h.serve_travels(c) }
         let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
             h.knocks.recv() catch { std.sync.ChannelClosed {} => break }
@@ -38,6 +41,7 @@ pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std
         }
         Vec.drain_with(move lives) { move t => std.tasks.Task.join_ok(move t) }
         std.tasks.Task.join_ok(move midwife)
+        std.tasks.Task.join_ok(move porter)
     }
 }
 

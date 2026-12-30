@@ -2,24 +2,30 @@
 namespace jade.wasm
 
 fn Resident.leave(mut r: Resident, h: Host, guest: Guest, dock: jade.acl.Aid, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let there = key(platform_of(dock))
+    if there == "" || there == key(platform_of(r.own)) { return r.pack(h, guest, .Dock(dock.local_name()), mut out) }
     let (data, conversation) = prepare(guest) catch {
         jade.wasm.engine.Broken { what } => {
             r.stepped(h, std.Result.Err { error: jade.wasm.engine.Broken { what: "cannot leave: $what" } }, mut out)
             return
         },
     }
-    let request = Handoff.Move(Proposal {
+    let request = Handoff.Move(r.proposal(h, data.len()))
+    out.push(.Send(request.to(dock, conversation)))
+    out.push(.WakeAfter(h.limits.answer_ms))
+    r.phase = .Asking { guest: guest.clone(), trip: Trip { conversation, dock: dock.clone(), data } }
+}
+
+fn Resident.proposal(r: Resident, h: Host, data_size: u64) -> Proposal {
+    Proposal {
         name: r.own.local_name(),
         identity: r.identity.clone(),
         kind: r.kind.clone(),
         needs: r.needs.clone(),
         abi: ABI.clone(),
         code_size: (h.bytes_of(r.kind.sha256) ?? []).len(),
-        data_size: data.len(),
-    })
-    out.push(.Send(request.to(dock, conversation)))
-    out.push(.WakeAfter(h.limits.answer_ms))
-    r.phase = .Asking { guest: guest.clone(), trip: Trip { conversation, dock: dock.clone(), data } }
+        data_size,
+    }
 }
 
 priv fn prepare(guest: Guest) -> (Vec<u8>, str) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } { (guest.save()?, fresh_id()?) }
@@ -56,7 +62,11 @@ fn forward(m: jade.acl.Message, away: Away) -> Effect { .Send(Handoff.Forwarded(
 /// 移動をやめて、ここで続ける。モジュールには、最初に理由を知らせる。
 fn Resident.stay(mut r: Resident, h: Host, guest: Guest, trip: Trip, reason: str, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     out.push(.Send(Handoff.Cancelled.to(trip.dock, trip.conversation)))
-    let notice = Handoff.Failed { reason: reason.clone() }.to(r.own, trip.conversation)
+    r.go_on(h, guest, trip.conversation, reason, mut out)
+}
+
+fn Resident.go_on(mut r: Resident, h: Host, guest: Guest, conversation: str, reason: str, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let notice = Handoff.Failed { reason: reason.clone() }.to(r.own, conversation)
     notice.sender = .Some(r.own.clone())
     r.phase = .Running { guest: guest.clone() }
     r.stepped(h, try guest.receive(notice, mut r.meters), mut out)

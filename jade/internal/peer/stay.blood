@@ -19,6 +19,8 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         m.news.close()
         m.sights.close()
         m.happenings.close()
+        m.travels.close()
+        while m.travels.try_recv() is .Ok(t) { drop_travel(move t) }
         m.bells.close()
         m.shut_doors.close()
         m.doors.close()
@@ -171,6 +173,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     }
     let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }, .Service { name: NOTIFICATION }]
     if m.settings.link.services.len() > 0 { services.push(.Service { name: TOPICS }) }
+    if m.settings.mobile { services.push(.Service { name: MOBILITY }) }
     let given = m.manage(ADD_NODE, [m.applicant(m.portrait(name)), .Many(services), .Flag(false)])?
     let .Text(actual) = given else { fail jade.acl.Bad { what: "no container name" } }
     m.move_in(actual)?

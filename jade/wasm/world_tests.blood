@@ -59,7 +59,14 @@ fn World.perform(mut w: World, h: Hosts, who: jade.acl.Aid, asked: Vec<Effect>) 
                 w.sites[at].residents.push(r)
                 w.perform(h, resident.own, more)
             },
-            .Log(_) => {},
+            // ここには、同じプラットフォームのほかのコンテナーがない。
+            .Carry { .. } => {
+                let at = w.site(who)
+                let more: Vec<Effect> = []
+                for r in mut w.sites[at].residents { if r.own.name == who.name { more = r.strand(h.at(at), ALREADY_PRESENT) } }
+                w.perform(h, who, more)
+            },
+            .Log(_) | .Duplicate { .. } => {},
             .Stop => {
                 let at = w.site(who)
                 for r in w.sites[at].residents { if r.own.name == who.name { r.close(h.at(at)) } }

@@ -1,0 +1,100 @@
+/// 同じプラットフォームのほかのコンテナーへの、エージェントの移動とクローン。
+///
+/// 運ぶのは、エージェントを動かす側が決めたバイト列。[[jade.wasm]]が、WebAssemblyのエージェントを運ぶのに使う。Javaのエージェントは
+/// 運べない。[[Container.main]]と[[Container.full]]だけで使える。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.mobility.AgentMobilityService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// ほかのコンテナーからの依頼。
+pub enum Request {
+    /// `name`を`to`のコンテナーへ移す。`twin`が空でなければ、移さずに、その名前のクローンを作る。始めたら、済むのを待たずに応えてよい。
+    Leave { name: str, to: str, twin: str },
+    /// `data`から`name`を作る。`copy`なら、[[Container.register]]してすぐに動かす。移動なら、[[Container.expect]]で席だけを作り、
+    /// `Settled`が届いてから動かす。
+    Arrive { name: str, data: Vec<u8>, copy: bool },
+    /// 移動が済んだか、中止された。`held`は、移る前に届いていたメッセージで、新しく届くものより先に渡す。
+    Settled { name: str, done: bool, held: Vec<jade.acl.Message> },
+}
+
+/// 応えるまで、相手は待っている。
+pub linear struct Travel { pub request: Request, priv inner: jade.internal.peer.Travel }
+
+pub fn Travel.accept(move t: Travel) {
+    let Travel { inner, .. } = move t
+    jade.internal.peer.Travel.answer(move inner, "")
+}
+
+/// `reason`は、相手のエージェントに伝わる語。空にはしない。
+pub fn Travel.refuse(move t: Travel, reason: str) {
+    let Travel { inner, .. } = move t
+    jade.internal.peer.Travel.answer(move inner, reason)
+}
+
+/// 次の依頼を、長くても`wait_ms`だけ待つ。[[Door]]か[[Platform]]の`mobile`を`true`にしたコンテナーだけに来る。
+pub fn Container.next_travel(c: Container, wait_ms: u64) -> Option<Travel> fails { Disconnected } {
+    if !c.line.is_full() { fail Disconnected {} }
+    let next = c.line.full[0].next_travel(wait_ms) catch { jade.internal.jicp.Closed {} => fail Disconnected {} }
+    let .Some(inner) = move next else { return .None }
+    let request: Request = match inner.passage {
+        .Leave { name, to, twin } => .Leave { name: name.clone(), to: to.clone(), twin: twin.clone() },
+        .Arrive { name, data, copy } => .Arrive { name: name.clone(), data: data.clone(), copy },
+        .Settled { name, done, held } => .Settled { name: name.clone(), done, held: held.clone() },
+    }
+    .Some(move Travel { request, inner: move inner })
+}
+
+/// 移動してくる`name`の席を作る。メインコンテナーには登録しない。
+pub fn Container.expect(c: Container, name: str) -> Agent fails { Refused } {
+    if c.inboxes.with({ mut all => all.any({ i => i.name == name }) }) { fail Refused { class: "jade.core.NameClashException", message: name.clone() } }
+    c.seat(name, false)
+}
+
+/// 移動が済んだので、ここのエージェントとして扱う。
+pub fn Container.welcome(c: Container, a: Agent) fails { Disconnected, Refused, jade.acl.Bad } {
+    let name = a.aid.local_name()
+    c.inboxes.with { mut all => for i in mut all { if i.name == name { i.born = true } } }
+    let _ = call(c, jade.internal.jicp.Command { code: jade.internal.peer.LANDED, params: [.Text(name)] })?
+}
+
+/// 移動が中止されたので、席を片づける。
+pub fn Container.forgo(c: Container, move a: Agent) {
+    let _ = expel(c, a.aid.local_name())
+    release_agent(move a)
+}
+
+/// このコンテナーの、メインコンテナーから見た名前。つながるまで待つ。分割コンテナーでは空。
+pub fn Container.name(c: Container) -> str fails { Disconnected } {
+    c.line.wait() catch { jade.internal.jicp.Closed {} => fail Disconnected {} }
+    if c.line.is_full() { c.line.full[0].name() } else { "" }
+}
+
+/// `name`のいるコンテナーの名前。いなければ空。
+pub fn Container.locate(c: Container, name: str) -> str fails { Disconnected, Refused, jade.acl.Bad } { jade.internal.jicp.text_at(c.travel(jade.internal.peer.LOCATE, [.Text(name.clone())])?, 0) }
+
+/// `a`を、`to`のコンテナーへ移す。戻ったら、[[Container.hand_over]]で、残りを渡して終える。失敗したら、`a`はここで続く。
+pub fn Container.carry(c: Container, a: Agent, to: str, data: Vec<u8>) fails { Disconnected, Refused, jade.acl.Bad } { let _ = c.travel(jade.internal.peer.CARRY, [.Text(a.aid.local_name()), .Text(to.clone()), .Bytes(data.clone()), .Text("")])? }
+
+/// `a`のクローンを、`twin`の名前で、`to`のコンテナーに作る。
+pub fn Container.duplicate(c: Container, a: Agent, to: str, data: Vec<u8>, twin: str) fails { Disconnected, Refused, jade.acl.Bad } { let _ = c.travel(jade.internal.peer.CARRY, [.Text(a.aid.local_name()), .Text(to.clone()), .Bytes(data.clone()), .Text(twin.clone())])? }
+
+/// 移り終えた`a`を片づけ、`held`と、まだ受け取っていないメッセージを、`to`へ順に渡す。
+pub fn Container.hand_over(c: Container, move a: Agent, to: str, held: Vec<jade.acl.Message>) fails { Disconnected, Refused, jade.acl.Bad } {
+    let params: Vec<jade.internal.jicp.Param> = [.Text(a.aid.local_name()), .Text(to.clone())]
+    let _ = expel(c, a.aid.local_name())
+    for m in held { params.push(.Acl(m.clone())) }
+    for m in a.aside { params.push(.Acl(m.clone())) }
+    while a.inbox.try_recv() is .Ok(m) { params.push(.Acl(m)) }
+    release_agent(move a)
+    let _ = c.travel(jade.internal.peer.HAND_OVER, params)?
+}
+
+/// ここにいる`name`に、AMSを通さずに`m`を渡す。いなければ`false`。
+pub fn Container.nudge(c: Container, name: str, m: jade.acl.Message) -> bool { deliver(c, name, m) }
+
+priv fn Container.travel(c: Container, code: u8, params: Vec<jade.internal.jicp.Param>) -> Vec<jade.internal.jicp.Param> fails { Disconnected, Refused, jade.acl.Bad } {
+    if !c.line.is_full() { fail Refused { class: "jade.core.ServiceException", message: "unsupported" } }
+    call(c, jade.internal.jicp.Command { code, params: params.clone() })?
+}

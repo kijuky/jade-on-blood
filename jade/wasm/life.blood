@@ -2,21 +2,31 @@
 namespace jade.wasm
 
 /// エージェントが頼んだことを行う間の、今の様子。
-@derive(Copy)
 priv struct Course {
     /// 起こす時刻。
     wake: Option<u64> = .None
     stopped: bool = false
+    /// 移そうとしているもの。
+    load: Option<(Luggage, Goal)> = .None
 }
 
 /// 次に渡されたエージェントを、終わるまで動かす。
 fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.Log } {
     let Birth { agent, soul, arguments } = h.births.recv() catch { std.sync.ChannelClosed {} => return }
     let course = Course {}
-    let first = soul.begin(h, arguments)
-    h.perform(c, agent, first, mut course)
-    while !course.stopped {
-        let asked: Vec<Effect> = match next(mut agent, course) {
+    let asked = soul.begin(h, arguments)
+    loop {
+        h.perform(c, agent, asked, mut course)
+        if course.stopped { break }
+        if course.load.clone() is .Some((luggage, goal)) {
+            course.load = .None
+            match h.ship(c, agent, luggage, goal) {
+                .Shipped { to } => return h.see_off(c, move agent, soul, to),
+                .Stranded { reason } => asked = soul.strand(h, reason),
+            }
+            continue
+        }
+        asked = match next(mut agent, course) {
             .Message(m) => soul.receive(h, m),
             .Wake => {
                 course.wake = .None
@@ -24,7 +34,6 @@ fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sy
             },
             .Closed => break,
         }
-        h.perform(c, agent, asked, mut course)
     }
     if soul is .Resident(r) { r.close(h) }
     c.deregister(move agent)
@@ -32,7 +41,7 @@ fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sy
 
 priv fn Soul.begin(mut s: Soul, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     let .Resident(r) = s.clone() else { return [] }
-    let asked = if r.phase is .Waiting { .. } { r.wake(h) } else { r.begin(h, arguments) }
+    let asked = match r.phase { .Waiting { .. } => r.wake(h), .Landed { .. } => r.land(h), _ => r.begin(h, arguments) }
     s = .Resident(r)
     asked
 }
@@ -57,6 +66,13 @@ priv fn Soul.receive(mut s: Soul, h: Host, m: jade.acl.Message) -> Vec<Effect> n
 priv fn Soul.wake(mut s: Soul, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     let .Resident(r) = s.clone() else { return [] }
     let asked = r.wake(h)
+    s = .Resident(r)
+    asked
+}
+
+priv fn Soul.strand(mut s: Soul, h: Host, reason: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let .Resident(r) = s.clone() else { return [] }
+    let asked = r.strand(h, reason)
     s = .Resident(r)
     asked
 }
@@ -88,6 +104,8 @@ priv fn Host.perform(h: Host, c: jade.Container, agent: jade.Agent, asked: Vec<E
             },
             .WakeAfter(ms) => course.wake = .Some(std.sys.Clock.now() + ms * 1_000_000),
             .Spawn { resident, refusal } => h.settle_in(c, agent, resident, refusal),
+            .Carry { luggage, to } => course.load = .Some((luggage.clone(), to.clone())),
+            .Duplicate { luggage, to, twin } => h.twin(c, agent, luggage, to, twin),
             .Log(text) => std.Log.info(text),
             .Stop => course.stopped = true,
         }

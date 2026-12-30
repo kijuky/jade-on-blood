@@ -42,6 +42,7 @@ fn Member.perform(m: Member, command: jade.internal.jicp.Command, seat: u32) -> 
                 let done: Vec<str> = if command.params.len() > 2 && command.params[2] is .Texts(xs) { xs.clone() } else { [] }
                 if command.params[0] is .Acl(x) { m.send(x, done) }
             },
+            CARRY | HAND_OVER | LOCATE | LANDED => return m.move_agents(command)?,
             _ => return jade.internal.jicp.failed("jade.core.ServiceException", "not supported by a full container"),
         }
         jade.internal.jicp.ok()

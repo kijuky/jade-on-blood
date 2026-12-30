@@ -7,7 +7,11 @@ import java.nio.file.Files
 /** JADE の起動の引数です。 */
 object JadeOptions {
   private val services =
-    "jade.core.event.NotificationService;jade.core.messaging.TopicManagementService"
+    Seq(
+      "jade.core.event.NotificationService",
+      "jade.core.messaging.TopicManagementService",
+      "jade.core.mobility.AgentMobilityService"
+    ).mkString(";")
 
   /** `BEManagementService` の引数です。`needsVisitor` なら、TLS で待ち受けて、相手の証明書を求めます。 */
   def restful(port: Int, needsVisitor: Boolean): Seq[String] = {
@@ -51,7 +55,7 @@ object JadeOptions {
     Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
       Seq("-local-host", "127.0.0.1", "-services") ++
       Seq(
-        (services +: badge.map(_ => classOf[BadgeService].getName).toSeq :+
-          "jade.core.mobility.AgentMobilityService").mkString(";")
+        (services +: badge.map(_ => classOf[BadgeService].getName).toSeq)
+          .mkString(";")
       ) ++ badge.toSeq.flatMap(Seq("-owner", _))
 }

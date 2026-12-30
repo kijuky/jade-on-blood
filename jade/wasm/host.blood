@@ -26,6 +26,9 @@ pub struct Limits {
     pub forwarding_ms: u64 = 600_000
 }
 
+/// AMSから頼まれた、エージェントの移動。`twin`が空でなければ、クローンを作る。
+struct Order { ticket: str, to: str, twin: str }
+
 /// 居るエージェント。`away`なら、本人は移動していて、転送だけをしている。
 priv struct Presence { identity: str, name: str, away: bool }
 
@@ -37,6 +40,7 @@ priv struct Books {
     /// 戻ってきて、転送係に渡されるのを待つもの。
     returning: Vec<Arrival> = []
     places: Vec<Place> = []
+    orders: Vec<Order> = []
 }
 
 /// 使い終えたら[[Host.close]]する。
@@ -49,7 +53,7 @@ pub struct Host {
     priv knocks: std.sync.Channel<()>
 }
 
-/// `admission`に合うものだけを受け入れる。空なら、すべて断る。`codes`は、前もって持っておくモジュール。種類の名前で
+/// `admission`に合うものだけを受け入れる。空なら、すべて断る。同じプラットフォームのほかのコンテナーから来るものも同じ。`codes`は、前もって持っておくモジュール。種類の名前で
 /// 起動でき、移動のときには送ってもらわない。
 pub fn Host.new(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host {
     Host { limits: limits.clone(), admission: admission.clone(), books: Mutex.new(Books { codes: codes.clone() }), births: std.sync.Channel.new<Birth>(0), knocks: std.sync.Channel.new<()>(0) }
@@ -123,6 +127,18 @@ fn Host.take(h: Host, conversation: str) -> Option<Arrival> {
     h.books.with { mut b =>
         let .Some(at) = b.returning.find_index({ a => a.conversation == conversation }) else { return .None }
         Vec.try_remove(mut b.returning, at)
+    }
+}
+
+/// 名前が`name`の、動いているエージェントがいるか。
+fn Host.has(h: Host, name: str) -> bool { h.books.with { mut b => b.present.any({ p => !p.away && std.text.eq_ignore_ascii_case(p.name, name) }) } }
+
+fn Host.place_order(h: Host, o: Order) { h.books.with { mut b => b.orders.push(o.clone()) } }
+
+fn Host.take_order(h: Host, ticket: str) -> Option<Order> {
+    h.books.with { mut b =>
+        let .Some(at) = b.orders.find_index({ o => o.ticket == ticket }) else { return .None }
+        Vec.try_remove(mut b.orders, at)
     }
 }
 

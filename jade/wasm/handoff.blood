@@ -32,6 +32,8 @@ enum Handoff {
     Forwarded(jade.acl.Message),
     /// 受け入れ係が、同じプラットフォームに残る転送係に、戻ってきたことを知らせる。通信では使わない。
     Returned,
+    /// 同じコンテナーのホストが、エージェントに、[[Host.orders]]のとおりに移るよう伝える。通信では使わない。
+    Depart,
 }
 
 const NOT_ALLOWED: str = "not-allowed"
@@ -60,7 +62,7 @@ fn Handoff.to(h: Handoff, receiver: jade.acl.Aid, conversation: str) -> jade.acl
 
 priv fn Handoff.performative(h: Handoff) -> jade.acl.Performative {
     match h {
-        .Move(_) | .Create { .. } | .Transfer | .Returned => .Request,
+        .Move(_) | .Create { .. } | .Transfer | .Returned | .Depart => .Request,
         .Agreed { .. } => .Agree,
         .Created | .Transferred => .Inform,
         .Cancelled => .Cancel,
@@ -70,7 +72,7 @@ priv fn Handoff.performative(h: Handoff) -> jade.acl.Performative {
     }
 }
 
-priv fn Handoff.write(h: Handoff) -> str {
+fn Handoff.write(h: Handoff) -> str {
     match h {
         .Move(p) => {
             let f = jade.internal.sl.frame("move")
@@ -95,6 +97,7 @@ priv fn Handoff.write(h: Handoff) -> str {
         .Transferred => "(transferred)",
         .Cancelled => "(move)",
         .Returned => "(returned)",
+        .Depart => "(depart)",
         .Refused { reason } | .Failed { reason } => "(reason $reason)",
         // 途中のMTPが文字を変えることがあるので、ASCIIだけで運ぶ。
         .Forwarded(m) => {
@@ -135,6 +138,7 @@ fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
             "create" => creation(t),
             "transfer" => .Some(.Transfer),
             "returned" => .Some(.Returned),
+            "depart" => .Some(.Depart),
             _ => .None,
         },
         .Agree => if head == "move" { .Some(.Agreed { needed: t.field("code").text() != "held" }) } else { .None },
@@ -145,7 +149,7 @@ fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
     }
 }
 
-priv fn proposal(t: jade.internal.sl.Term) -> Option<Handoff> {
+fn proposal(t: jade.internal.sl.Term) -> Option<Handoff> {
     let (name, identity) = (t.field("name").text(), t.field("identity").text())
     let (.Ok(kind), .Some(needs)) = (try Kind.read(t.field("kind").text()), needs_in(t.field("needs"))) else { return .None }
     let code_size: Option<u64> = try std.text.parse_u64(t.field("code-size").text())

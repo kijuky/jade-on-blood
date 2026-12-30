@@ -40,6 +40,9 @@ trait JadeTalker extends AutoCloseable {
     })
   }
 
+  /** このコンテナーが参加している、プラットフォームの名前です。 */
+  def platform: String = container.getPlatformName
+
   /** この JVM で作ったエージェントを動かします。 */
   def host(name: String, agent: Agent): Unit =
     container.acceptNewAgent(name, agent).start()

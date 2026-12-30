@@ -1,0 +1,164 @@
+/// 同じプラットフォームのコンテナーの間の、エージェントの移動と複製。
+///
+/// 手順は、JADEの`AgentMobilityService`と同じ。移動先に動かさずに作り、メインコンテナーに居場所を書き換えてもらってから、溜まった
+/// メッセージを渡して動かす。運ぶ中身はJavaのクラスではないので、行き来できるのは、同じものを読めるコンテナーの間だけ。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.mobility.AgentMobilityService, AgentMobilityProxy).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 自分のコンテナーからの頼み。移動先へ運ぶ、移ったあとを任せる、居場所を尋ねる、移ってきたものを加える。
+pub const CARRY: u8 = 242
+pub const HAND_OVER: u8 = 243
+pub const LOCATE: u8 = 244
+pub const LANDED: u8 = 245
+
+/// 居場所の書き換えがどうなったか分からないときに、尋ね直す回数と間隔。
+priv const TRIES: u64 = 10
+priv const TRY_MS: i64 = 500
+
+/// ほかのコンテナーからの、移動の頼み。
+@derive(std.Eq)
+pub enum Passage {
+    /// `name`を、`to`のコンテナーへ移す。`twin`が空でなければ、移さずに、その名前の複製を作る。
+    Leave { name: str, to: str, twin: str },
+    /// `name`を作る。`copy`でなければ、[[Passage.Settled]]が届くまで動かさない。
+    Arrive { name: str, data: Vec<u8>, copy: bool },
+    /// 移動が済んだか、取りやめになった。`held`は、移る前に届いていたメッセージ。
+    Settled { name: str, done: bool, held: Vec<jade.acl.Message> },
+}
+
+/// エージェントを動かす側が、[[Travel.answer]]で応える頼み。
+pub linear struct Travel { pub passage: Passage, answer: std.sync.Sink<str> }
+
+/// 空なら引き受けた。空でなければ、断るわけ。
+pub fn Travel.answer(move t: Travel, why: str) {
+    let Travel { answer, .. } = move t
+    let _ = answer.send(why.clone())
+    std.sync.Sink.release(move answer)
+}
+
+fn drop_travel(move t: Travel) {
+    let Travel { answer, .. } = move t
+    std.sync.Sink.release(move answer)
+}
+
+/// 次の移動の頼み。`wait_ms`のうちに来なければ`.None`。
+pub fn Member.next_travel(m: Member, wait_ms: u64) -> Option<Travel> fails { jade.internal.jicp.Closed } {
+    match m.travels.recv_timeout(wait_ms * 1_000_000) {
+        .Ok(t) => .Some(move t),
+        .Err(.Timeout) => .None,
+        .Err(.Closed) => fail jade.internal.jicp.Closed {},
+    }
+}
+
+/// 移動のサービスへのコマンド。
+fn Member.travel(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
+    let name = id_at(o, 0)
+    let passage: Passage = match o.name {
+        "1" if o.params.len() >= 4 && o.params[1] is .Bytes(_) => .Arrive { name, data: bytes_at(o, 1), copy: o.params[3] == .Flag(true) },
+        "3" => .Leave { name, to: place_at(o, 1), twin: "" },
+        "4" => .Leave { name, to: place_at(o, 1), twin: text_of(o.params, 2) },
+        "5" => return .Flag(m.settings.mobile),
+        "7" if o.params.len() >= 2 => .Settled { name, done: o.params[1] == .Flag(true), held: held_in(o)? },
+        _ => return unable(o)?,
+    }
+    if !m.settings.mobile { return unable(o)? }
+    let answer = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move answer)
+    match m.travels.send(move Travel { passage, answer: answer.sink() }) {
+        .Ok(_) => (),
+        .Err(e) => match move e { .Full { item } | .Closed { item } => drop_travel(move item) },
+    }
+    let why = answer.recv() catch { std.sync.ChannelClosed {} => "shutting down" }
+    if why == "" { .Null } else { not_found(why)? }
+}
+
+priv fn bytes_at(o: Order, i: u64) -> Vec<u8> { if o.params[i] is .Bytes(b) { b.clone() } else { [] } }
+
+priv fn held_in(o: Order) -> Vec<jade.acl.Message> fails { jade.acl.Bad } {
+    let out: Vec<jade.acl.Message> = []
+    if o.params.len() > 2 && o.params[2] is .Parcels(ps) { for p in ps { out.push(p.open()?) } }
+    out
+}
+
+/// 自分のコンテナーの`name`を、`to`のコンテナーへ運ぶ。`twin`が空でなければ、その名前の複製を作る。
+///
+/// 戻ったときには、居場所が書き換わっている。失敗したら、何も変わっていない。
+fn Member.carry_over(m: Member, name: str, to: str, data: Vec<u8>, twin: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let here = m.name()
+    if to == here { fail Refused { class: NAME_CLASH, message: "already-present" } }
+    let copy = twin != ""
+    let node = m.port_of(to)?
+    let who = m.aid(if copy { twin } else { name })
+    let _ = m.order(node, Order { service: MOBILITY, name: "1", params: [.Id(who.clone()), .Bytes(data.clone()), .Text(here.clone()), .Flag(copy), .Flag(copy)] })?
+    if copy { return }
+    let request = Order { service: MOBILITY, name: "6", params: [.Id(who.clone()), .Place { name: here, host: m.settings.host.clone() }, .Place { name: to.clone(), host: "" }] }
+    let moved = try { m.order_main(request)? == .Flag(true) } catch {
+        Refused { message, .. } => {
+            std.Log.warn("cannot move $name to $to: $message")
+            false
+        },
+        // 書き換わったかもしれないので、確かめる。
+        jade.wire.Broken { .. } => m.has_moved(name, to),
+        _ => ?,
+    }
+    if moved { return }
+    let undone: Option<Value> = try m.order(node, Order { service: MOBILITY, name: "7", params: [.Id(who), .Flag(false), .Parcels([])] })
+    if undone is .None { std.Log.warn("cannot tell $to that $name stays") }
+    fail Refused { class: SERVICE_EXCEPTION, message: "not-allowed" }
+}
+
+/// 移動を受け付けるコンテナーの口。
+priv fn Member.port_of(m: Member, container: str) -> Node needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    m.find(MOBILITY, container)? ?? fail Refused { class: "jade.core.NotFoundException", message: "unsupported" }
+}
+
+priv fn Member.has_moved(m: Member, name: str, to: str) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    for _i in 0..TRIES {
+        let place: Option<str> = try m.whereabouts(name)
+        if place is .Some(p) { return p == to }
+        std.tasks.sleep(std.time.millis(TRY_MS)) catch { std.tasks.Cancelled {} => return false }
+    }
+    false
+}
+
+/// `name`のいるコンテナー。いなければ空。
+fn Member.whereabouts(m: Member, name: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    let place = m.order_main(Order { service: MESSAGING, name: "3", params: [.Id(m.aid(name))] }) catch { Refused { .. } => return "", _ => ? }
+    if place is .Place { name: container, .. } { container.clone() } else { "" }
+}
+
+/// 移り終えた`name`を、`to`で動かしてもらう。
+fn Member.release_to(m: Member, name: str, to: str, held: Vec<jade.acl.Message>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    m.see { mut s => s.folk(0) { mut all => all.retain({ a => a != name }) } }
+    m.look_away(name)
+    let parcels: Vec<Parcel> = []
+    for x in held { parcels.push(wrap(x)?) }
+    let o = Order { service: MOBILITY, name: "7", params: [.Id(m.aid(name)), .Flag(true), .Parcels(parcels)] }
+    for _i in 1..TRIES {
+        try {
+            let _ = m.order(m.port_of(to)?, o)?
+            return
+        } catch { jade.wire.Broken { what } => std.Log.warn("cannot start $name on $to yet: $what"), _ => ? }
+        std.tasks.sleep(std.time.millis(TRY_MS)) catch { std.tasks.Cancelled {} => break }
+    }
+    let _ = m.order(m.port_of(to)?, o)?
+}
+
+/// [[CARRY]]から[[LANDED]]までに応える。
+fn Member.move_agents(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let (name, to) = (jade.internal.jicp.text_at(command.params, 0), jade.internal.jicp.text_at(command.params, 1))
+    match command.code {
+        CARRY => if command.params.len() > 3 && command.params[2] is .Bytes(data) { m.carry_over(name, to, data, jade.internal.jicp.text_at(command.params, 3))? },
+        HAND_OVER => {
+            let held: Vec<jade.acl.Message> = []
+            for p in command.params { if p is .Acl(x) { held.push(x.clone()) } }
+            m.release_to(name, to, held)?
+        },
+        LOCATE => return jade.internal.jicp.Command { code: jade.internal.jicp.OK, params: [.Text(m.whereabouts(name)?)] },
+        _ => m.see { mut s => s.folk(0) { mut all => if !all.any({ a => a == name }) { all.push(name.clone()) } } },
+    }
+    jade.internal.jicp.ok()
+}

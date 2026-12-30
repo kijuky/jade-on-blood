@@ -1,0 +1,97 @@
+/// 同じプラットフォームのほかのコンテナーへ運ぶ、エージェントの中身。
+///
+/// 移動先は、Bloodのコンテナーだけ。だから、会話の形ではなく、1つのバイト列にする。
+namespace jade.wasm
+
+/// この形であることを示す、先頭の語。Javaのエージェントや、新しい形のものと取り違えないため。
+priv const MARK: str = "jade-wasm-carry-1\n"
+
+struct Luggage {
+    proposal: Proposal
+    /// これまでに移ってきた会話。元の名前から転送されてくるメッセージを、移った先でも開けるように。
+    visits: Vec<Visit>
+    data: Vec<u8>
+}
+
+/// `code`は、モジュール。移動先が持っているなら要らない。
+fn Luggage.pack(l: Luggage, code: Option<Vec<u8>>) -> Vec<u8> {
+    let visits: Vec<jade.internal.sl.Term> = []
+    for v in l.visits {
+        let f = jade.internal.sl.frame("visit")
+        f.put_text("conversation", v.conversation)
+        f.put_text("from", v.from)
+        visits.push(f.term())
+    }
+    let f = jade.internal.sl.frame("visits")
+    f.put_set("all", visits)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(std.bytes.of_str(MARK))
+    for part in [std.bytes.of_str(Handoff.Move(l.proposal.clone()).write()).clone(), std.bytes.of_str(f.term().write()).clone(), l.data.clone(), code.clone() ?? []] {
+        out.push_u32_be(part.len().to_u32())
+        out.push_bytes(part)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 読めなければ`.None`。
+fn unpack(bytes: Vec<u8>) -> Option<(Luggage, Option<Vec<u8>>)> {
+    let mark = std.bytes.of_str(MARK)
+    if bytes.len() < mark.len() || bytes[..mark.len()] != mark { return .None }
+    let at = mark.len()
+    let parts: Vec<Vec<u8>> = []
+    for _i in 0..4 {
+        if at + 4 > bytes.len() { return .None }
+        let size = 0u64
+        for b in bytes[at..at + 4] { size = size * 256 + b.to_u64() }
+        at += 4
+        if at + size > bytes.len() { return .None }
+        parts.push(bytes[at..at + size].to_vec())
+        at += size
+    }
+    let (.Ok(head), .Ok(tail)) = (try jade.internal.sl.read(std.text.from_utf8_lossy(parts[0])), try jade.internal.sl.read(std.text.from_utf8_lossy(parts[1]))) else { return .None }
+    let .Some(.Move(p)) = proposal(head) else { return .None }
+    let visits: Vec<Visit> = []
+    for t in tail.field("all").items() { visits.push(Visit { conversation: t.field("conversation").text(), from: t.field("from").text() }) }
+    .Some((Luggage { proposal: p, visits, data: parts[2].clone() }, if parts[3].is_empty() { .None } else { .Some(parts[3].clone()) }))
+}
+
+// 出かける側 ----------------------------------------------------------------------------------------
+
+/// 状態を取り出し、運んでもらうように頼む。
+fn Resident.pack(mut r: Resident, h: Host, guest: Guest, to: Goal, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let data = guest.save() catch {
+        jade.wasm.engine.Broken { what } => return r.stepped(h, std.Result.Err { error: jade.wasm.engine.Broken { what: "cannot leave: $what" } }, mut out),
+    }
+    out.push(.Carry { luggage: r.luggage(h, data), to: to.clone() })
+    r.phase = .Packed { guest: guest.clone() }
+}
+
+/// AMSから頼まれたとおりに移るか、クローンを作る。
+fn Resident.obey(mut r: Resident, h: Host, guest: Guest, o: Order, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    if o.twin == "" { return r.pack(h, guest, .Container(o.to.clone()), mut out) }
+    let data = guest.save() catch {
+        jade.wasm.engine.Broken { what } => return out.push(.Log("${r.own.name}: cannot be cloned: $what")),
+    }
+    out.push(.Duplicate { luggage: r.luggage(h, data), to: o.to.clone(), twin: o.twin.clone() })
+}
+
+priv fn Resident.luggage(r: Resident, h: Host, data: Vec<u8>) -> Luggage { Luggage { proposal: r.proposal(h, data.len()), visits: r.visits.clone(), data: data.clone() } }
+
+/// 移れなかったので、ここで続ける。
+fn Resident.strand(mut r: Resident, h: Host, reason: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let out: Vec<Effect> = []
+    if r.phase.clone() is .Packed { guest } { r.go_on(h, guest, "", reason, mut out) }
+    out
+}
+
+// 移ってきた側 --------------------------------------------------------------------------------------
+
+/// 動き始める。先に、移る前に届いていたメッセージを片づける。
+fn Resident.land(mut r: Resident, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let out: Vec<Effect> = []
+    let .Landed { guest, first } = r.phase.clone() else { return out }
+    h.mark(r.identity, r.own.local_name(), false)
+    r.phase = .Running { guest: guest.clone() }
+    r.stepped(h, std.Result.Ok { value: first.clone() }, mut out)
+    out
+}

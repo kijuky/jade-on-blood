@@ -88,6 +88,18 @@ fn Member.may_settle(m: Member, name: str, container: str) -> Option<str> {
     if m.may(owner, access(.Ams, "register", [full, target("agent-owner", owner)])) { .Some(owner) } else { .None }
 }
 
+/// `name`が`container`へ移ってよいか。AMSが頼んだ移動は、頼まれたときに確かめてある。
+fn Member.may_rehouse(m: Member, name: str, container: str) -> bool {
+    if !m.has_realm() { return true }
+    let owner = m.owner_of(name)
+    let asked = m.see { mut s =>
+        let before = s.claims.len()
+        s.claims.retain({ c => c.name != name || c.container != container })
+        s.claims.len() < before
+    }
+    asked || m.may(owner, access(.Agent, "create", [target("agent-name", m.aid(name).name), target("agent-owner", owner), target("container-owner", m.holder(container))]))
+}
+
 /// `container`に頼んで作る`name`を、`user`のものにする。`user`が空なら、取り消す。
 fn Member.claim(m: Member, name: str, container: str, user: str) {
     m.see { mut s =>

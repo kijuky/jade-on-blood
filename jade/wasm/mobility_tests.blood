@@ -54,6 +54,17 @@ test "an agent moves only where it is admitted" {
     }
 }
 
+test "an agent stays when its own container is the goal, and its luggage can be read back" {
+    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } { assert asked(anyone(), ["add", "go to dock@a", "add"])? == ["count 1", "count 2", "counter@a"] }
+    let code = toy_code()
+    let proposal = Proposal { name: "x", identity: "id", kind: code.kind.clone(), needs: code.needs.clone(), abi: ABI.clone(), code_size: 7, data_size: 3 }
+    let bytes = Luggage { proposal: proposal.clone(), visits: [Visit { conversation: "c 1", from: "x@a" }], data: [1, 2, 3] }.pack(.Some([9]))
+    let .Some((read, sent)) = unpack(bytes) else { fail jade.wasm.engine.Broken { what: "unreadable" } }
+    assert read.proposal == proposal && read.data == [1u8, 2, 3] && sent == Option.Some([9u8])
+    assert read.visits.len() == 1 && read.visits[0].conversation == "c 1" && read.visits[0].from == "x@a"
+    for n in 0..bytes.len() { assert unpack(bytes[..n].to_vec()) is .None }
+}
+
 test "a flood is cut at the limit, and a runaway call ends the agent" {
     provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
         assert asked(anyone(), ["flood"])?.len() == 101

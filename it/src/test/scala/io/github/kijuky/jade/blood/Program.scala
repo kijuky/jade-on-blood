@@ -113,7 +113,15 @@ object Program {
       name: String,
       more: String*
   ): Program =
-    Program(blood(program, port, name) ++ more, Map.empty)
+    exampleIn(Map.empty)(program, port, name, more*)
+
+  def exampleIn(environment: Map[String, String])(
+      program: String,
+      port: Int,
+      name: String,
+      more: String*
+  ): Program =
+    Program(blood(program, port, name) ++ more, environment)
 
   private def blood(program: String, port: Int, name: String): Seq[String] =
     Seq(

@@ -7,6 +7,10 @@ enum Effect {
     WakeAfter(u64),
     /// 同じプラットフォームで動かす。その名前で登録できなければ、片づけて`refusal`を送る。
     Spawn { resident: Resident, refusal: jade.acl.Message },
+    /// 同じプラットフォームの、ほかのコンテナーへ移す。最後に頼むこと。
+    Carry { luggage: Luggage, to: Goal },
+    /// 自分のクローンを、`to`のコンテナーに`twin`の名前で作る。
+    Duplicate { luggage: Luggage, to: str, twin: str },
     Log(str),
     /// エージェントを終える。
     Stop,
@@ -21,6 +25,13 @@ struct Arrival { conversation: str, from: jade.acl.Aid, guest: Guest, first: Ste
 /// 移したあとの、移動先。`confirmed`になってから、届いたメッセージを転送する。
 struct Away { conversation: str, to: jade.acl.Aid, confirmed: bool }
 
+/// 同じプラットフォームの中の行き先。
+enum Goal {
+    /// この受け入れ係のいるコンテナー。
+    Dock(str),
+    Container(str),
+}
+
 /// 移動の段階。モジュールを動かすのは`Running`のときだけ。
 enum Phase {
     Running { guest: Guest },
@@ -30,6 +41,10 @@ enum Phase {
     Creating { guest: Guest, trip: Trip },
     /// 本人を移した。もう動かない。
     Gone(Away),
+    /// 状態を取り出し、同じプラットフォームのほかのコンテナーへ移ろうとしている。
+    Packed { guest: Guest },
+    /// 同じプラットフォームのほかのコンテナーから移ってきた。`first`は、`resume`の中で頼まれたこと。
+    Landed { guest: Guest, first: Step },
     /// 移動先に作られ、本人が移ってくるのを待っている。`before`は、戻ってきた場合の、それまでの段階。
     Waiting { arrival: Arrival, before: Option<Away> },
 }

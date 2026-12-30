@@ -110,19 +110,20 @@ pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets
     }
 }
 
-/// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしだけでできる。
+/// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしか、Bloodのコンテナーどうしでできる。
 pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     // 受け入れられないところへ送り出させても、送り出す側は、それを知らせてこない。
-    let .Some(there) = m.see({ mut s => s.registry.serving(MOBILITY).find({ g => g.node.name == to }) }) else {
-        fail Refused { class: "jade.core.NotFoundException", message: "no $MOBILITY on $to" }
-    }
-    let place: Value = .Place { name: to.clone(), host: there.host.clone() }
+    let guest = m.see { mut s => s.registry.serving(MOBILITY).find({ g => g.node.name == to }) }
+    if guest is .None && !(to == m.name() && m.settings.mobile) { fail Refused { class: "jade.core.NotFoundException", message: "no $MOBILITY on $to" } }
+    let place: Value = .Place { name: to.clone(), host: if guest is .Some(g) { g.host.clone() } else { m.settings.host.clone() } }
     if new_name is .Some(n) {
         if m.resident(n) is .Some(_) { fail Refused { class: NAME_CLASH, message: n.clone() } }
         m.claim(n, to, owner)
         errdefer m.claim(n, to, "")
         m.command_about(name, MOBILITY, "4", [place, .Text(n.clone())])?
     } else {
+        m.claim(name, to, m.owner_of(name))
+        errdefer m.claim(name, to, "")
         m.command_about(name, MOBILITY, "3", [place])?
     }
     let moved = new_name ?? name.clone()

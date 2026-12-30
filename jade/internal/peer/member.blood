@@ -25,6 +25,8 @@ pub struct Settings {
     pub realm: Option<jade.security.Realm> = .None
     /// 参加するときに名乗るユーザー。
     pub login: Option<jade.security.Login> = .None
+    /// ほかのコンテナーとの間の、エージェントの移動に応えるか。
+    pub mobile: bool = false
     /// はじめから開ける、ほかのプラットフォームへの口。
     pub gates: Vec<Gate> = []
 }
@@ -113,6 +115,8 @@ pub struct Member {
     bells: std.sync.Channel<()>
     /// 口を1つ閉じた通知。
     shut_doors: std.sync.Channel<()>
+    /// 移動の頼み。
+    travels: std.sync.Channel<Travel>
     /// 監視ツールへの通知。
     sights: std.sync.Channel<Sight>
     /// メッセージを取り出したことまで見ているツールがあるか。
@@ -137,6 +141,7 @@ pub fn Member.new(settings: Settings) -> Member {
         doors: std.sync.Channel.new<Doorway>(0),
         bells: std.sync.Channel.new<()>(0),
         shut_doors: std.sync.Channel.new<()>(0),
+        travels: std.sync.Channel.new<Travel>(0),
         sights: std.sync.Channel.new<Sight>(0),
         deep: std.sync.Shared.new(std.sync.Atomic.new<bool>(false)),
         happenings: std.sync.Channel.new<Happening>(0),
@@ -147,7 +152,7 @@ pub fn Member.new(settings: Settings) -> Member {
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, news, doors, bells, shut_doors, sights, deep, happenings, fronts, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, doors, bells, shut_doors, travels, sights, deep, happenings, fronts, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
@@ -156,6 +161,7 @@ pub fn Member.close(move m: Member) {
     std.sync.Channel.close_drain(move doors) { move d => drop_doorway(move d) }
     std.sync.Channel.release(move bells)
     std.sync.Channel.release(move shut_doors)
+    std.sync.Channel.close_drain(move travels) { move t => drop_travel(move t) }
     std.sync.Channel.release(move sights)
     std.sync.Shared.release(move deep)
     std.sync.Channel.release(move happenings)
