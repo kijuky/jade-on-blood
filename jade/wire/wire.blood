@@ -36,6 +36,10 @@ pub shareable service Wire default Tcp {
     fn listen(_addr: std.sys.SocketAddr) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
     /// `door`への、次の接続を待つ。
     fn accept(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
+    /// [[Wire.connect]]と同じで、TLSで包む。相手の証明書が`host`のものかも確かめる。TLSのない層では失敗する。
+    fn connect_private(_host: str, _addr: std.sys.SocketAddr, _limit_ms: u64) -> Conn fails { Broken } { fail Broken { what: "this wire has no TLS" } }
+    /// [[Wire.accept]]と同じで、TLSで包む。
+    fn accept_private(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire has no TLS" } }
     /// `host`の住所。住所そのものも受け付ける。
     fn resolve(host: str) -> std.sys.IpAddr from {} fails { Broken } { literal(host)? }
 }

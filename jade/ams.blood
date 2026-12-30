@@ -66,7 +66,7 @@ fn keep_ams(c: Container, move me: Agent) needs { jade.wire.Wire, std.tasks.Task
 priv fn is_slow(p: jade.internal.sl.Plea) -> bool {
     let state = p.body.at(1).field("state").text()
     match p.name() {
-        "create-agent" | "kill-agent" | "kill-container" | "shutdown-platform" | "move-agent" | "clone-agent" | "sniff-on" | "sniff-off" | "debug-on" | "debug-off" => true,
+        "create-agent" | "kill-agent" | "kill-container" | "shutdown-platform" | "move-agent" | "clone-agent" | "install-mtp" | "uninstall-mtp" | "sniff-on" | "sniff-off" | "debug-on" | "debug-off" => true,
         "modify" => state == "suspended" || state == "active",
         _ => false,
     }
@@ -89,8 +89,13 @@ priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>
             continue
         }
         let reply = try {
-            move_about(c.line.full[0], p, name)?
-            p.done(m)
+            if name == "install-mtp" {
+                let opened = c.line.full[0].open_mtp(p.body.field("container").field("name").text(), p.body.field("address").text(), p.body.field("class-name").text())?
+                p.value(m, .Word(opened))
+            } else {
+                move_about(c.line.full[0], p, name)?
+                p.done(m)
+            }
         } catch {
             jade.internal.peer.Refused { class, message } => p.fault(m, .Failure, if class == jade.internal.peer.NAME_CLASH { ["already-registered"] } else { ["internal-error", "$class $message"] }),
             jade.wire.Broken { what } | jade.acl.Bad { what } => p.fault(m, .Failure, ["internal-error", what]),
@@ -108,6 +113,7 @@ priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, na
             let x = p.body.at(1)
             line.set_suspended(someone(x.field("name"))?, x.field("state").text() == "suspended")?
         },
+        "uninstall-mtp" => line.close_mtp(place, p.body.field("address").text())?,
         "kill-container" => {
             line.happen(.EndAsked(line.sites().find({ x => x.name == place })))
             line.shut(place)?

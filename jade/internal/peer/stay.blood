@@ -19,6 +19,10 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         m.news.close()
         m.sights.close()
         m.happenings.close()
+        m.bells.close()
+        m.shut_doors.close()
+        m.doors.close()
+        while m.doors.try_recv() is .Ok(d) { drop_doorway(move d) }
         while m.errands.try_recv() is .Ok(a) { drop_ask(move a) }
     }
     if m.settings.listen.port() == 0 || m.settings.host == "0.0.0.0" || m.settings.host == "::" {
@@ -30,15 +34,16 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         s.id = id
         if m.settings.platform is .Some(p) { s.platform = p.clone() }
     }
-    let doors = Vec.new_linear<jade.wire.Conn>()
-    defer Vec.drain_with(move doors) { move d => jade.wire.Wire.close(move d) }
-    doors.push_linear(open_door(m.settings.listen)?)
-    if m.settings.gate is .Some(g) { doors.push_linear(open_door(g.listen)?) }
+    let door = open_door(m.settings.listen)?
+    defer jade.wire.Wire.close(move door)
     try {
         race {
-            { m.receive_all(doors[0], false) },
-            { if doors.len() > 1 { m.receive_all(doors[1], true) } else { let _ = m.gone.wait_cancel(.None) } },
-            { if m.is_office() { m.preside()? } else { m.stay()? } },
+            { m.receive_all(door, .None) },
+            { m.mind_doors() },
+            {
+                m.open_gates()?
+                if m.is_office() { m.preside()? } else { m.stay()? }
+            },
             { m.run_notices() },
             { m.run_errands() },
         }
@@ -165,10 +170,11 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
 
 /// 決まった名前で、ほかのプラットフォームへの口を届け、エージェントを登録し直す。
 fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    let mine = m.own_routes(name)
-    m.see { mut s =>
+    let mine = m.see { mut s =>
         s.name = name.clone()
+        let mine = s.own_routes(name)
         for r in mine { s.set_route(r, true) }
+        mine
     }
     for r in mine { let _ = m.order_main(Order { service: MESSAGING, name: "6", params: [.Mtp(r.mtp.clone()), .Place { name: name.clone(), host: m.settings.host.clone() }] })? }
     std.Log.info("joined ${m.platform()} as $name")

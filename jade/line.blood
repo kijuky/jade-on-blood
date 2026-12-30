@@ -49,7 +49,7 @@ fn Line.run(l: Line) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std
 
 /// ほかのプラットフォームとの、HTTPの口（MTP）。JADEや、FIPAのHTTPの形で話すものとやり取りできる。
 ///
-/// 暗号化はしない。だれがつないできたかも確かめないので、信用できるネットワークだけで待ち受けること。
+/// `secure`でなければ、暗号化はしない。だれがつないできたかも確かめないので、信用できるネットワークだけで待ち受けること。
 pub struct Http {
     /// 待ち受ける住所。ポートに0は使えない。JADEの既定のポートは7778。
     pub listen: std.sys.SocketAddr
@@ -57,11 +57,13 @@ pub struct Http {
     pub host: str = ""
     /// 受け取る1通の長さの上限。超えたら断る。
     pub max_bytes: u64 = 10_485_760
+    /// TLSで包むか（HTTPS）。[[jade.wire.Wire]]に、証明書を持つ層（`jade.tls.mutual.Https`）を使うこと。
+    pub secure: bool = false
 }
 
-fn gate(http: Option<Http>) -> Option<jade.internal.peer.Gate> {
-    let .Some(h) = http else { return .None }
-    .Some(jade.internal.peer.Gate { listen: h.listen, host: if h.host.len() > 0 { h.host.clone() } else { "${h.listen.ip()}" }, max_bytes: h.max_bytes })
+fn gates(http: Option<Http>) -> Vec<jade.internal.peer.Gate> {
+    let .Some(h) = http else { return [] }
+    [jade.internal.peer.Gate { way: if h.secure { .Https } else { .Http }, listen: h.listen, host: if h.host.len() > 0 { h.host.clone() } else { "${h.listen.ip()}" }, max_bytes: h.max_bytes }]
 }
 
 /// 通常のコンテナーの、待ち受ける口。
@@ -86,6 +88,6 @@ pub struct Door {
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
     let host = if at.host.len() > 0 { at.host.clone() } else { "${at.listen.ip()}" }
-    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gate: gate(at.http) }
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gates: gates(at.http) }
     assemble(config.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

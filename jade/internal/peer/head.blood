@@ -12,7 +12,7 @@ const SERVICE_EXCEPTION: str = "jade.core.ServiceException"
 
 priv fn slice(service: str, node: Node) -> Value { .Slice { proxy: "${service}Proxy", node: .Some(node.clone()) } }
 
-priv fn text_of(params: Vec<Value>, i: u64) -> str { if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" } }
+fn text_of(params: Vec<Value>, i: u64) -> str { if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" } }
 
 /// 参加しているコンテナーに、順に命令する。JADEと同じく、届かないものがあっても続ける。
 priv fn Member.tell_all(m: Member, guests: Vec<Guest>, o: Order) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
