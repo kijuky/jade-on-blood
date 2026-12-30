@@ -19,10 +19,11 @@ enum Effect {
 /// 出かける移動。
 struct Trip { conversation: str, dock: jade.acl.Aid, data: Vec<u8> }
 
-/// やって来る移動。`first`は、`resume`の中で頼まれたこと。本人が移ってくるまで行わない。
-struct Arrival { conversation: str, from: jade.acl.Aid, guest: Guest, first: Step }
+/// やって来る移動。`data`は、`resume`に渡した状態。`first`は、`resume`の中で頼まれたこと。本人が移ってくるまで行わない。
+struct Arrival { conversation: str, from: jade.acl.Aid, guest: Guest, data: Vec<u8>, first: Step }
 
 /// 移したあとの、移動先。`confirmed`になってから、届いたメッセージを転送する。
+@derive(std.Eq, bind.Pack)
 struct Away { conversation: str, to: jade.acl.Aid, confirmed: bool }
 
 /// 同じプラットフォームの中の行き先。
@@ -30,6 +31,8 @@ enum Goal {
     /// この受け入れエージェントのいるコンテナー。
     Dock(str),
     Container(str),
+    /// どこへも行けない。理由の語。
+    Nowhere(str),
 }
 
 /// 移動の段階。モジュールを動かすのは`Running`のときだけ。
@@ -42,14 +45,25 @@ enum Phase {
     /// 本人を移した。もう動かない。
     Gone(Away),
     /// 状態を取り出し、同じプラットフォームのほかのコンテナーへ移ろうとしている。
-    Packed { guest: Guest },
-    /// 同じプラットフォームのほかのコンテナーから移ってきた。`first`は、`resume`の中で頼まれたこと。
-    Landed { guest: Guest, first: Step },
+    Packed { guest: Guest, data: Vec<u8> },
+    /// 状態を渡し終え、動き始めるのを待っている。ほかのコンテナーから移ってきたか、前のプロセスが残したもの。`first`は、`resume`の中で
+    /// 頼まれたこと。`call_off`は、先に取り消す移動。
+    Landed { guest: Guest, first: Step, call_off: Option<Away> = .None },
     /// 移動先に作られ、本人が移ってくるのを待っている。`before`は、戻ってきた場合の、それまでの段階。
     Waiting { arrival: Arrival, before: Option<Away> },
 }
 
+/// 段階が持っているモジュール。
+fn Phase.guest(p: Phase) -> Option<Guest> {
+    match p {
+        .Running { guest } | .Asking { guest, .. } | .Creating { guest, .. } | .Packed { guest, .. } | .Landed { guest, .. } => .Some(guest.clone()),
+        .Waiting { arrival, .. } => .Some(arrival.guest.clone()),
+        .Gone(_) => .None,
+    }
+}
+
 /// 移ってきた会話と、そのときの移動元の名前。
+@derive(std.Eq, bind.Pack)
 struct Visit { conversation: str, from: str }
 
 fn same_agent(a: jade.acl.Aid, b: jade.acl.Aid) -> bool { std.text.eq_ignore_ascii_case(a.name, b.name) }

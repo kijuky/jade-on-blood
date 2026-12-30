@@ -12,7 +12,7 @@ enum Outcome { Shipped { to: str }, Stranded { reason: str } }
 /// `agent`を、ほかのコンテナーへ運ぶ。
 fn Host.ship(h: Host, c: jade.Container, agent: jade.Agent, luggage: Luggage, goal: Goal) -> Outcome {
     try {
-        let to = match goal { .Container(x) => x.clone(), .Dock(d) => c.locate(d)? }
+        let to = match goal { .Container(x) => x.clone(), .Dock(d) => c.locate(d)?, .Nowhere(reason) => return .Stranded { reason: reason.clone() } }
         if to == "" { return .Stranded { reason: UNREACHABLE.clone() } }
         c.carry(agent, to, luggage.pack(.None)) catch {
             jade.Refused { message, .. } if message == NEEDED => c.carry(agent, to, luggage.pack(h.bytes_of(luggage.proposal.kind.sha256)))?,
@@ -32,12 +32,13 @@ priv fn reason_in(text: str) -> str {
 }
 
 /// 移り終えたので、残っていたメッセージを渡し、ここにあるものを片づける。
-fn Host.see_off(h: Host, c: jade.Container, move agent: jade.Agent, soul: Soul, to: str) needs { jade.wasm.engine.Engine, std.Log } {
+fn Host.see_off(h: Host, c: jade.Container, move agent: jade.Agent, soul: Soul, to: str) needs { jade.wasm.engine.Engine, jade.store.Store, std.Log } {
     let name = agent.aid.name.clone()
     let held: Vec<jade.acl.Message> = []
     if soul is .Resident(was) {
         let r = was.clone()
         while r.held.pop_front() is .Some(m) { held.push(m) }
+        r.erase(h)
         r.close(h)
     }
     let given: Option<()> = try c.hand_over(move agent, to, held)
@@ -61,18 +62,25 @@ fn Host.twin(h: Host, c: jade.Container, agent: jade.Agent, luggage: Luggage, to
 /// 移ってくる途中のもの。`until`は、単調な時計のナノ秒。
 priv linear struct Landing { birth: Birth, until: u64 }
 
+priv fn Landing.into_birth(move l: Landing) -> Birth {
+    let Landing { birth, .. } = move l
+    move birth
+}
+
 /// ほかのコンテナーからの依頼に、接続が終わるまで応える。
-fn Host.serve_travels(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.Log } {
+fn Host.serve_travels(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let landings = Vec.new_linear<Landing>()
-    defer Vec.drain_with(move landings) { move l => h.turn_back(c, move l) }
+    // 決まる前に終わるなら、残したものは消さない。次に起動したときに、名前で決める。
+    defer Vec.drain_with(move landings) { move l => miscarry(c, move Landing.into_birth(move l)) }
     loop {
         let next = c.next_travel(GLANCE_MS) catch { jade.Disconnected {} => break }
         if move next is .Some(t) { h.serve_travel(c, move t, mut landings) }
         h.chase(c, mut landings)
+        h.settle_home(c.name() ?? "")
     }
 }
 
-priv fn Host.serve_travel(h: Host, c: jade.Container, move t: jade.Travel, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Host.serve_travel(h: Host, c: jade.Container, move t: jade.Travel, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let request = t.request.clone()
     let refusal: Option<str> = match request {
         .Leave { name, to, twin } => h.dismiss(c, name, to, twin),
@@ -109,7 +117,7 @@ priv fn Host.dismiss(h: Host, c: jade.Container, name: str, to: str, twin: str) 
 }
 
 /// 移ってきた`name`を、動かさずに作る。失敗は、相手に返す理由の語。
-priv fn Host.receive(h: Host, c: jade.Container, name: str, bytes: Vec<u8>, copy: bool) -> Birth needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken } {
+priv fn Host.receive(h: Host, c: jade.Container, name: str, bytes: Vec<u8>, copy: bool) -> Birth needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store } fails { jade.wasm.engine.Broken } {
     let .Some((luggage, code)) = unpack(bytes) else { fail jade.wasm.engine.Broken { what: UNSUPPORTED.clone() } }
     let p = luggage.proposal
     // クローンは、別のエージェント。
@@ -125,7 +133,12 @@ priv fn Host.receive(h: Host, c: jade.Container, name: str, bytes: Vec<u8>, copy
         fail e
     } }
     h.mark(p.identity, name, false)
-    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Landed { guest, first }, held: std.VecDeque.new(), visits: if copy { [] } else { luggage.visits.clone() }, meters }
+    let resident = Resident { own, kind: p.kind.clone(), needs: p.needs.clone(), identity: p.identity.clone(), phase: .Landed { guest, first }, held: std.VecDeque.new(), visits: if copy { [] } else { luggage.visits.clone() }, meters, aborted: if copy { [] } else { luggage.aborted.clone() }, origin: .Some(jade.acl.Aid.of("$name@${c.platform()}")) }
+    resident.keep(h, .Crossing { data: luggage.data.clone() }) catch { jade.store.Unkept { .. } => {
+        resident.close(h)
+        if copy { c.deregister(move agent) } else { c.forgo(move agent) }
+        fail jade.wasm.engine.Broken { what: BUSY.clone() }
+    } }
     Birth { agent: move agent, soul: .Resident(resident), arguments: "" }
 }
 
@@ -151,15 +164,18 @@ priv fn Host.touch_down(h: Host, c: jade.Container, move l: Landing, held: Vec<j
 }
 
 /// 中止された移動を片づける。
-priv fn Host.turn_back(h: Host, c: jade.Container, move l: Landing) needs { jade.wasm.engine.Engine } {
+priv fn Host.turn_back(h: Host, c: jade.Container, move l: Landing) needs { jade.wasm.engine.Engine, jade.store.Store, std.Log } {
     let Landing { birth, .. } = move l
     let Birth { agent, soul, .. } = move birth
-    if soul is .Resident(r) { r.close(h) }
+    if soul is .Resident(r) {
+        r.erase(h)
+        r.close(h)
+    }
     c.forgo(move agent)
 }
 
 /// 移動元が、結果を通知しないまま落ちたものを、ロケーションから決める。
-priv fn Host.chase(h: Host, c: jade.Container, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.Log } {
+priv fn Host.chase(h: Host, c: jade.Container, mut landings: Vec<Landing>) needs { jade.wasm.engine.Engine, std.sys.Clock, jade.store.Store, std.Log } {
     let now = std.sys.Clock.now()
     while landings.find_index({ l => l.until <= now }) is .Some(at) {
         let .Some(l) = Vec.try_remove(mut landings, at) else { return }

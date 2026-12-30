@@ -21,6 +21,9 @@ pub fn Container.next_birth(c: Container) -> (Agent, Role) fails { Disconnected 
     (move agent, role)
 }
 
+/// 接続が終わっているか。まだなら、届け先を失ったエージェントは、AMSに終わらせられたもの。
+pub fn Container.is_over(c: Container) -> bool { c.births.is_closed() }
+
 /// 登録まで済ませてから返事をする。頼んだ側は、返事が来たらすぐにメッセージを送ってよい。
 priv fn give_birth(c: Container, params: Vec<jade.internal.jicp.Param>) -> jade.internal.jicp.Command {
     let class = jade.internal.kind.resolve(c.classes, jade.internal.jicp.text_at(params, 1)) catch { jade.acl.Bad { what } => return jade.internal.jicp.failed(IMTP, what) }

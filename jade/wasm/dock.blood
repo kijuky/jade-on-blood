@@ -57,7 +57,7 @@ priv fn Dock.build(d: Dock, h: Host, a: Agreement, data: Vec<u8>, sent: Option<V
     let own = jade.acl.Aid { name: "$name@${platform_of(d.own)}", addresses: d.own.addresses.clone() }
     let meters = Meters {}
     let (guest, first) = h.revive(p.kind, h.reach(own, a.permissions), sent, data, mut meters)?
-    let arrival = Arrival { conversation: a.conversation.clone(), from: a.sender.clone(), guest, first }
+    let arrival = Arrival { conversation: a.conversation.clone(), from: a.sender.clone(), guest, data: data.clone(), first }
     if known is .Some(_) {
         // 元の名前の転送エージェントが残っているので、その名前に戻す。
         h.offer(arrival)

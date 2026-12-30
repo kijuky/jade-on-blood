@@ -9,7 +9,9 @@ Package {
         Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
         Dep { name: "jade.acl", caps: [] }
         Dep { name: "jade.acl.text", caps: [] }
+        Dep { name: "jade.store", caps: [] }
         Dep { name: "jade.wasm.engine", caps: [] }
+        Dep { name: "jade.internal.bytes", caps: [] }
         Dep { name: "jade.internal.kind", caps: [] }
         Dep { name: "jade.internal.sl", caps: [] }
     ]

@@ -2,7 +2,7 @@
 namespace jade.wasm
 
 /// どのモジュールか。`example.Echo[runtime=wasm,version=1.2,sha256=...]`と書く。
-@derive(std.Eq)
+@derive(std.Eq, bind.Pack)
 pub struct Kind {
     pub name: str
     /// 人が見分けるためのもの。比べない。

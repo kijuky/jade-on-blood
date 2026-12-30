@@ -6,11 +6,11 @@
 namespace jade.acl
 
 /// AIDやメッセージに付く、名前と値の組。
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, bind.Pack)
 pub struct Property { pub key: str, pub value: str }
 
 /// エージェントの識別子。
-@derive(std.Eq)
+@derive(std.Eq, bind.Pack)
 pub struct Aid {
     pub name: str
     pub addresses: Vec<str> = []

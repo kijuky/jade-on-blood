@@ -47,12 +47,21 @@ priv struct Books {
     returning: Vec<Arrival> = []
     places: Vec<Place> = []
     orders: Vec<Order> = []
+    /// 前のプロセスが残し、まだ続きを始めていないもの。
+    left: Vec<Record> = []
+    /// もう残してあるモジュール。
+    saved: Vec<str> = []
+    /// 今の、コンテナーの名前。
+    home: str = ""
 }
 
 /// 使い終えたら[[Host.close]]する。
 pub struct Host {
     priv limits: Limits
     priv admission: Vec<Rule>
+    /// エージェントを、[[jade.store.Store]]に残すか。
+    priv kept: bool = false
+    priv shelf: str = SHELF
     priv books: Mutex<Books>
     priv births: std.sync.Channel<Birth>
     /// `births`に1つ入れるごとに、1つ入る。
@@ -61,8 +70,12 @@ pub struct Host {
 
 /// `admission`に合うものだけを受け入れる。空なら、すべて拒否する。同じプラットフォームのほかのコンテナーから来るものも同じ。`codes`は、前もって持っておくモジュール。種類の名前で
 /// 起動でき、移動のときには送ってもらわない。
-pub fn Host.new(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host {
-    Host { limits: limits.clone(), admission: admission.clone(), books: Mutex.new(Books { codes: codes.clone() }), births: std.sync.Channel.new<Birth>(0), knocks: std.sync.Channel.new<()>(0) }
+///
+/// エージェントは残さない。プロセスが落ちると、そこにいたエージェントは失われる。
+pub fn Host.new(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host { house(limits, admission, move Books { codes: codes.clone() }, false) }
+
+priv fn house(limits: Limits, admission: Vec<Rule>, move books: Books, kept: bool) -> Host {
+    Host { limits: limits.clone(), admission: admission.clone(), kept, books: Mutex.new(move books), births: std.sync.Channel.new<Birth>(0), knocks: std.sync.Channel.new<()>(0) }
 }
 
 /// 起動できる種類の名前。`jade.Config`の`classes`に入れると、AMSから頼まれて起動できる。

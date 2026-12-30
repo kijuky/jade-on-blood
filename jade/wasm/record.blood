@@ -1,0 +1,203 @@
+/// プロセスが落ちても続けられるように、エージェントを残す。
+///
+/// 決まりは、`kijuky/jade`のwikiの「WASMエージェントの移動プロトコル」の「プロセスが落ちたとき」のとおり。
+namespace jade.wasm
+
+/// 残す場所の棚。
+priv const SHELF: str = "wasm"
+/// この形であることを示す、先頭の語。
+priv const RECORD: str = "jade-wasm-agent-1\n"
+
+/// エージェント1つ分の内容。
+@derive(std.Eq, bind.Pack)
+struct Record {
+    identity: str
+    name: str
+    kind: Kind
+    needs: Vec<Need>
+    origin: Option<jade.acl.Aid>
+    stage: Stage
+    held: Vec<jade.acl.Message>
+    visits: Vec<Visit>
+    aborted: Vec<str>
+    /// モジュールのタイマーが鳴る時刻。1970年からのミリ秒。
+    alarm: Option<u64>
+    /// 残したときの、コンテナーの名前。分割コンテナーでは空。
+    home: str
+}
+
+/// 残しておく、移動の段階。`data`は、モジュールの`save`が渡した状態。
+///
+/// どの段階でも、エージェントを動かしてよいのは、移動元と移動先のどちらか一方だけ。移動元が`Gone`を残した時点で、移動先に移る。
+@derive(std.Eq, bind.Pack)
+enum Stage {
+    /// ここで動いている。
+    Staying { data: Vec<u8> },
+    /// 移動しようとしている。まだ、ここで動くエージェント。
+    Leaving { data: Vec<u8>, conversation: str, dock: jade.acl.Aid },
+    /// 同じプラットフォームのほかのコンテナーに運ばれている。移動元と移動先の両方が残す。どちらが本人かは、プラットフォームの中で1つしか使えない
+    /// 名前で決まる。
+    Crossing { data: Vec<u8> },
+    /// 本人は、もうここにいない。
+    Gone(Away),
+    /// 本人が移ってくるのを待っている。
+    Awaited { data: Vec<u8>, conversation: str, from: jade.acl.Aid, before: Option<Away> },
+}
+
+@derive(Copy, std.Eq)
+enum Mark { Staying, Leaving, Crossing, Gone, Awaited }
+
+/// 最後に残したもの。
+struct Kept { mark: Mark, text: Vec<u8> }
+
+fn Stage.mark(s: Stage) -> Mark {
+    match s {
+        .Staying { .. } => .Staying,
+        .Leaving { .. } => .Leaving,
+        .Crossing { .. } => .Crossing,
+        .Gone(_) => .Gone,
+        .Awaited { .. } => .Awaited,
+    }
+}
+
+fn Record.write(r: Record) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str(RECORD)
+    out.push_bytes(jade.internal.bytes.pack(r))
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// 読めなければ`.None`。
+fn read_record(bytes: Vec<u8>) -> Option<Record> {
+    let mark = std.bytes.of_str(RECORD)
+    if bytes.len() < mark.len() || bytes[..mark.len()] != mark { return .None }
+    // 自分で書いたものなので、長さは制限しない。
+    let r: Option<Record> = try jade.internal.bytes.unpack_within(bytes[mark.len()..], bytes.len())
+    r
+}
+
+/// 今の段階。動いていれば、モジュールに状態を書き出させる。
+priv fn Resident.stage(r: Resident) -> Stage needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    match r.phase {
+        .Running { guest } | .Landed { guest, .. } => .Staying { data: guest.save()? },
+        .Packed { data, .. } => .Crossing { data: data.clone() },
+        .Asking { trip, .. } | .Creating { trip, .. } => .Leaving { data: trip.data.clone(), conversation: trip.conversation.clone(), dock: trip.dock.clone() },
+        .Gone(away) => .Gone(away.clone()),
+        .Waiting { arrival, before } => .Awaited { data: arrival.data.clone(), conversation: arrival.conversation.clone(), from: arrival.from.clone(), before: before.clone() },
+    }
+}
+
+priv fn Resident.record(r: Resident, h: Host, stage: Stage) -> Record needs { std.sys.Clock } {
+    let held: Vec<jade.acl.Message> = []
+    // 運ばれる途中で落ちたら、続けるモジュールに、移動できなかったことを最初に通知する。
+    if stage is .Crossing { .. } { held.push(r.notice("", INTERRUPTED)) }
+    let left = r.held.clone()
+    while left.pop_front() is .Some(m) { held.push(m) }
+    let alarm: Option<u64> = if r.alarm is .Some(at) { .Some(wall_at(at)) } else { .None }
+    Record { identity: r.identity.clone(), name: r.own.local_name(), kind: r.kind.clone(), needs: r.needs.clone(), origin: r.origin.clone(), stage: stage.clone(), held, visits: r.visits.clone(), aborted: r.aborted.clone(), alarm, home: h.home() }
+}
+
+/// 単調な時計の時刻を、1970年からのミリ秒にする。
+priv fn wall_at(at: u64) -> u64 needs { std.sys.Clock } {
+    let (now, wall) = (std.sys.Clock.now(), (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    if at > now { wall + (at - now) / 1_000_000 } else { wall }
+}
+
+/// [[wall_at]]の逆。過ぎていれば、今。
+fn alarm_at(ms: u64) -> u64 needs { std.sys.Clock } {
+    let (now, wall) = (std.sys.Clock.now(), (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    if ms > wall { now + (ms - wall) * 1_000_000 } else { now }
+}
+
+// 残す ------------------------------------------------------------------------------------------------
+
+/// `stage`の段階として残す。
+fn Resident.keep(mut r: Resident, h: Host, stage: Stage) needs { std.sys.Clock, jade.store.Store } fails { jade.store.Unkept } {
+    if !h.kept { return }
+    let text = r.record(h, stage).write()
+    if r.recorded is .Some(k) && k.text == text { return }
+    let hash = r.kind.sha256
+    if !h.has_saved(hash) {
+        jade.store.Store.write(h.shelf, "$hash$MODULE", h.bytes_of(hash) ?? [])?
+        h.note_saved(hash)
+    }
+    jade.store.Store.write(h.shelf, record_key(r.identity), text)?
+    r.recorded = .Some(Kept { mark: stage.mark(), text })
+}
+
+/// 残したものを消す。
+fn Host.discard(h: Host, identity: str) needs { jade.store.Store, std.Log } {
+    if !h.kept { return }
+    let done: std.Result<(), jade.store.Unkept> = try jade.store.Store.remove(h.shelf, record_key(identity))
+    if done is .Err(e) { std.Log.warn("cannot remove what was kept: ${e.what}") }
+}
+
+// IDは相手が書いたものなので、そのまま名前にはしない。
+priv fn record_key(identity: str) -> str { "${jade.store.key_of(identity)}$AGENT" }
+
+/// `act`でイベントを1つ片づけ、次の姿を残してから、してほしいことを返す。
+///
+/// 残す前に落ちれば、イベントは起きなかったことになる。残したあとに落ちれば、続きから始める。
+fn Resident.turn(mut r: Resident, h: Host, act: (mut Resident, mut Vec<Effect>) -> ()) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, jade.store.Store, std.Log } {
+    let before = r.clone()
+    let out: Vec<Effect> = []
+    act(mut r, mut out)
+    r.commit(h, before, mut out)
+    out
+}
+
+priv fn Resident.commit(mut r: Resident, h: Host, before: Resident, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, jade.store.Store, std.Log } {
+    let problem: Option<str> = .None
+    if h.kept && !ends(out) {
+        let stage: std.Result<Stage, jade.wasm.engine.Broken> = try r.stage()
+        match stage {
+            // 状態を書き出せないのは、モジュールの失敗。
+            .Err(e) => {
+                out.push(.Log("${r.own.name}: ${e.what}"))
+                out.push(.Stop)
+            },
+            .Ok(s) => if (try r.keep(h, s)) is .Err(e) {
+                let mark = s.mark()
+                if r.hands_over(mark) { return r.step_back(before, e.what, mut out) }
+                // 残せないまま運ぶと、落ちたときに両方で動く。
+                if mark == .Crossing { for x in mut out { if x is .Carry { luggage, .. } { x = .Carry { luggage: luggage.clone(), to: .Nowhere(BUSY.clone()) } } } }
+                problem = .Some("cannot record the state: ${e.what}")
+            },
+        }
+    }
+    if problem is .Some(p) { std.Log.warn("${r.own.name}: $p") }
+    if ends(out) { h.discard(r.identity) }
+    release(before, r)
+    if !ends(out) { h.mark(r.identity, r.own.local_name(), r.phase is .Gone(_)) }
+}
+
+priv fn ends(asked: Vec<Effect>) -> bool { asked.any({ e => e is .Stop }) }
+
+/// `next`の段階を残すと、エージェントを動かしてよい側が変わるか。変わるときは、残せないまま進めると、両方で動くか、両方から消える。
+priv fn Resident.hands_over(r: Resident, next: Mark) -> bool {
+    let last: Option<Mark> = if r.recorded is .Some(k) { .Some(k.mark) } else { .None }
+    match (last, next) {
+        (_, .Awaited) => true,
+        (.Some(.Awaited), .Staying) => true,
+        (.Some(.Awaited), _) | (.Some(.Gone), _) => false,
+        (_, .Gone) => true,
+        _ => false,
+    }
+}
+
+/// 移動の段階を進めない。相手が送り直すか、時間が過ぎると、また試す。
+priv fn Resident.step_back(mut r: Resident, before: Resident, what: str, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine } {
+    release(r, before)
+    let stuck = before.phase is .Waiting { before: .None, .. } && before.recorded is .None
+    r = before.clone()
+    out.clear()
+    out.push(.Log("${r.own.name}: cannot record a move: $what"))
+    if stuck { out.push(.Stop) }
+}
+
+/// `from`が持っていて、`to`が持っていないモジュールを片づける。
+priv fn release(from: Resident, to: Resident) needs { jade.wasm.engine.Engine } {
+    let .Some(g) = from.phase.guest() else { return }
+    if to.phase.guest() is .Some(x) && x.id == g.id { return }
+    g.close()
+}

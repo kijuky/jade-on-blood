@@ -10,25 +10,31 @@ fn Resident.announce(r: Resident, h: Host, arrival: Arrival, mut out: Vec<Effect
     out.push(.WakeAfter(h.limits.resend_ms))
 }
 
-fn Resident.settle(mut r: Resident, h: Host, arrival: Arrival, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+/// 動き始めたことを残してから、モジュールの頼みを行う。残せなければ、動かない。
+fn Resident.settle(mut r: Resident, h: Host, arrival: Arrival, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store } {
+    let before = r.clone()
     r.phase = .Running { guest: arrival.guest.clone() }
+    r.origin = .Some(arrival.from.clone())
     r.visits.push(Visit { conversation: arrival.conversation.clone(), from: arrival.from.name.clone() })
+    r.keep(h, .Staying { data: arrival.data.clone() }) catch { jade.store.Unkept { what } => {
+        r = before
+        out.clear()
+        out.push(.Log("${r.own.name}: cannot record a move: $what"))
+        return
+    } }
     r.stepped(h, std.Result.Ok { value: arrival.first.clone() }, mut out)
 }
 
-fn Resident.abandon(mut r: Resident, h: Host, arrival: Arrival, before: Option<Away>, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine } {
+fn Resident.abandon(mut r: Resident, h: Host, before: Option<Away>, mut out: Vec<Effect>) {
     let .Some(away) = before else {
         out.push(.Stop)
         return
     }
-    arrival.guest.close()
-    h.mark(r.identity, r.own.local_name(), true)
     if away.confirmed { r.follow(h, away, mut out) } else { r.transfer(h, away, mut out) }
 }
 
 /// 転送エージェントに、本人が戻ってきた。移り終えるまでに届いたメッセージは、取っておく。
 fn Resident.welcome(mut r: Resident, h: Host, arrival: Arrival, away: Away, mut out: Vec<Effect>) {
-    h.mark(r.identity, r.own.local_name(), false)
     r.announce(h, arrival, mut out)
     r.phase = .Waiting { arrival: arrival.clone(), before: .Some(away.clone()) }
 }

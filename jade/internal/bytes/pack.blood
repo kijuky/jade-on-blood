@@ -9,14 +9,17 @@ pub fn pack<S: bind.Pack>(s: S) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-pub fn unpack<S: bind.Pack>(bytes: [u8]) -> S fails { jade.acl.Bad } {
+pub fn unpack<S: bind.Pack>(bytes: [u8]) -> S fails { jade.acl.Bad } { unpack_within(bytes, bind.MAX_PACK_BYTES)? }
+
+/// `limit`は、受け入れる長さの上限。
+pub fn unpack_within<S: bind.Pack>(bytes: [u8], limit: u64) -> S fails { jade.acl.Bad } {
     try {
-        let r = bind.reader(bytes)?
+        let r = bind.reader_with_limit(bytes, limit)?
         let s: S = S.unpack(bytes, mut r)?
         bind.finished(bytes, r)?
         s
     } catch {
-        bind.TooLarge { limit, .. } => fail jade.acl.Bad { what: "the state is longer than $limit bytes" },
+        bind.TooLarge { .. } => fail jade.acl.Bad { what: "the state is longer than $limit bytes" },
         std.Malformed { at } => fail jade.acl.Bad { what: "the state is broken at $at" },
     }
 }

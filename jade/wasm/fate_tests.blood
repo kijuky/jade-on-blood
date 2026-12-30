@@ -1,0 +1,140 @@
+/// 試験のための、プロセスの落ちる時の決め方と、落ちても残る置き場所。
+///
+/// 落ちるのは、残す直前、残した直後、頼まれたことを1つ行う直前。イベントの間で落ちるのは、次のイベントの前で落ちるのと同じ。
+namespace jade.wasm
+
+priv struct Lot {
+    kept: Vec<(str, jade.store.Item)> = []
+    /// 落ちたままのプロセス。
+    fallen: Vec<str> = []
+    /// 落とすプロセス。空なら、どれでも。
+    target: str = ""
+    /// この回数だけ、落ちられる時を過ぎたら落とす。0なら落とさない。
+    countdown: u64 = 0
+    /// 落ちられる時に、この数に1つの割合で落とす。0なら落とさない。
+    odds: u64 = 0
+    seed: u64 = 1
+    /// 書けないことにする。
+    broken: bool = false
+}
+
+shareable service Fate {
+    /// `site`を、`countdown`回目に落とす。
+    fn arm(site: str, countdown: u64)
+    fn gamble(odds: u64, seed: u64)
+    /// もう落とさない。まだ落ちていなければ`true`。
+    fn calm() -> bool
+    /// `site`が、今、落ちるか。
+    fn passing(site: str) -> bool
+    fn is_fallen(site: str) -> bool
+    fn mend(site: str)
+    fn jam(on: bool)
+    fn count(shelf: str) -> u64
+}
+
+priv fn Lot.falls(mut l: Lot, site: str) -> bool {
+    if l.odds > 0 {
+        l.seed = (l.seed * 1_103_515_245 + 12_345) % 2_147_483_648
+        if (l.seed / 65_536) % l.odds == 0 { l.fallen.push(site.clone()) }
+    } else if l.countdown > 0 && l.target == site {
+        l.countdown -= 1
+        if l.countdown == 0 { l.fallen.push(site.clone()) }
+    }
+    l.fallen.contains(site)
+}
+
+layer Vault: jade.store.Store, Fate {
+    let lot: std.sync.Shared<Mutex<Lot>> = std.sync.Shared.new_mutex(Lot {})
+
+    fn arm(site: str, countdown: u64) { lot.with_mutex { mut l =>
+        l.target = site.clone()
+        l.countdown = countdown
+    } }
+
+    fn gamble(odds: u64, seed: u64) { lot.with_mutex { mut l =>
+        l.odds = odds
+        l.seed = seed
+    } }
+
+    fn calm() -> bool { lot.with_mutex { mut l =>
+        let still = l.countdown > 0
+        l.countdown = 0
+        l.odds = 0
+        still
+    } }
+
+    fn passing(site: str) -> bool { lot.with_mutex { mut l => l.falls(site) } }
+
+    fn is_fallen(site: str) -> bool { lot.with_mutex { mut l => l.fallen.contains(site) } }
+
+    fn mend(site: str) { lot.with_mutex { mut l => l.fallen.retain({ x => x != site }) } }
+
+    fn jam(on: bool) { lot.with_mutex { mut l => l.broken = on } }
+
+    fn count(shelf: str) -> u64 { lot.with_mutex { mut l => l.kept.filter({ x => x.0 == shelf && x.1.key.ends_with(AGENT) }).len() } }
+
+    fn keeps() -> bool { true }
+
+    fn read(shelf: str) -> Vec<jade.store.Item> fails { jade.store.Unkept } {
+        lot.with_mutex { mut l =>
+            let out: Vec<jade.store.Item> = []
+            for (s, x) in l.kept { if s == shelf { out.push(x.clone()) } }
+            out
+        }
+    }
+
+    fn write(shelf: str, key: str, data: Vec<u8>) fails { jade.store.Unkept } {
+        let broken = lot.with_mutex { mut l =>
+            if l.broken { return true }
+            if l.fallen.contains(shelf) || l.falls(shelf) { return false }
+            l.kept.retain({ x => x.0 != shelf || x.1.key != key })
+            l.kept.push((shelf.clone(), jade.store.Item { key: key.clone(), data: data.clone() }))
+            let _ = l.falls(shelf)
+            false
+        }
+        if broken { fail jade.store.Unkept { what: "full" } }
+    }
+
+    fn remove(shelf: str, key: str) fails { jade.store.Unkept } {
+        lot.with_mutex { mut l =>
+            if l.fallen.contains(shelf) || l.falls(shelf) { return }
+            l.kept.retain({ x => x.0 != shelf || x.1.key != key })
+            let _ = l.falls(shelf)
+        }
+    }
+}
+
+/// `at`のプロセスが落ちるか、もう落ちていれば、そこにいたものをすべてなくし、あとで起動し直す。`more`なら、落ちられる時を1つ過ぎる。
+fn World.falls(mut w: World, at: u64, more: bool) -> bool needs { jade.wasm.engine.Engine, Fate } {
+    let site = w.sites[at].platform.clone()
+    if more { let _ = Fate.passing(site) }
+    if !Fate.is_fallen(site) { return false }
+    for r in w.sites[at].residents { r.end() }
+    w.sites[at].residents = []
+    w.sites[at].dock.agreements = []
+    w.sites[at].down = true
+    let later = 1 + w.random(w.downtime)
+    w.due.retain({ d => d.to.local_name() != RESTART || d.to.name != "$RESTART@$site" })
+    w.due.push(Due { at: w.now + later, to: jade.acl.Aid.of("$RESTART@$site"), message: .None })
+    true
+}
+
+/// 残っていたものを読み直し、続きを始める。
+fn World.restart(mut w: World, h: Hosts, at: u64) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, Fate, std.Log } {
+    let site = w.sites[at].platform.clone()
+    Fate.mend(site)
+    w.sites[at].down = false
+    let host = h.at(at)
+    let .Ok(books) = try kept_books(site, []) else { return }
+    let left = books.left.clone()
+    host.books.with { mut b => b = books.clone() }
+    for r in left {
+        let own = jade.acl.Aid.of("${r.name}@$site")
+        let .Ok(x) = try host.restore(own, r) else { continue }
+        let now = x
+        let asked = now.enter(host, "")
+        w.sites[at].residents.push(now)
+        w.perform(h, own, asked)
+        if w.sites[at].down { return }
+    }
+}

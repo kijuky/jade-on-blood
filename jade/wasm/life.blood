@@ -11,7 +11,7 @@ priv struct Course {
 }
 
 /// 次に渡されたエージェントを、終わるまで動かす。
-fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.Log } {
+fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let Birth { agent, soul, arguments } = h.births.recv() catch { std.sync.ChannelClosed {} => return }
     let course = Course {}
     let asked = soul.begin(h, arguments)
@@ -32,21 +32,25 @@ fn Host.live(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sy
                 course.wake = .None
                 soul.wake(h)
             },
-            .Closed => break,
+            .Closed => {
+                // 接続ごと終わったのなら、次に起動したときに続ける。
+                if soul is .Resident(r) && !c.is_over() { r.erase(h) }
+                break
+            },
         }
     }
     if soul is .Resident(r) { r.close(h) }
     c.deregister(move agent)
 }
 
-priv fn Soul.begin(mut s: Soul, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Soul.begin(mut s: Soul, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let .Resident(r) = s.clone() else { return [] }
-    let asked = match r.phase { .Waiting { .. } => r.wake(h), .Landed { .. } => r.land(h), _ => r.begin(h, arguments) }
+    let asked = r.enter(h, arguments)
     s = .Resident(r)
     asked
 }
 
-priv fn Soul.receive(mut s: Soul, h: Host, m: jade.acl.Message) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Soul.receive(mut s: Soul, h: Host, m: jade.acl.Message) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     match s.clone() {
         .Dock(was) => {
             let d = was
@@ -63,14 +67,14 @@ priv fn Soul.receive(mut s: Soul, h: Host, m: jade.acl.Message) -> Vec<Effect> n
     }
 }
 
-priv fn Soul.wake(mut s: Soul, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Soul.wake(mut s: Soul, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let .Resident(r) = s.clone() else { return [] }
     let asked = r.wake(h)
     s = .Resident(r)
     asked
 }
 
-priv fn Soul.strand(mut s: Soul, h: Host, reason: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Soul.strand(mut s: Soul, h: Host, reason: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let .Resident(r) = s.clone() else { return [] }
     let asked = r.strand(h, reason)
     s = .Resident(r)

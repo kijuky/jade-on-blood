@@ -9,6 +9,7 @@ linear struct Birth { agent: jade.Agent, soul: Soul, arguments: str }
 /// `code`を`name`で起動する。自分で起動するものなので、宣言した権限をすべて渡す。`arguments`は、改行でつないで
 /// モジュールの`start`に渡す。動かすのは[[Host.run]]。
 pub fn Host.start(h: Host, c: jade.Container, name: str, code: Code, arguments: Vec<str>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } fails { jade.wasm.engine.Broken, jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    if h.is_left(name) { fail jade.Refused { class: "jade.core.NameClashException", message: name.clone() } }
     let agent = c.register(name)?
     let soul = conceive(h, c, agent.aid, code) catch { e => {
         c.deregister(move agent)
@@ -28,11 +29,14 @@ pub fn Host.open_dock(h: Host, c: jade.Container, name: str) needs { jade.wasm.e
 ///
 /// 同じプラットフォームのほかのコンテナーとの間で移動させるには、`c`を、`mobile`を`true`にして作る。
 ///
+/// [[Host.keeping]]で作ったなら、前のプロセスが残したエージェントも、続きから動かす。
+///
 /// AMSから頼まれたエージェントは、すべてこれが受け取る。WASMのほかの種類も作るなら、コンテナーを分けること。
-pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.tasks.Tasks, std.Log } {
     scope {
         let midwife = fork { h.adopt_all(c) }
         let porter = fork { h.serve_travels(c) }
+        let recaller = fork { h.recall(c) }
         let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
             h.knocks.recv() catch { std.sync.ChannelClosed {} => break }
@@ -42,12 +46,13 @@ pub fn Host.run(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std
         Vec.drain_with(move lives) { move t => std.tasks.Task.join_ok(move t) }
         std.tasks.Task.join_ok(move midwife)
         std.tasks.Task.join_ok(move porter)
+        std.tasks.Task.join_ok(move recaller)
     }
 }
 
 /// 動かさなかったエージェントを片づける。`c`を閉じるより先に呼ぶこと。
 pub fn Host.close(move h: Host, c: jade.Container) needs { jade.wasm.engine.Engine } {
-    let Host { limits: _, admission: _, books, births, knocks } = move h
+    let Host { books, births, knocks, .. } = move h
     std.sync.Channel.release(move knocks)
     let _ = Mutex.into_inner(move books)
     std.sync.Channel.close_drain(move births) { move b => miscarry(c, move b) }
@@ -96,6 +101,11 @@ priv fn Host.adopt_all(h: Host, c: jade.Container) needs { jade.wasm.engine.Engi
     }
     loop {
         let (agent, role) = c.next_birth() catch { jade.Disconnected {} => return }
+        if h.is_left(agent.aid.local_name()) {
+            std.Log.warn("cannot start ${agent.aid.name}: an agent of that name was kept")
+            c.deregister(move agent)
+            continue
+        }
         let made = try h.adopt(c, agent.aid, role.class)
         match made {
             .Ok(soul) => h.bear(c, move Birth { agent: move agent, soul, arguments: std.text.join(role.args, "\n") }),

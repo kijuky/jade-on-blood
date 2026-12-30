@@ -2,7 +2,7 @@
 namespace jade.wasm
 
 /// ホストの機能を使う権限。
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, bind.Pack)
 pub struct Permission {
     /// `send`、`move`、`now`、`log`のどれか。
     pub capability: str
@@ -16,7 +16,7 @@ pub struct Permission {
 }
 
 /// モジュールが要ると宣言する権限。宣言は許可ではなく、何を渡すかは、動かすホストが決める。
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, bind.Pack)
 pub struct Need {
     pub permission: Permission
     /// 渡せないホストには、移動できないか。

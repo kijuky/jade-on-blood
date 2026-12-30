@@ -1,0 +1,126 @@
+namespace jade.wasm
+
+priv fn counts(w: World) -> Vec<str> { w.heard.filter({ x => x.starts_with("count") }) }
+
+/// `a`から`b`に移って戻るまでの間に、`fallen`を、`at`回目に落ちられる時に落とす。落ちなかったら`false`。
+priv fn round_trip(fallen: str, at: u64) -> bool needs { jade.wasm.engine.Engine, std.sys.Clock, Hands, std.sys.Random, std.Log, std.test.Asserts } fails { jade.wasm.engine.Broken } {
+    provide { Vault } {
+        let h = Hosts.keeping()
+        defer Hosts.close(move h)
+        let w = World.new(at + 1)
+        w.lossy = false
+        w.spawn(h, declared(toy_code().needs))?
+        w.tell(w.running()[0], "add")
+        w.advance(h, 1000)
+        Fate.arm(fallen, at)
+        for to in ["b", "a"] {
+            for r in w.running() { w.tell(r, "go to dock@$to") }
+            w.advance(h, 120_000)
+            assert w.running().len() == 1
+        }
+        let still = Fate.calm()
+        w.tell(w.running()[0], "add")
+        w.advance(h, 1000)
+        assert counts(w) == ["count 1", "count 2"]
+        // 転送だけをするものが、もう片方に残っていることがある。
+        assert Fate.count("a") + Fate.count("b") <= 2
+        !still
+    }
+}
+
+test "whichever moment of a move a process falls at, one agent goes on" {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null } {
+        for fallen in ["a", "b"] {
+            let at = 1u64
+            while round_trip(fallen, at)? { at += 1 }
+            assert at > 15
+        }
+    }
+}
+
+test "an agent never runs twice and is never lost, however often the processes fall and the network breaks" {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null } {
+        for seed in 1..200u64 {
+            provide { Vault } {
+                let h = Hosts.keeping()
+                defer Hosts.close(move h)
+                let w = World.new(seed)
+                w.downtime = 90_000
+                w.spawn(h, declared(toy_code().needs))?
+                Fate.gamble(25, seed)
+                w.wander(h)
+                let _ = Fate.calm()
+                w.lossy = false
+                w.advance(h, 400_000)
+                assert w.running().len() == 1
+                w.tell(w.running()[0], "add")
+                w.advance(h, 1000)
+                // 落ちる直前の返事は届かないことがあるが、同じ数を2度答えたり、戻ったりはしない。
+                let last = 0u64
+                for x in counts(w) {
+                    let n = std.text.parse_u64(x[6..x.len()])?
+                    assert n > last
+                    last = n
+                }
+                assert last > 0
+            }
+        }
+    }
+}
+
+test "a timer rings after the process comes back, even if its time has passed meanwhile" {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
+        let h = Hosts.keeping()
+        defer Hosts.close(move h)
+        let w = World.quiet(h, declared(toy_code().needs))?
+        let at_a = jade.acl.Aid.of("counter@a")
+        for (ms, quiet) in [(90_000u64, 60_000u64), (30_000, 5_000)] {
+            w.downtime = 1
+            w.tell(at_a, "after $ms")
+            w.advance(h, 1000)
+            let before = w.heard.len()
+            Fate.arm("a", 1)
+            w.tell(at_a, "where")
+            w.advance(h, quiet)
+            assert w.heard.len() == before
+            w.advance(h, 60_000)
+            assert w.heard.len() == before + 1
+        }
+    }
+}
+
+test "a move is not made when it cannot be recorded, and the agent goes on" {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
+        let h = Hosts.keeping()
+        defer Hosts.close(move h)
+        let needed = declared(toy_code().needs)
+        let w = World.quiet(h, needed)?
+        Fate.jam(true)
+        w.tell(w.running()[0], "go to dock@b")
+        w.advance(h, 60_000)
+        // `b`に残せなければ、`b`では作られない。
+        assert w.running()[0].name == "counter@a"
+        Fate.jam(false)
+        w.tell(w.running()[0], "go to dock@b")
+        w.advance(h, 60_000)
+        assert w.running()[0].name == "counter@b"
+        // 自分で終わったものは、残らない。
+        assert Fate.count("b") == 1
+    }
+}
+
+test "a record reads back whole, and a broken one is not read" {
+    let code = toy_code()
+    let far = jade.acl.Aid { name: "x\\@b", addresses: ["http://b/acc"] }
+    let away = Away { conversation: "c \\", to: far.clone(), confirmed: true }
+    let data: Vec<u8> = [0, 255, 10]
+    for stage in [
+        Stage.Staying { data: data.clone() }, .Crossing { data: data.clone() }, .Leaving { data: data.clone(), conversation: "c", dock: far.clone() },
+        .Gone(away.clone()), .Awaited { data: data.clone(), conversation: "c", from: far.clone(), before: .Some(away.clone()) },
+    ] {
+        let r = Record { identity: "\\\"", name: "x", kind: code.kind.clone(), needs: code.needs.clone(), origin: .Some(far.clone()), stage: stage.clone(), held: [jade.acl.Message { performative: .Inform, content: .Binary([0, 1]) }], visits: [Visit { conversation: "v", from: "x@c" }], aborted: ["d"], alarm: .Some(7), home: "Container-1" }
+        let text = r.write()
+        assert read_record(text) == Option.Some(r)
+        for n in 0..text.len() { assert read_record(text[..n].to_vec()) is .None }
+    }
+}

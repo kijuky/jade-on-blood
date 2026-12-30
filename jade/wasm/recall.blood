@@ -1,0 +1,179 @@
+/// 前のプロセスが残したエージェントの続きを始める。
+namespace jade.wasm
+
+priv const AGENT: str = ".agent"
+priv const MODULE: str = ".wasm"
+/// 接続が終わったかを確かめる間隔。
+priv const NAP_MS: i64 = 200
+
+/// [[Host.new]]と同じだが、エージェントを[[jade.store.Store]]に残す。プロセスが落ちても、同じ置き場所で起動し直して
+/// [[Host.run]]すると、続きから動く。
+///
+/// AMSに終わらせられたエージェントと、自分で終わったエージェントは、残らない。[[jade.Container.stop]]では、残る。
+/// 1つの置き場所を使うホストは、1つだけにすること。
+pub fn Host.keeping(limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host needs { jade.store.Store, std.Log } fails { jade.store.Unkept } { Host.keeping_at(SHELF, limits, admission, codes)? }
+
+fn Host.keeping_at(shelf: str, limits: Limits, admission: Vec<Rule>, codes: Vec<Code>) -> Host needs { jade.store.Store, std.Log } fails { jade.store.Unkept } {
+    if !jade.store.Store.keeps() { fail jade.store.Unkept { what: "no place to keep the agents" } }
+    let h = house(limits, admission, move kept_books(shelf, codes)?, true)
+    h.shelf = shelf.clone()
+    h
+}
+
+/// 前のプロセスが残したものを読む。
+priv fn kept_books(shelf: str, codes: Vec<Code>) -> Books needs { jade.store.Store, std.Log } fails { jade.store.Unkept } {
+    let books = Books { codes: codes.clone() }
+    for x in jade.store.Store.read(shelf)? {
+        if x.key.ends_with(AGENT) {
+            // 読めないものは、残したままにする。
+            if read_record(x.data) is .Some(r) { books.left.push(r) } else { std.Log.warn("cannot read what was kept as ${x.key}") }
+        } else if x.key.ends_with(MODULE) {
+            let hash = std.enc.hex_str(std.crypto.sha256(x.data))
+            if x.key == "$hash$MODULE" {
+                books.saved.push(hash.clone())
+                books.received.push((hash, x.data.clone()))
+            }
+        }
+    }
+    // 続きを始める前に、同じエージェントを受け入れないように、先にレジストリに載せる。
+    for r in books.left { books.present.push(Presence { identity: r.identity.clone(), name: r.name.clone(), away: r.stage is .Gone(_) }) }
+    books
+}
+
+/// 前のプロセスが残し、まだ続きを始めていないエージェントの名前。その名前では、[[Host.start]]できない。
+pub fn Host.left(h: Host) -> Vec<str> { h.books.with { mut b => b.left.map({ r => r.name.clone() }) } }
+
+fn Host.is_left(h: Host, name: str) -> bool { h.left().any({ x => std.text.eq_ignore_ascii_case(x, name) }) }
+
+fn Host.home(h: Host) -> str { h.books.with { mut b => b.home.clone() } }
+
+fn Host.settle_home(h: Host, name: str) { h.books.with { mut b => b.home = name.clone() } }
+
+fn Host.has_saved(h: Host, sha256: str) -> bool { h.books.with { mut b => b.saved.contains(sha256) } }
+
+fn Host.note_saved(h: Host, sha256: str) { h.books.with { mut b => b.saved.push(sha256.clone()) } }
+
+priv fn Host.recalled(h: Host, identity: str) { h.books.with { mut b => b.left.retain({ r => r.identity != identity }) } }
+
+/// 残っていたものを、すべて始め終えるか、接続が終わるまで続ける。
+fn Host.recall(h: Host, c: jade.Container) needs { jade.wasm.engine.Engine, std.sys.Clock, jade.store.Store, std.tasks.Tasks, std.Log } {
+    h.settle_home(c.name() catch { jade.Disconnected {} => return })
+    let warned: Vec<str> = []
+    loop {
+        for r in h.books.with({ mut b => b.left.clone() }) {
+            match h.recall_one(c, r) {
+                .Started => std.Log.info("${r.name} goes on from where it was"),
+                .Elsewhere => {
+                    std.Log.info("${r.name} lives in another container")
+                    h.discard(r.identity)
+                    h.forget(r.identity)
+                },
+                .Hopeless(why) => {
+                    std.Log.warn("cannot go on with ${r.name}: $why")
+                    h.forget(r.identity)
+                },
+                // 落ちたコンテナーが、まだレジストリに残っている間は、名前を使えない。
+                .Later(why) => {
+                    if !warned.contains(r.identity) {
+                        std.Log.info("${r.name} waits: $why")
+                        warned.push(r.identity.clone())
+                    }
+                    continue
+                },
+            }
+            h.recalled(r.identity)
+        }
+        if h.left().is_empty() { return }
+        for _ in 0..h.limits.resend_ms.to_i64() / NAP_MS + 1 {
+            if c.is_over() { return }
+            std.tasks.sleep(std.time.millis(NAP_MS)) catch { std.tasks.Cancelled {} => return }
+        }
+    }
+}
+
+priv enum Recalled { Started, Later(str), Elsewhere, Hopeless(str) }
+
+priv fn Host.recall_one(h: Host, c: jade.Container, r: Record) -> Recalled needs { jade.wasm.engine.Engine, std.sys.Clock } {
+    let agent = c.register(r.name) catch {
+        jade.Refused { class, message } => {
+            let why = "$class $message"
+            // 運ばれる途中だったなら、名前のあるところにいるほうが本人。
+            if r.stage is .Crossing { .. } {
+                let place: Option<str> = try c.locate(r.name)
+                if place is .Some(at) && at != "" && at != r.home { return .Elsewhere }
+            }
+            return .Later(why)
+        },
+        jade.Disconnected {} => return .Later("disconnected"),
+        jade.acl.Bad { what } => return .Hopeless(what),
+    }
+    let own = addressed(c, agent.aid)
+    let made = try h.restore(own, r)
+    match made {
+        .Ok(resident) => {
+            h.bear(c, move Birth { agent: move agent, soul: .Resident(resident), arguments: "" })
+            .Started
+        },
+        .Err(e) => {
+            c.deregister(move agent)
+            .Hopeless(e.what)
+        },
+    }
+}
+
+/// 残した段階から、続きを始められる形にする。まだ、何も頼まない。
+fn Host.restore(h: Host, own: jade.acl.Aid, r: Record) -> Resident needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    let x = Resident {
+        own: own.clone(),
+        kind: r.kind.clone(),
+        needs: r.needs.clone(),
+        identity: r.identity.clone(),
+        phase: .Gone(Away { conversation: "", to: own.clone(), confirmed: true }),
+        held: std.VecDeque.new(),
+        visits: r.visits.clone(),
+        aborted: r.aborted.clone(),
+        origin: r.origin.clone(),
+        recorded: .Some(Kept { mark: r.stage.mark(), text: r.write() }),
+    }
+    if r.alarm is .Some(ms) { x.alarm = .Some(alarm_at(ms)) }
+    x.phase = match r.stage {
+        .Staying { data } | .Crossing { data } => {
+            let (guest, first) = h.resumed(x, r.origin, data)?
+            .Landed { guest, first }
+        },
+        .Leaving { data, conversation, dock } => {
+            let (guest, first) = h.resumed(x, r.origin, data)?
+            x.aborted.push(conversation.clone())
+            x.held.push_back(x.notice(conversation, INTERRUPTED))
+            .Landed { guest, first, call_off: .Some(Away { conversation: conversation.clone(), to: dock.clone(), confirmed: false }) }
+        },
+        .Gone(away) => .Gone(away.clone()),
+        .Awaited { data, conversation, from, before } => {
+            let (guest, first) = h.resumed(x, .Some(from.clone()), data)?
+            .Waiting { arrival: Arrival { conversation: conversation.clone(), from: from.clone(), guest, data: data.clone(), first }, before: before.clone() }
+        },
+    }
+    for m in r.held { x.held.push_back(m.clone()) }
+    x
+}
+
+/// 残した状態から、モジュールを動かす。使わせるものは、今の決まりで選び直す。
+priv fn Host.resumed(h: Host, x: Resident, origin: Option<jade.acl.Aid>, data: Vec<u8>) -> (Guest, Step) needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
+    let permissions = if origin is .Some(from) {
+        let .Some(offered) = admitted(h.admission, from, x.kind.sha256) else { fail jade.wasm.engine.Broken { what: NOT_ALLOWED.clone() } }
+        let .Some(some) = granted(x.needs, offered) else { fail jade.wasm.engine.Broken { what: NOT_PERMITTED.clone() } }
+        some
+    } else { declared(x.needs) }
+    let meters = Meters {}
+    h.revive(x.kind, h.reach(x.own, permissions), .None, data, mut meters)?
+}
+
+/// 動き始める。
+fn Resident.enter(mut r: Resident, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
+    match r.phase.clone() {
+        .Waiting { .. } | .Gone(Away { confirmed: false, .. }) => r.wake(h),
+        .Landed { .. } => r.land(h),
+        .Gone(away) => r.turn(h) { mut r, mut out => r.follow(h, away, mut out) },
+        _ => r.begin(h, arguments),
+    }
+}

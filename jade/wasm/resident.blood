@@ -16,19 +16,19 @@ struct Resident {
     alarm: Option<u64> = .None
     /// 自分がやめた移動の会話。
     aborted: Vec<str> = []
+    /// 最後に移ってきたときの、移動元。ここで起動したものなら`.None`。
+    origin: Option<jade.acl.Aid> = .None
+    recorded: Option<Kept> = .None
 }
 
 /// 新しく起動する。
-fn Resident.begin(mut r: Resident, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
-    let out: Vec<Effect> = []
-    let .Running { guest } = r.phase else { return out }
-    h.mark(r.identity, r.own.local_name(), false)
-    r.stepped(h, try guest.start(arguments, mut r.meters), mut out)
-    out
+fn Resident.begin(mut r: Resident, h: Host, arguments: str) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
+    r.turn(h) { mut r, mut out => if r.phase.clone() is .Running { guest } { r.stepped(h, try guest.start(arguments, mut r.meters), mut out) } }
 }
 
-fn Resident.wake(mut r: Resident, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
-    let out: Vec<Effect> = []
+fn Resident.wake(mut r: Resident, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } { r.turn(h) { mut r, mut out => r.woken(h, mut out) } }
+
+priv fn Resident.woken(mut r: Resident, h: Host, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     match r.phase.clone() {
         .Running { guest } => r.ring(h, guest, mut out),
         .Packed { .. } | .Landed { .. } => {},
@@ -36,34 +36,37 @@ fn Resident.wake(mut r: Resident, h: Host) -> Vec<Effect> needs { jade.wasm.engi
         .Waiting { arrival, .. } => r.announce(h, arrival, mut out),
         .Gone(away) => if away.confirmed { out.push(.Stop) } else { r.transfer(h, away, mut out) },
     }
-    out
 }
 
-/// どんな終わり方でも、最後に1度呼ぶ。
+/// どんな終わり方でも、最後に1度呼ぶ。残したものは、消さない。
 fn Resident.close(r: Resident, h: Host) needs { jade.wasm.engine.Engine } {
     h.forget(r.identity)
     r.end()
 }
 
-/// 持っているモジュールを片づける。
-fn Resident.end(r: Resident) needs { jade.wasm.engine.Engine } {
+/// 終わらせられたか、ほかのコンテナーへ移り終えたので、残したものも消す。
+///
+/// ほかのプラットフォームへ移る途中なら、どちらが本人かが決まっていないので、消さない。
+fn Resident.erase(r: Resident, h: Host) needs { jade.store.Store, std.Log } {
     match r.phase {
-        .Running { guest } | .Asking { guest, .. } | .Creating { guest, .. } | .Packed { guest } | .Landed { guest, .. } => guest.close(),
-        .Waiting { arrival, .. } => arrival.guest.close(),
-        .Gone(_) => {},
+        .Running { .. } | .Packed { .. } | .Landed { .. } | .Gone(Away { confirmed: true, .. }) => h.discard(r.identity),
+        _ => {},
     }
 }
 
-fn Resident.receive(mut r: Resident, h: Host, m: jade.acl.Message) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
-    let out: Vec<Effect> = []
-    if !is_mobility(m) {
-        r.accept(h, m, mut out)
-    } else if read_handoff(m) is .Some(handoff) {
-        r.converse(h, m, handoff, mut out)
-    } else {
-        out.push(.Log("${r.own.name}: unreadable: ${m.text()}"))
+/// 持っているモジュールを片づける。
+fn Resident.end(r: Resident) needs { jade.wasm.engine.Engine } { if r.phase.guest() is .Some(g) { g.close() } }
+
+fn Resident.receive(mut r: Resident, h: Host, m: jade.acl.Message) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
+    r.turn(h) { mut r, mut out =>
+        if !is_mobility(m) {
+            r.accept(h, m, mut out)
+        } else if read_handoff(m) is .Some(handoff) {
+            r.converse(h, m, handoff, mut out)
+        } else {
+            out.push(.Log("${r.own.name}: unreadable: ${m.text()}"))
+        }
     }
-    out
 }
 
 /// モジュールあてのメッセージ。動いていなければ取っておき、移動したあとなら転送する。
@@ -75,7 +78,7 @@ priv fn Resident.accept(mut r: Resident, h: Host, m: jade.acl.Message, mut out: 
     }
 }
 
-priv fn Resident.converse(mut r: Resident, h: Host, m: jade.acl.Message, handoff: Handoff, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn Resident.converse(mut r: Resident, h: Host, m: jade.acl.Message, handoff: Handoff, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store } {
     let conversation = m.conversation_id ?? ""
     let sender = sender_of(m)
     let visit = r.visits.find_index({ v => v.conversation == conversation })
@@ -88,9 +91,9 @@ priv fn Resident.converse(mut r: Resident, h: Host, m: jade.acl.Message, handoff
             r.settle(h, arrival, mut out)
         },
         (.Transfer, _) => if visit is .Some(_) { out.push(.Send(Handoff.Transferred.to(sender, conversation))) },
-        (.Cancelled, .Waiting { arrival, before }) => if arrival.is_with(conversation, sender) { r.abandon(h, arrival, before, mut out) },
+        (.Cancelled, .Waiting { arrival, before }) => if arrival.is_with(conversation, sender) { r.abandon(h, before, mut out) },
         (.Agreed { needed }, .Asking { guest, trip }) => if trip.conversation == conversation { r.create(h, guest, trip, needed, mut out) },
-        (.Created, .Creating { guest, trip }) if trip.conversation == conversation => r.depart(h, guest, trip, sender, mut out),
+        (.Created, .Creating { trip, .. }) if trip.conversation == conversation => r.depart(h, trip, sender, mut out),
         (.Created, .Gone(away)) if away.conversation == conversation => out.push(.Send(Handoff.Transfer.to(sender, conversation))),
         // 覚えのない会話には答えない。前のプロセスが、本人を移した会話かもしれない。取り消すと、本人が消える。
         (.Created, _) => if r.aborted.contains(conversation) { out.push(.Send(Handoff.Cancelled.to(sender, conversation))) },

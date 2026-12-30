@@ -38,9 +38,7 @@ fn Resident.create(mut r: Resident, h: Host, guest: Guest, trip: Trip, needed: b
 }
 
 /// ここを過ぎると、もう動かない。
-fn Resident.depart(mut r: Resident, h: Host, guest: Guest, trip: Trip, to: jade.acl.Aid, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine } {
-    guest.close()
-    h.mark(r.identity, r.own.local_name(), true)
+fn Resident.depart(mut r: Resident, h: Host, trip: Trip, to: jade.acl.Aid, mut out: Vec<Effect>) {
     r.transfer(h, Away { conversation: trip.conversation.clone(), to: to.clone(), confirmed: false }, mut out)
 }
 
@@ -67,9 +65,15 @@ fn Resident.stay(mut r: Resident, h: Host, guest: Guest, trip: Trip, reason: str
     r.go_on(h, guest, trip.conversation, reason, mut out)
 }
 
+/// 移動できなかったことを、モジュールに伝えるメッセージ。
+fn Resident.notice(r: Resident, conversation: str, reason: str) -> jade.acl.Message {
+    let m = Handoff.Failed { reason: reason.clone() }.to(r.own, conversation)
+    m.sender = .Some(r.own.clone())
+    m
+}
+
 fn Resident.go_on(mut r: Resident, h: Host, guest: Guest, conversation: str, reason: str, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
-    let notice = Handoff.Failed { reason: reason.clone() }.to(r.own, conversation)
-    notice.sender = .Some(r.own.clone())
+    let notice = r.notice(conversation, reason)
     r.phase = .Running { guest: guest.clone() }
     // 移動している間は、返事を待つのに使っていたので、モジュールのタイマーを掛け直す。
     r.remind(mut out)

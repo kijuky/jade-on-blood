@@ -47,6 +47,8 @@ const BAD_DATA: str = "bad-data"
 const UNKNOWN_CONVERSATION: str = "unknown-conversation"
 const TIMEOUT: str = "timeout"
 const UNREACHABLE: str = "unreachable"
+/// 移動を終える前に、移動元のプロセスが落ちた。
+const INTERRUPTED: str = "interrupted"
 
 // 書く --------------------------------------------------------------------------------------------
 

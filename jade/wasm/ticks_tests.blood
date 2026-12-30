@@ -10,7 +10,7 @@ layer Ticks: std.sys.Clock, Hands {
 
     fn now() -> u64 { hand.with_mutex { mut at => at } }
 
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: hand.with_mutex({ mut at => at }).to_i64() } }
 
     fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
 

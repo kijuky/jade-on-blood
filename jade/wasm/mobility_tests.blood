@@ -3,20 +3,13 @@ namespace jade.wasm
 priv fn anyone() -> Vec<Permission> { declared(toy_code().needs) }
 
 test "an agent never runs twice and is never lost, wherever the network breaks" {
-    provide { Toys, std.sys.Random.Live, Ticks } {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
         for seed in 1..200u64 {
             let h = Hosts.new(anyone())
             defer Hosts.close(move h)
             let w = World.new(seed)
             w.spawn(h, anyone())?
-            for _ in 0..6u64 {
-                let target = match w.random(3) { 0 => "a", 1 => "b", _ => "c" }
-                for r in w.running() {
-                    w.tell(r, "add")
-                    w.tell(r, "go to dock@$target")
-                }
-                w.advance(h, w.random(90) * 1000)
-            }
+            w.wander(h)
             w.lossy = false
             w.advance(h, 300_000)
             assert w.running().len() == 1
@@ -30,12 +23,10 @@ test "an agent never runs twice and is never lost, wherever the network breaks" 
 }
 
 /// `a`のエージェントに1つ頼み、聞こえた答えと、その間の頼みごとを確かめる。
-priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs { jade.wasm.engine.Engine, std.sys.Clock, Hands, std.sys.Random, std.test.Asserts } fails { jade.wasm.engine.Broken } {
+priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs { jade.wasm.engine.Engine, std.sys.Clock, Hands, std.sys.Random, jade.store.Store, Fate, std.Log, std.test.Asserts } fails { jade.wasm.engine.Broken } {
     let h = Hosts.new(permissions)
     defer Hosts.close(move h)
-    let w = World.new(1)
-    w.lossy = false
-    w.spawn(h, permissions)?
+    let w = World.quiet(h, permissions)?
     for o in orders {
         w.tell(jade.acl.Aid.of("counter@a"), o)
         w.advance(h, 1000)
@@ -46,7 +37,7 @@ priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs 
 }
 
 test "an agent moves only where it is admitted" {
-    provide { Toys, std.sys.Random.Live, Ticks } {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
         assert asked(anyone(), ["add", "go to dock@b", "add"])? == ["count 1", "count 2", "counter@b"]
         // 移動先が使わせるものは、元の場所と同じとは限らない。ここでは、送信を許していないので拒否される。
         let mover: Vec<Permission> = [Permission { capability: "move" }]
@@ -55,23 +46,21 @@ test "an agent moves only where it is admitted" {
 }
 
 test "an agent stays when its own container is the goal, and its luggage can be read back" {
-    provide { Toys, std.sys.Random.Live, Ticks } { assert asked(anyone(), ["add", "go to dock@a", "add"])? == ["count 1", "count 2", "counter@a"] }
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } { assert asked(anyone(), ["add", "go to dock@a", "add"])? == ["count 1", "count 2", "counter@a"] }
     let code = toy_code()
     let proposal = Proposal { name: "x", identity: "id", kind: code.kind.clone(), needs: code.needs.clone(), abi: ABI.clone(), code_size: 7, data_size: 3 }
-    let bytes = Luggage { proposal: proposal.clone(), visits: [Visit { conversation: "c 1", from: "x@a" }], data: [1, 2, 3] }.pack(.Some([9]))
+    let bytes = Luggage { proposal: proposal.clone(), visits: [Visit { conversation: "c 1", from: "x@a" }], aborted: ["gave up"], data: [1, 2, 3] }.pack(.Some([9]))
     let .Some((read, sent)) = unpack(bytes) else { fail jade.wasm.engine.Broken { what: "unreadable" } }
     assert read.proposal == proposal && read.data == [1u8, 2, 3] && sent == Option.Some([9u8])
-    assert read.visits.len() == 1 && read.visits[0].conversation == "c 1" && read.visits[0].from == "x@a"
+    assert read.visits.len() == 1 && read.visits[0].conversation == "c 1" && read.visits[0].from == "x@a" && read.aborted == ["gave up"]
     for n in 0..bytes.len() { assert unpack(bytes[..n].to_vec()) is .None }
 }
 
 test "a timer rings once, and stays behind when the agent moves" {
-    provide { Toys, std.sys.Random.Live, Ticks } {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
         let h = Hosts.new(anyone())
         defer Hosts.close(move h)
-        let w = World.new(1)
-        w.lossy = false
-        w.spawn(h, anyone())?
+        let w = World.quiet(h, anyone())?
         let at_a = jade.acl.Aid.of("counter@a")
         w.tell(at_a, "after 1000")
         w.advance(h, 990)
@@ -105,7 +94,7 @@ test "a timer rings once, and stays behind when the agent moves" {
 }
 
 test "a flood is cut at the limit, and a runaway call ends the agent" {
-    provide { Toys, std.sys.Random.Live, Ticks } { assert asked(anyone(), ["flood"])?.len() == 101 }
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } { assert asked(anyone(), ["flood"])?.len() == 101 }
     provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
         let quick = Guest.load(toy_code().bytes, Reach { own: jade.acl.Aid.of("q@a"), permissions: anyone() }, Limits { step_ms: 0 })?
         let meters = Meters {}
@@ -136,7 +125,7 @@ test "the sends of a minute are counted together" {
 }
 
 test "only a move that this agent gave up is cancelled when the agent it made speaks up" {
-    provide { Toys, std.sys.Random.Live, Ticks } {
+    provide { Toys, std.sys.Random.Live, Ticks, std.Log.Null, Vault } {
         let h = Hosts.new(anyone())
         defer Hosts.close(move h)
         let w = World.new(1)
@@ -153,7 +142,7 @@ test "only a move that this agent gave up is cancelled when the agent it made sp
 }
 
 /// `b`に作られたと名乗るものへの返事。
-priv fn answers(r: Resident, h: Host, conversation: str) -> Vec<jade.acl.Performative> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+priv fn answers(r: Resident, h: Host, conversation: str) -> Vec<jade.acl.Performative> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, jade.store.Store, std.Log } {
     let created = Handoff.Created.to(r.own, conversation)
     created.sender = .Some(jade.acl.Aid.of("counter@b"))
     let now = r.clone()
