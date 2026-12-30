@@ -67,9 +67,10 @@ build/echo_tcp 127.0.0.1 1099 blood
 | [メインコンテナー](https://github.com/kijuky/jade-on-blood/wiki/メインコンテナー) | JVM なしで、プラットフォームを受け持つ |
 | [ほかのプラットフォームとのやり取り](https://github.com/kijuky/jade-on-blood/wiki/ほかのプラットフォームとのやり取り) | HTTP、HTTPS、IIOP の MTP |
 | [TLS](https://github.com/kijuky/jade-on-blood/wiki/TLS) | 接続を TLS で包む。こちらの証明書も見せられる |
+| [ユーザーの認証と権限](https://github.com/kijuky/jade-on-blood/wiki/ユーザーの認証と権限) | JADE-S。ユーザー名とパスワードで確かめ、できることを決める |
 | [接続の一時休止](https://github.com/kijuky/jade-on-blood/wiki/接続の一時休止) | 何も流れない間は、接続を切って休む |
 | [Java のオブジェクト](https://github.com/kijuky/jade-on-blood/wiki/Java-のオブジェクト) | JADE が送る Java のオブジェクトを読み書きする |
-| [控えのあるエージェント](https://github.com/kijuky/jade-on-blood/wiki/控えのあるエージェント) | プロセスが落ちても、別のプロセスが続きをする |
+| [レプリカエージェント](https://github.com/kijuky/jade-on-blood/wiki/レプリカエージェント) | プロセスが落ちても、別のプロセスが続きをする |
 | [WebAssembly のエージェント](https://github.com/kijuky/jade-on-blood/wiki/WebAssembly-のエージェント) | 状態を持ったまま、ほかのプラットフォームへ移る |
 | [パッケージ](https://github.com/kijuky/jade-on-blood/wiki/パッケージ) | パッケージの一覧と、分けた理由 |
 | [結合テスト](https://github.com/kijuky/jade-on-blood/wiki/結合テスト) | オリジナルの JADE につなぐテストの動かし方 |
