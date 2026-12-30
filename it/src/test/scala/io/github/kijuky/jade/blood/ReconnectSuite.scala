@@ -39,7 +39,7 @@ class ReconnectSuite extends FunSuite with ReconnectTests {
       // 同じ番号でもう 1 度送っている
       val sent =
         relay.passed.collect({
-          case Relay.Passed(Side.Out, JICPProtocol.COMMAND_TYPE, session) =>
+          case Relay.Passed(Side.Out, JICPProtocol.COMMAND_TYPE, session, _) =>
             session
         })
       assert(sent.zip(sent.drop(1)).exists({ case (a, b) => a == b }), sent)
@@ -63,23 +63,6 @@ class ReconnectSuite extends FunSuite with ReconnectTests {
         )
       assert(alive >= 3, s"$alive 回")
       assertOnce(platform, "still here")
-    })
-  }
-
-  test("圧縮の印のあるコマンドを断っても、接続は続き、つなぎ直せば届く") {
-    withEcho()((platform, relay, blood) => {
-      relay.markNextCommand(Side.Inp)
-      platform.tell("blood", "marked")
-      blood.await("compressed packets are not supported")
-      relay.cut(Side.Inp)
-      assertAnsweredOnce(platform, "marked")
-    })
-  }
-
-  test("JADE は、圧縮の印があっても、圧縮されていないものとして読む") {
-    withEcho()((platform, relay, _) => {
-      relay.markNextCommand(Side.Out)
-      assertOnce(platform, "plain")
     })
   }
 }

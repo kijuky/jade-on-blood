@@ -50,8 +50,10 @@ priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowd
         loop {
             let p = jade.internal.jicp.receive(conn, mut buf)?
             let last = crowded || p.has(jade.internal.jicp.TERMINATED)
-            let reply = m.answer(p)?
-            if last { reply.flags = jade.internal.jicp.TERMINATED }
+            let reply = m.answer(p.unpacked()?)?
+            // 圧縮して送ってくる相手なら、圧縮したものを読める。
+            if p.has(jade.internal.jicp.COMPRESSED) { reply = reply.packed() }
+            if last { reply.flags |= jade.internal.jicp.TERMINATED }
             jade.internal.jicp.transmit(conn, reply)?
             if last { break }
         }

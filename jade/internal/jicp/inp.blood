@@ -71,14 +71,16 @@ priv fn Link.lose_inp(l: Link) { l.session.with { mut s => s.inp = 0 } }
 priv fn Link.serve_inp(l: Link, fd: jade.wire.Conn, rest: std.bytes.Bytes) -> Outcome needs { jade.wire.Wire, std.sys.Clock, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
     let buf = rest.clone()
     loop {
-        let p = receive(fd, mut buf)?
+        let got = receive(fd, mut buf)?
         // BackEndを作り直した直後に、返事が紛れ込むことがある。JADEも読み飛ばしている。
-        if p.kind == RESPONSE { continue }
-        let session = p.session ?? 0
-        if p.has(COMPRESSED) {
-            std.Log.warn("refused a command: $UNREADABLE")
-            transmit(fd, Packet { kind: ERROR, session: .Some(session), data: .Some(std.bytes.of_str(UNREADABLE)) })?
-            continue
+        if got.kind == RESPONSE { continue }
+        let session = got.session ?? 0
+        let p = got.unpacked() catch {
+            jade.acl.Bad { what } => {
+                std.Log.warn("refused a command: $what")
+                transmit(fd, Packet { kind: ERROR, session: .Some(session), data: .Some(std.bytes.of_str(what)) })?
+                continue
+            },
         }
         let again = l.session.with { mut s =>
             if s.last is .Some(x) && x.session == session { Option.Some(x.reply.clone()) } else { Option<Packet>.None }

@@ -17,6 +17,8 @@ pub struct Settings {
     pub name: str
     /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーになる。
     pub platform: Option<str>
+    /// ほかのコンテナーへの命令を圧縮するか。
+    pub squeeze: bool = false
     /// ほかのプラットフォームへの、HTTPの口。
     pub gate: Option<Gate> = .None
 }

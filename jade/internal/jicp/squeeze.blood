@@ -1,0 +1,155 @@
+/// JICPの本文の圧縮。同じバイトの並びを数で、前に出た語を番号で表す。
+///
+/// 語の番号は、語の始まりを出た順に数えたもので、[[WORDS]]個を超えたら、古いものから使い回す。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPCompressor).
+/// Copyright (C) 2001 Siemens AG (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.jicp
+
+/// このあとに、語の番号と長さが続く。番号が`LITERAL`なら、この値そのもの。
+priv const WORD: u8 = 200
+/// このあとに、回数と値が続く。回数が2以下なら、この値そのもので、値は続かない。
+priv const RUN: u8 = 201
+priv const LITERAL: u8 = 255
+priv const WORDS: u64 = 254
+/// 1つの印で表せる、いちばん長い並びと語。
+priv const LONGEST: u64 = 255
+/// これより短い語は、番号にしても縮まない。
+priv const SHORTEST: u64 = 4
+
+priv fn is_letter(b: u8) -> bool { std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == 0x2d || b == 0x5f }
+
+/// `data`の`i`番目で、語が始まるか。
+priv fn starts(data: [u8], i: u64) -> bool { is_letter(data[i]) && (i == 0 || !is_letter(data[i - 1])) }
+
+/// 同じバイトをまとめながら書く。
+priv struct Runs { out: Vec<u8>, last: u8, count: u8 }
+
+priv fn Runs.put(mut r: Runs, b: u8) {
+    if r.count > 0 && (r.last != b || r.count == 255) { r.end() }
+    r.last = b
+    r.count += 1
+}
+
+priv fn Runs.end(mut r: Runs) {
+    if r.last == RUN || r.count > 2 {
+        r.out.push(RUN)
+        r.out.push(r.count)
+        if r.count > 2 { r.out.push(r.last) }
+    } else {
+        for _i in 0..r.count { r.out.push(r.last) }
+    }
+    r.count = 0
+}
+
+/// `i`から始まる語と、いちばん長く一致する、前に出た語の番号と、一致する長さ。
+priv fn longest(data: [u8], words: [u64], i: u64) -> (u64, u64) {
+    let best: (u64, u64) = (0, 0)
+    for w in 0..words.len {
+        let n: u64 = 0
+        while n < LONGEST && i + n < data.len && data[words[w] + n] == data[i + n] { n += 1 }
+        if n > best.1 { best = (w, n) }
+    }
+    best
+}
+
+fn squeeze(data: [u8]) -> Vec<u8> {
+    let r = Runs { out: [], last: 0, count: 0 }
+    let words: Vec<u64> = []
+    let seen: u64 = 0
+    let i: u64 = 0
+    while i < data.len {
+        if starts(data, i) {
+            let (w, n) = longest(data, words, i)
+            if n >= SHORTEST {
+                for b in [WORD, w.to_u8(), n.to_u8()] { r.put(b) }
+                i += n
+                continue
+            }
+            note(mut words, seen, i)
+            seen += 1
+        }
+        r.put(data[i])
+        if data[i] == WORD { r.put(LITERAL) }
+        i += 1
+    }
+    if r.count > 0 { r.end() }
+    r.out
+}
+
+priv fn note(mut words: Vec<u64>, seen: u64, at: u64) { if words.len() < WORDS { words.push(at) } else { words[seen % WORDS] = at } }
+
+/// まとめられた並びを、1バイトずつ読む。
+priv struct Unrolled { data: Vec<u8>, at: u64, last: u8, left: u8 }
+
+priv fn Unrolled.next(mut u: Unrolled) -> Option<u8> fails { jade.acl.Bad } {
+    if u.left == 0 {
+        if u.at == u.data.len() { return .None }
+        u.last = u.raw()?
+        u.left = 1
+        if u.last == RUN {
+            u.left = u.raw()?
+            if u.left == 0 { fail broken() }
+            if u.left > 2 { u.last = u.raw()? }
+        }
+    }
+    u.left -= 1
+    .Some(u.last)
+}
+
+priv fn Unrolled.raw(mut u: Unrolled) -> u8 fails { jade.acl.Bad } {
+    if u.at == u.data.len() { fail broken() }
+    u.at += 1
+    u.data[u.at - 1]
+}
+
+priv fn broken() -> jade.acl.Bad { jade.acl.Bad { what: "cannot decompress a packet" } }
+
+/// `max`バイトを超えるなら失敗する。
+fn unsqueeze(data: [u8], max: u64) -> Vec<u8> fails { jade.acl.Bad } {
+    let u = Unrolled { data: std.slice.to_vec(data), at: 0, last: 0, left: 0 }
+    let out: Vec<u8> = []
+    let words: Vec<u64> = []
+    let seen: u64 = 0
+    while u.next()? is .Some(b) {
+        let w = if b == WORD { u.next()? ?? fail broken() } else { LITERAL }
+        if w == LITERAL {
+            out.push(b)
+            if starts(out, out.len() - 1) {
+                note(mut words, seen, out.len() - 1)
+                seen += 1
+            }
+        } else {
+            let n = u.next()? ?? fail broken()
+            if w.to_u64() >= words.len() { fail broken() }
+            // 語が、今書いているところまで続いていることもある。
+            let from = words[w.to_u64()]
+            for k in 0..n.to_u64() { out.push(out[from + k]) }
+        }
+        if out.len() > max { fail jade.acl.Bad { what: "packet is too long" } }
+    }
+    out
+}
+
+/// 届いたパケットの本文を、圧縮されていれば元に戻す。
+pub fn Packet.unpacked(p: Packet) -> Packet fails { jade.acl.Bad } {
+    let plain = p.clone()
+    if !p.has(COMPRESSED) { return plain }
+    plain.flags = p.flags & ~COMPRESSED
+    if p.data is .Some(d) { plain.data = .Some(unsqueeze(d, DATA_MAX)?) }
+    plain
+}
+
+/// 縮むなら、本文を圧縮する。
+pub fn Packet.packed(p: Packet) -> Packet {
+    let small = p.clone()
+    if p.data is .Some(d) {
+        let s = squeeze(d)
+        if s.len() < d.len() {
+            small.data = .Some(s)
+            small.flags = p.flags | COMPRESSED
+        }
+    }
+    small
+}

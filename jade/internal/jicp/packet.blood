@@ -15,11 +15,9 @@ pub const ERROR: u8 = 100
 
 /// 本文が圧縮されている印。
 ///
-/// 決まりにはあるが、JADE 4.6.0はどこでも使わない。`JICPPacket`の、圧縮する処理も元に戻す処理もコメントにして
-/// あり、この印を付けて送っても、圧縮されていないものとして読む。だから、こちらも送らず、届いたら断る。
+/// 決まりにはあるが、JADE 4.6.0は使わない。`JICPPacket`の、圧縮する処理も元に戻す処理もコメントにしてあり、
+/// この印を付けて送っても、圧縮されていないものとして読む。だから、読めるとわかっている相手にだけ送る。
 pub const COMPRESSED: u8 = 1
-/// 断るときの、JICPの誤りの文面。
-const UNREADABLE: str = "compressed packets are not supported"
 const WITH_RECIPIENT: u8 = 2
 const WITH_SESSION: u8 = 4
 const WITH_DATA: u8 = 8

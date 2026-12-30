@@ -10,7 +10,9 @@ fn Member.exchange(m: Member, addr: std.sys.SocketAddr, call: Call) -> Call need
     let limit = m.settings.link.response_ms
     let body = call.encode()?
     let back = try {
-        with_timeout(std.time.millis(limit.to_i64())) { round(addr, limit, body)? }
+        let order = jade.internal.jicp.Packet { kind: jade.internal.jicp.COMMAND, flags: jade.internal.jicp.TERMINATED, data: .Some(body) }
+        if m.settings.squeeze { order = order.packed() }
+        with_timeout(std.time.millis(limit.to_i64())) { round(addr, limit, order)? }
     } catch {
         std.tasks.Timeout {} => fail jade.wire.Broken { what: "no answer" },
         _ => ?,
@@ -39,12 +41,12 @@ fn Member.reach(m: Member, node: Node, call: Call) -> Call needs { jade.wire.Wir
     fail jade.wire.Broken { what: last }
 }
 
-priv fn round(addr: std.sys.SocketAddr, limit: u64, body: Vec<u8>) -> jade.internal.jicp.Packet needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+priv fn round(addr: std.sys.SocketAddr, limit: u64, order: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
     let conn = jade.wire.Wire.connect(addr, limit)?
     defer jade.wire.Wire.close(move conn)
-    jade.internal.jicp.transmit(conn, jade.internal.jicp.Packet { kind: jade.internal.jicp.COMMAND, flags: jade.internal.jicp.TERMINATED, data: .Some(body.clone()) })?
+    jade.internal.jicp.transmit(conn, order)?
     let buf = std.bytes.Bytes.new()
-    jade.internal.jicp.receive(conn, mut buf)?
+    jade.internal.jicp.receive(conn, mut buf)?.unpacked()?
 }
 
 fn locate(host: str, port: u16) -> std.sys.SocketAddr from {} needs { jade.wire.Wire } fails { jade.wire.Broken } {

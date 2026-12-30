@@ -73,6 +73,9 @@ pub struct Door {
     pub name: str = ""
     /// ほかのプラットフォームとの口。省くと、口のあるコンテナーに任せる。
     pub http: Option<Http> = .None
+    /// ほかのコンテナーへの命令を、縮むなら圧縮する。JADEは圧縮を読めないので、参加するコンテナーがどれも、この
+    /// パッケージのものであること。圧縮されて届いたものは、設定によらず読む。
+    pub compress: bool = false
 }
 
 /// 通常のコンテナーを作る。BackEndを挟まず、ほかのコンテナーと直接やり取りする。
@@ -82,6 +85,6 @@ pub struct Door {
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
     let host = if at.host.len() > 0 { at.host.clone() } else { "${at.listen.ip()}" }
-    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, gate: gate(at.http) }
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gate: gate(at.http) }
     assemble(config.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

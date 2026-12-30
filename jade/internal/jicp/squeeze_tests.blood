@@ -1,0 +1,53 @@
+/// 期待する値は、JADEの`JICPCompressor`で作った。
+namespace jade.internal.jicp
+
+priv const WIDE: u64 = 1024 * 1024
+
+priv fn assert_same(plain: [u8], packed: [u8]) fails { jade.acl.Bad } {
+    let small = squeeze(plain)
+    assert small[..] == packed
+    let back = unsqueeze(small, WIDE)?
+    assert back[..] == plain
+}
+
+test "前に出た語を番号にする" { assert_same(std.bytes.of_str("hello hello hello-world hello"), [0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0xc8, 0x00, 0x0b, 0x2d, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x20, 0xc8, 0x00, 0x05])? }
+
+test "書いている途中のところまで続く語も、元に戻す" { assert_same(std.bytes.of_str("aaaa aaaa aaaa aaaa aaaa"), [0xc9, 0x04, 0x61, 0x20, 0xc8, 0x00, 0x13])? }
+
+test "印と同じ値も、元に戻す" { assert_same([200, 201, 201, 1, 1, 1, 1, 200, 200], [0xc8, 0xff, 0xc9, 0x02, 0xc9, 0x04, 0x01, 0xc8, 0xff, 0xc8, 0xff])? }
+
+test "長い並びは、いくつかに分ける" { assert_same(Vec.filled(600, 0u8), [0xc9, 0xff, 0x00, 0xc9, 0xff, 0x00, 0xc9, 0x5a, 0x00])? }
+
+test "語が番号より多くても、元に戻す" {
+    let text = ""
+    for i in 0..300u64 { text.push("word$i ") }
+    text.push("word299 word299 word20 word299")
+    let small = squeeze(std.bytes.of_str(text))
+    // JADEと同じ長さ
+    assert small.len() == 2017
+    let back = unsqueeze(small, WIDE)?
+    assert back[..] == std.bytes.of_str(text)
+}
+
+test "壊れたものは断る" {
+    let broken: [Vec<u8>; 6] = [[200], [200, 0], [200, 0, 4], [201], [201, 0], [201, 3]]
+    for b in broken {
+        let read: Option<Vec<u8>> = try unsqueeze(b, WIDE)
+        assert read is .None
+    }
+}
+
+test "元に戻すと長すぎるものは断る" {
+    let read: Option<Vec<u8>> = try unsqueeze([0xc9, 0xff, 0x00], 254)
+    assert read is .None
+}
+
+test "縮まない本文は、そのまま送る" {
+    let short = Packet { kind: COMMAND, data: .Some([1, 2, 3]) }
+    assert short.packed() == short
+    let long = Packet { kind: COMMAND, flags: TERMINATED, data: .Some(Vec.filled(9, 0u8)) }
+    assert long.packed().has(COMPRESSED)
+    assert long.packed().has(TERMINATED)
+    let back = long.packed().unpacked()?
+    assert back == long
+}
