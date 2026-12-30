@@ -16,11 +16,11 @@ fn wrap(m: jade.acl.Message) -> Parcel fails { jade.acl.Bad } {
 }
 
 /// ほかのプラットフォームの`to`へ送る、封筒と中身。`from`には、返事の届く住所を付けておくこと。
-fn seal(m: jade.acl.Message, from: jade.acl.Aid, to: jade.acl.Aid, date: u64) -> (Envelope, Vec<u8>) {
+fn seal(m: jade.acl.Message, from: jade.acl.Aid, to: jade.acl.Aid, date: u64) -> (jade.internal.mtp.Envelope, Vec<u8>) {
     let payload = std.bytes.of_str(jade.acl.text.write(m))
     // JADEの既定に合わせ、要るときだけ変える。
     let encoding = if payload.all({ b => b < 0x80 }) { "US-ASCII" } else { "UTF-8" }
-    (Envelope { to: [to.clone()], from: .Some(from.clone()), representation: TEXT, encoding, length: payload.len(), date }, payload)
+    (jade.internal.mtp.Envelope { to: [to.clone()], from: .Some(from.clone()), representation: TEXT, encoding, length: payload.len(), date }, payload)
 }
 
 fn Parcel.open(p: Parcel) -> jade.acl.Message fails { jade.acl.Bad } {
@@ -42,9 +42,7 @@ priv fn read_leap(payload: Vec<u8>) -> jade.acl.Message fails { jade.acl.Bad } {
 
 priv fn decode(payload: Vec<u8>, encoding: str) -> str {
     if !std.text.eq_ignore_ascii_case(encoding, "ISO-8859-1") { return std.text.from_utf8_lossy(payload) }
-    let out: str = ""
-    for b in payload { out.push_char(std.text.Char.check(b.to_u32()) ?? 0xfffd) }
-    out
+    jade.internal.mtp.latin1(payload)
 }
 
 /// `to`へ届かなかったことを、AMSの名前で送り主に知らせる。知らせなくてよければ`.None`。
@@ -52,6 +50,8 @@ fn bounce(platform: str, m: jade.acl.Message, to: jade.acl.Aid, why: str) -> Opt
     let .Some(from) = m.sender else { return .None }
     let ams = "ams@$platform"
     if from.name == ams { return .None }
+    // ほかのプラットフォームからの、届かなかった知らせが届かなくても、知らせ返さない。
+    if m.performative == .Failure && from.local_name() == "ams" { return .None }
     if m.properties.any({ p => p.value == "true" && (p.key == "JADE-ignore-failure" || p.key == "JADE-dont-notify-failure") }) { return .None }
     let failure = m.reply(.Failure)
     failure.sender = .Some(jade.acl.Aid.of(ams))

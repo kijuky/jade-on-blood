@@ -1,0 +1,131 @@
+/// HTTPの要求と応答の、見出しの読み書き。
+///
+/// 長さの分からない本文（`Transfer-Encoding`）は受け付けない。
+///
+/// Written with reference to JADE 4.6.0 (jade.mtp.http.HTTPIO, HTTPAddress).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.mtp
+
+/// 見出しの長さの上限。
+priv const HEAD_MAX: u64 = 16 * 1024
+
+/// 断る応答。`code`は状態の番号。
+@derive(std.Eq, std.Show)
+pub struct Declined { pub code: u32, pub what: str }
+
+/// 受け取った要求の見出し。
+@derive(std.Eq, std.Show)
+pub struct Head { pub boundary: str, pub length: u64, pub keep: bool }
+
+/// `buf`の先頭の見出しを読み、読んだ分を除く。まだ終わりまで届いていなければ`.None`。
+pub fn take_request(mut buf: std.bytes.Bytes) -> Option<Head> fails { Declined } {
+    let .Some(lines) = take_lines(mut buf) catch { e => fail Declined { code: 431, what: e.what } } else { return .None }
+    let first = std.text.split(lines[0], " ")
+    if first.len() != 3 || !std.text.starts_with(first[2], "HTTP/1.") { fail Declined { code: 400, what: "bad request line" } }
+    if first[0] != "POST" { fail Declined { code: 405, what: "only POST is served here" } }
+    if field(lines, "transfer-encoding") is .Some(_) { fail Declined { code: 411, what: "the length of the body is needed" } }
+    let .Some(size) = field(lines, "content-length") else { fail Declined { code: 411, what: "the length of the body is needed" } }
+    let length = std.text.parse_u64(size) catch { _ => fail Declined { code: 400, what: "bad length" } }
+    let kind = field(lines, "content-type") ?? ""
+    if !std.text.starts_with(std.text.ascii_lower_str(kind), "multipart/mixed") { fail Declined { code: 415, what: "multipart/mixed is needed" } }
+    let .Some(boundary) = boundary_of(kind) else { fail Declined { code: 400, what: "no boundary" } }
+    let keep = std.text.eq_ignore_ascii_case(field(lines, "connection") ?? "keep-alive", "keep-alive")
+    .Some(Head { boundary, length, keep })
+}
+
+/// 見出しの行。空行を読み飛ばしてから始める。JADEは、本文の長さに入れない改行を、最後に付ける。
+priv fn take_lines(mut buf: std.bytes.Bytes) -> Option<Vec<str>> fails { jade.acl.Bad } {
+    while buf.len() >= 2 && std.bytes.starts_with(buf.view_of(), b"\r\n") { buf.consume(2) }
+    let end = std.bytes.find(buf.view_of(), 0, buf.len(), b"\r\n\r\n")
+    if std.num.min(end, buf.len()) > HEAD_MAX { fail jade.acl.Bad { what: "header too large" } }
+    if end >= buf.len() { return .None }
+    let head = latin1(buf.view_range(0, end))
+    buf.consume(end + 4)
+    .Some(std.text.split(head, "\r\n"))
+}
+
+priv fn field(lines: Vec<str>, name: str) -> Option<str> {
+    for line in lines {
+        let .Ok(kv) = try std.text.split_once(line, ":") else { continue }
+        if std.text.eq_ignore_ascii_case(kv.before, name) { return .Some(std.text.trim(kv.after)) }
+    }
+    .None
+}
+
+priv fn boundary_of(kind: str) -> Option<str> {
+    for part in std.text.split(kind, ";") {
+        let .Ok(kv) = try std.text.split_once(part, "=") else { continue }
+        if !std.text.eq_ignore_ascii_case(std.text.trim(kv.before), "boundary") { continue }
+        let value = std.text.trim_matches(std.text.trim(kv.after), "\"")
+        if value.len() > 0 && value.len() <= 200 { return .Some(value) }
+    }
+    .None
+}
+
+/// 応答。JADEは本文を読まずに次の応答の行を探すので、本文は改行で終える。
+pub fn write_response(code: u32, what: str, keep: bool) -> std.bytes.Bytes {
+    let body = "$what\r\n"
+    let connection = if keep { "Keep-Alive" } else { "close" }
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 $code ${reason(code)}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: $connection\r\n\r\n$body")
+    out
+}
+
+priv fn reason(code: u32) -> str {
+    match code {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        408 => "Request Timeout",
+        411 => "Length Required",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        431 => "Request Header Fields Too Large",
+        _ => "Service Unavailable",
+    }
+}
+
+/// `buf`の先頭の応答の番号。途中経過（100番台）は読み飛ばす。まだ終わりまで届いていなければ`.None`。
+pub fn take_status(mut buf: std.bytes.Bytes) -> Option<u32> fails { jade.acl.Bad } {
+    loop {
+        let .Some(lines) = take_lines(mut buf)? else { return .None }
+        let words = std.text.split(lines[0], " ")
+        if words.len() < 2 || !std.text.starts_with(words[0], "HTTP/1.") { fail jade.acl.Bad { what: "not an HTTP response" } }
+        let code = std.text.parse_u64(words[1]) catch { _ => fail jade.acl.Bad { what: "bad HTTP status" } }
+        if code >= 200 && code < 1000 { return .Some(code.to_u32()) }
+    }
+}
+
+/// 送り先。
+@derive(std.Eq, std.Show)
+pub struct Address { pub host: str, pub port: u16, pub path: str }
+
+/// `http://ホスト:ポート/パス`。暗号化した`https`へは送れない。
+pub fn Address.read(url: str) -> Address fails { jade.acl.Bad } {
+    // 住所はメッセージに書かれているので、見出しに行を足されないように。
+    if url.len() > 2000 || std.bytes.of_str(url).any({ b => b <= 0x20 || b >= 0x7f }) { fail jade.acl.Bad { what: "bad address" } }
+    if !std.text.starts_with(std.text.ascii_lower_str(url), "http://") { fail jade.acl.Bad { what: "only http is supported: $url" } }
+    let rest = url[7..]
+    let slash = std.text.find(rest, "/") catch { std.NotFound {} => rest.len() }
+    let place = rest[..slash].clone()
+    // IPv6の住所は、`[]`で囲む。
+    let colon = if std.text.ends_with(place, "]") { place.len() } else { std.text.rfind(place, ":") catch { std.NotFound {} => place.len() } }
+    let named = place[..colon].clone()
+    let host = std.text.trim_matches(named, "[]")
+    let given: Option<u64> = if colon < place.len() { try std.text.parse_u64(place[colon + 1..]) } else { .Some(80) }
+    let port = given ?? 0
+    if host.len() == 0 || port == 0 || port > 65535 { fail jade.acl.Bad { what: "bad address: $url" } }
+    Address { host, port: port.to_u16(), path: if slash < rest.len() { rest[slash..].clone() } else { "/" } }
+}
+
+/// 封筒とメッセージを送る要求。返事を受けたら切る。
+pub fn Address.write_request(a: Address, boundary: str, body: std.bytes.Bytes) -> std.bytes.Bytes {
+    let host = if std.text.contains(a.host, ":") { "[${a.host}]" } else { a.host.clone() }
+    let out = std.bytes.Bytes.new()
+    out.push_str("POST ${a.path} HTTP/1.1\r\nCache-Control: no-cache\r\nMime-Version: 1.0\r\nHost: $host:${a.port}\r\nContent-Type: multipart/mixed ; boundary=\"$boundary\"\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
+    out.push_bytes(body)
+    out
+}

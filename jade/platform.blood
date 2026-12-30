@@ -9,6 +9,8 @@ pub struct Platform {
     pub host: str = ""
     /// プラットフォームの名前。エージェントの名前の`@`のあとに付く。省くと、JADEと同じく`ホスト:ポート/JADE`。
     pub name: str = ""
+    /// ほかのプラットフォームとの口。省くと、参加したコンテナーに口があれば、それを使う。
+    pub http: Option<Http> = .None
     /// 1つの返事を待つ長さ。
     pub response_ms: u64 = 30_000
     /// ほかのコンテナーから頼まれて作れるエージェントの種類。書き方は[[Config]]の`classes`と同じ。
@@ -23,6 +25,6 @@ pub fn Container.main(p: Platform) -> Container {
     let host = if p.host.len() > 0 { p.host.clone() } else { "${p.listen.ip()}" }
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
     let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
-    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name) }
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), gate: gate(p.http) }
     assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

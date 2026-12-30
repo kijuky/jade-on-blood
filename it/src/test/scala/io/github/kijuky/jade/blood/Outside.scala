@@ -7,7 +7,7 @@ final case class Outside(
     platform: String,
     port: Int = JadePlatform.freePort()
 ) {
-  private val address = s"http://127.0.0.1:$port/acc"
+  val address = s"http://127.0.0.1:$port/acc"
 
   def options: Seq[String] =
     Seq(

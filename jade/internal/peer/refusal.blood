@@ -2,7 +2,7 @@
 ///
 /// JADEは例外のクラスで動きを変えるので、本物のクラスの名前と番号（serialVersionUID）を名乗る。
 ///
-/// Written with reference to JADE 4.6.0 (jade.core.NotFoundException, NameClashException).
+/// Written with reference to JADE 4.6.0 (jade.core.NotFoundException, NameClashException, jade.mtp.MTPException).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
@@ -11,16 +11,24 @@ namespace jade.internal.peer
 pub const NAME_CLASH: str = "jade.core.NameClashException"
 
 /// 命令の相手がいない、またはできない。
-fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception("jade.core.NotFoundException", 0x709f9291ef854647, what)? }
+fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception([("jade.core.NotFoundException", 0x709f9291ef854647)], what)? }
 
 /// 同じ名前のエージェントがいる。JADEは、このクラスのときだけ、前からいるほうを残す。
-fn name_clash(what: str) -> Value fails { jade.acl.Bad } { exception(NAME_CLASH, 0xb023ad25f3637918, what)? }
+fn name_clash(what: str) -> Value fails { jade.acl.Bad } { exception([(NAME_CLASH, 0xb023ad25f3637918)], what)? }
 
-priv fn exception(class: str, version: u64, message: str) -> Value fails { jade.acl.Bad } {
+/// ほかのプラットフォームへ送れなかった。
+fn undelivered(what: str) -> Value fails { jade.acl.Bad } {
+    exception([("jade.mtp.MTPException", 0x7937525882a24f31), ("jade.util.WrapperException", 0x8cf826874efe5176)], what)?
+}
+
+/// `classes`は、親へ向かって並べたクラスの名前と番号。その上は`java.lang.Exception`。
+priv fn exception(classes: Vec<(str, u64)>, message: str) -> Value fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"\xac\xed\x00\x05\x73")
-    describe(mut out, class, version, 0)?
-    out.push_byte(0x78)
+    for (class, version) in classes {
+        describe(mut out, class, version, 0)?
+        out.push_byte(0x78)
+    }
     describe(mut out, "java.lang.Exception", 0xd0fd1f3e1a3b1cc4, 0)?
     out.push_byte(0x78)
     describe(mut out, "java.lang.Throwable", 0xd5c635273977b8cb, 1)?

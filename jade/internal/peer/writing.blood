@@ -182,7 +182,7 @@ priv fn put_parcel(mut out: std.bytes.Bytes, p: Parcel) fails { jade.acl.Bad } {
     for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
 }
 
-priv fn put_envelope(mut out: std.bytes.Bytes, e: Envelope) fails { jade.acl.Bad } {
+priv fn put_envelope(mut out: std.bytes.Bytes, e: jade.internal.mtp.Envelope) fails { jade.acl.Bad } {
     jade.internal.jicp.put_aids(mut out, e.to)?
     jade.internal.bytes.put_bool(mut out, e.from is .Some(_))
     if e.from is .Some(a) { jade.internal.jicp.put_aid(a, mut out)? }

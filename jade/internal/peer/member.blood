@@ -17,6 +17,8 @@ pub struct Settings {
     pub name: str
     /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーになる。
     pub platform: Option<str>
+    /// ほかのプラットフォームへの、HTTPの口。
+    pub gate: Option<Gate> = .None
 }
 
 /// コンテナーを動かす仕事への依頼。
@@ -120,6 +122,9 @@ fn Member.id(m: Member) -> u32 { m.see { mut s => s.id } }
 pub fn Member.stop(m: Member) { let _ = m.signals.send(.Stop) }
 
 fn Member.doubt(m: Member) { let _ = m.signals.send(.Doubt) }
+
+/// このプラットフォームのエージェントの名前か。名前は、大文字と小文字を区別しない。
+pub fn Member.is_ours(m: Member, name: str) -> bool { std.text.ends_with(std.text.ascii_lower_str(name), std.text.ascii_lower_str("@${m.platform()}")) }
 
 pub fn Member.platform(m: Member) -> str { m.see { mut s => s.platform.clone() } }
 

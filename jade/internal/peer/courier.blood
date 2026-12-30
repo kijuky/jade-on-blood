@@ -41,10 +41,9 @@ priv fn Member.interested(m: Member, topic: str) -> Vec<jade.acl.Aid> {
     }
 }
 
-priv fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
-    let platform = m.platform()
+fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let why = try {
-        if std.text.ends_with(to.name, "@$platform") { m.deliver(x, to)? } else { m.route(x, to)? }
+        if m.is_ours(to.name) { m.deliver(x, to)? } else { m.route(x, to)? }
         return
     } catch {
         Refused { message, .. } => "Agent not found: $message",
@@ -52,7 +51,13 @@ priv fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { j
         jade.acl.Bad { what } => "Service error: $what",
     }
     std.Log.warn("cannot deliver a message to ${to.name}: $why")
-    if bounce(platform, x, to, why) is .Some(f) && f.receivers.len() > 0 { m.keep(f.receivers[0].local_name(), f) }
+    m.give_back(x, to, why)
+}
+
+/// 送り主に、届かなかったことを知らせる。
+fn Member.give_back(m: Member, x: jade.acl.Message, to: jade.acl.Aid, why: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let .Some(f) = bounce(m.platform(), x, to, why) else { return }
+    if m.is_ours(f.receivers[0].name) { m.keep(f.receivers[0].local_name(), f) } else { m.send(f, []) }
 }
 
 /// 自分のコンテナーの`name`へ。
@@ -96,11 +101,19 @@ priv fn Member.route(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { j
     let last = "no route to ${to.addresses[0]}"
     for address in to.addresses {
         let scheme = if (try std.text.split_once(address, ":")) is .Ok(kv) { kv.before.clone() } else { "" }
-        let carrier = m.see { mut s => 
-            let at = s.routes.find_index({ r => r.mtp.protocols.any({ p => std.text.eq_ignore_ascii_case(p, scheme) }) })
-            if at is .Some(i) { Option.Some(s.routes[i].container.clone()) } else { Option<str>.None }
+        let (me, carriers) = m.see { mut s => 
+            let able = s.routes.filter({ r => r.mtp.protocols.any({ p => std.text.eq_ignore_ascii_case(p, scheme) }) })
+            (s.name.clone(), able.map({ r => r.container.clone() }))
         }
-        let .Some(container) = carrier else { continue }
+        if carriers.any({ c => c == me }) {
+            try {
+                m.post(address, envelope, to, payload)?
+                return
+            } catch { jade.wire.Broken { what } => last = what }
+            continue
+        }
+        if carriers.len() == 0 { continue }
+        let container = carriers[0].clone()
         let .Some(node) = m.find(MESSAGING, container)? else { continue }
         let order = Order { service: MESSAGING, name: "2", params: [.Envelope(envelope.clone()), .Bytes(payload.clone()), .Id(to.clone()), .Text(address.clone())] }
         try {

@@ -1,0 +1,52 @@
+/// メッセージの封筒と、そのXML（FIPA SC00085）。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.FIPAAgentManagement.Envelope, jade.mtp.http.XMLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.mtp
+
+/// 使うものだけ。途中で受け取った記録と、独自の項目は、持たない。
+@derive(std.Eq)
+pub struct Envelope {
+    pub to: Vec<jade.acl.Aid>
+    pub from: Option<jade.acl.Aid>
+    pub representation: str
+    pub encoding: str
+    pub length: u64
+    /// 書いた時刻。1970年からのミリ秒。分からなければ0。
+    pub date: u64
+}
+
+/// 封筒のXML。`receiver`は、実際に届ける相手。
+pub fn Envelope.write(e: Envelope, receiver: jade.acl.Aid) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><envelope><params index=\"1\">"
+    for a in e.to { put_party(mut out, "to", a) }
+    if e.from is .Some(a) { put_party(mut out, "from", a) }
+    put_text(mut out, "acl-representation", e.representation)
+    put_text(mut out, "payload-length", "${e.length}")
+    if e.encoding.len() > 0 { put_text(mut out, "payload-encoding", e.encoding) }
+    put_text(mut out, "date", jade.internal.sl.write_date(e.date))
+    put_party(mut out, "intended-receiver", receiver)
+    out.push("</params></envelope>")
+    out
+}
+
+priv fn put_party(mut out: str, tag: str, a: jade.acl.Aid) {
+    out.push("<$tag><agent-identifier>")
+    put_text(mut out, "name", a.name)
+    out.push("<addresses>")
+    for x in a.addresses { put_text(mut out, "url", x) }
+    out.push("</addresses></agent-identifier></$tag>")
+}
+
+/// JADEは封筒を1バイトずつ1文字として読むので、ASCIIのほかの文字は番号で書く。
+priv fn put_text(mut out: str, tag: str, x: str) {
+    let safe = std.bytes.Bytes.new()
+    xml.escape_text(mut safe, x)
+    out.push("<$tag>")
+    for c in std.text.chars(std.bytes.Bytes.into_str_lossy(move safe)) {
+        let code: u32 = c
+        if code < 0x80 { out.push_char(c) } else { out.push("&#$code;") }
+    }
+    out.push("</$tag>")
+}

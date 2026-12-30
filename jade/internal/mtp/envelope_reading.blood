@@ -1,0 +1,126 @@
+/// 封筒のXMLの読み取り。
+///
+/// DTDは断るので、外のファイルやURLを読むことも、短いXMLが膨らむこともない。
+///
+/// Written with reference to JADE 4.6.0 (jade.mtp.http.XMLCodec).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.mtp
+
+/// 封筒の長さと、要素の深さの上限。
+priv const ENVELOPE_MAX: u64 = 1024 * 1024
+priv const DEPTH_MAX: u64 = 16
+
+/// 読みかけの封筒。
+priv struct Draft {
+    envelope: Envelope
+    intended: Vec<jade.acl.Aid> = []
+    /// 開いている要素の、書かれたとおりの名前と、小文字にして`/`でつないだもの。
+    open: Vec<str> = []
+    path: Vec<str> = [""]
+    text: str = ""
+    aid: jade.acl.Aid
+    /// `params`が何番目か。あとの`params`に同じ項目があれば、前のものに代わる。
+    turn: u64 = 0
+    to_turn: u64 = 0
+    intended_turn: u64 = 0
+    done: bool = false
+}
+
+/// 封筒と、届ける相手。相手は、`intended-receiver`がなければ`to`。
+pub fn read_envelope(raw: [u8]) -> (Envelope, Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
+    if raw.len > ENVELOPE_MAX { fail jade.acl.Bad { what: "envelope too large" } }
+    // JADEは、ASCIIのほかの文字を、下の1バイトだけにして送る。読めなくても、宛先には届けられるように。
+    let bytes = std.bytes.of_str(std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => latin1(raw) })
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    let d = Draft { envelope: Envelope { to: [], from: .None, representation: "", encoding: "", length: 0, date: 0 }, aid: jade.acl.Aid.of("") }
+    loop {
+        let step = s.next() catch { e => fail jade.acl.Bad { what: "bad envelope: ${std.text.show(e)}" } }
+        match step {
+            .Token { token } => d.take(token, s.buffer())?,
+            .NeedMore => (),
+            .Eof => break,
+        }
+    }
+    if !d.done || d.open.len() > 0 { fail jade.acl.Bad { what: "unfinished envelope" } }
+    let receivers = if d.intended.len() > 0 { d.intended.clone() } else { d.envelope.to.clone() }
+    (d.envelope, receivers)
+}
+
+/// ISO-8859-1とみなして読む。
+pub fn latin1(raw: [u8]) -> str {
+    let out: str = ""
+    for b in raw { out.push_char(std.text.Char.check(b.to_u32()) ?? 0xfffd) }
+    out
+}
+
+priv fn Draft.take(mut d: Draft, t: xml.Token, buf: [u8]) fails { jade.acl.Bad } {
+    match t.kind {
+        .StartTag => d.enter(t, buf)?,
+        .EmptyTag => {
+            d.enter(t, buf)?
+            d.leave(xml.Token.qualified(t, buf))?
+        },
+        .EndTag => d.leave(xml.Token.qualified(t, buf))?,
+        .Text => {
+            let s = xml.decode(t.content(buf))
+            // 先頭のBOMは、文字ではない。
+            if d.open.len() == 0 && std.text.trim(std.text.trim_matches(s, "\u{feff}")).len() > 0 { fail jade.acl.Bad { what: "text outside the envelope" } }
+            d.text.push(s)
+        },
+        .Cdata => d.text.push(std.text.from_utf8_lossy(t.content(buf))),
+        .Comment | .Pi => (),
+        .Declaration => fail jade.acl.Bad { what: "DTD is not allowed in an envelope" },
+    }
+}
+
+priv fn Draft.enter(mut d: Draft, t: xml.Token, buf: [u8]) fails { jade.acl.Bad } {
+    if d.done { fail jade.acl.Bad { what: "more than one envelope" } }
+    if d.open.len() >= DEPTH_MAX { fail jade.acl.Bad { what: "envelope nested too deeply" } }
+    let above = d.path[d.path.len() - 1].clone()
+    let path = "$above/${std.text.ascii_lower_str(std.text.from_utf8_lossy(t.local(buf)))}"
+    if d.open.len() == 0 && path != "/envelope" { fail jade.acl.Bad { what: "not an envelope: $path" } }
+    if path == "/envelope/params" { d.turn += 1 }
+    if std.text.ends_with(path, "/agent-identifier") { d.aid = jade.acl.Aid.of("") }
+    d.open.push(std.text.from_utf8_lossy(t.qualified(buf)))
+    d.path.push(path)
+    d.text = ""
+}
+
+priv fn Draft.leave(mut d: Draft, name: [u8]) fails { jade.acl.Bad } {
+    let last = d.open.len()
+    if last == 0 || d.open[last - 1] != std.text.from_utf8_lossy(name) { fail jade.acl.Bad { what: "elements do not match in the envelope" } }
+    let path = d.path[last].clone()
+    let text = std.text.trim(d.text)
+    d.open.truncate(last - 1)
+    d.path.truncate(last)
+    d.text = ""
+    d.done = last == 1
+    if std.text.ends_with(path, "/agent-identifier/name") { d.aid.name = text.clone() }
+    if std.text.ends_with(path, "/agent-identifier/addresses/url") { d.aid.addresses.push(text.clone()) }
+    let .Ok(item) = try std.text.strip_prefix(path, "/envelope/params/") else { return }
+    match item {
+        "to/agent-identifier" => {
+            if d.to_turn < d.turn { d.envelope.to = [] }
+            d.to_turn = d.turn
+            d.envelope.to.push(d.aid.clone())
+        },
+        "intended-receiver/agent-identifier" => {
+            if d.intended_turn < d.turn { d.intended = [] }
+            d.intended_turn = d.turn
+            d.intended.push(d.aid.clone())
+        },
+        "from/agent-identifier" => d.envelope.from = .Some(d.aid.clone()),
+        "acl-representation" => d.envelope.representation = text,
+        "payload-encoding" => d.envelope.encoding = text,
+        "payload-length" => {
+            let n: Option<u64> = try std.text.parse_u64(text)
+            d.envelope.length = n ?? 0
+        },
+        // JADEは、日付と時刻の間も`Z`で書く。
+        "date" => d.envelope.date = jade.internal.sl.read_date(std.text.replace(text, "Z", "T")) ?? 0,
+        _ => (),
+    }
+}

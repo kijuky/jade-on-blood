@@ -131,7 +131,7 @@ java -cp ... jade.Boot -container -host 127.0.0.1 -port 1099 -agents "alice:exam
 - 起動し直すと名簿は空になります。`Container.full` のコンテナーは、自分で参加し直します。本物の JADE のコンテナーは参加し直さないので、起動し直してください
 - トピックは、JADE の側でも `TopicManagementService` を動かすと、コンテナーをまたいで届きます
 - 分割コンテナー（`Container.new` など）と、予備のメインコンテナーは受け入れません
-- つないできた相手は確かめません。JADE と同じく、AMS も、頼んだのがだれかを確かめません。信用できるネットワークだけで待ち受けてください
+- つないできた相手は確かめません。JADE と同じく、AMS も、プラットフォームの中のだれの頼みでも聞きます。信用できるネットワークだけで待ち受けてください
 
 | 頼む先 | 頼めること |
 |---|---|
@@ -141,12 +141,34 @@ java -cp ... jade.Boot -container -host 127.0.0.1 -port 1099 -agents "alice:exam
 
 どちらも `jade.df` や、JADE の `DFService` と `AMSService` からそのまま使えます。次のものには答えません。
 
-- 監視の道具（RMA、Sniffer、Introspector）の購読と操作、MTP の追加と取り外し
+- 監視の道具（RMA、Sniffer、Introspector）の購読と操作、動かしたあとの MTP の追加と取り外し
 - DF どうしの連合と、少しずつ受け取る検索（`DFService` の反復検索）
 
 登録と購読はメモリにだけあり、起動し直すと消えます。Blood の `jade.df.subscribe` は、自分で頼み直します。
 
 1 台の中で 250 個の `Container.full` を参加させたところ、メインコンテナーは約 30 スレッドと 5MB で動きました。
+
+## ほかのプラットフォームとやり取りする
+
+`http` を書くと、JADE の標準の MTP と同じ、FIPA の HTTP の形で、ほかのプラットフォームとやり取りします。`Container.main` では `Platform` に、`Container.full` では `Door` に書きます。
+
+```blood
+let c = jade.Container.main(jade.Platform { listen, name: "home", http: .Some(jade.Http { listen: outside, host: "agents.example.com" }) })
+```
+
+住所は `http://agents.example.com:7778/acc` の形で、AMS の答えと、送るメッセージの送り主に付きます。相手には、住所の付いた宛先へ送ります。
+
+```blood
+let to = jade.acl.Aid { name: "alice@away", addresses: ["http://away.example.com:7778/acc"] }
+```
+
+- プラットフォームに口が 1 つあれば、ほかのコンテナーのエージェントも、そこを通してやり取りします。JADE に参加した `Container.full` を、JADE の側の口にもできます
+- 届かなければ、AMS の名前の `FAILURE` が送り主に返ります。相手からのメッセージの宛先がいないときも、相手へ返します
+- 封筒は、日本語の名前も JADE が読める形で書きます。DTD のある封筒、壊れた封筒、`max_bytes`（既定は 10 MiB）より長いものは断ります
+- 暗号化（`https`）はなく、つないできた相手も確かめません。送り主の名前は偽れるので、信用できるネットワークだけで待ち受けてください
+- JADE と違い、ほかのプラットフォームからの頼みで AMS が答えるのは、検索とプラットフォームの説明だけです。このプラットフォームのエージェントを名乗るものは断ります
+- ほかのプラットフォームあてのメッセージの取り次ぎはしません
+- JADE 4.6.0 は、内容の日本語を、何もしなければ `?` に変えて送ります。封筒の `payload-encoding` を `UTF-8` にすると、そのまま届きます。名前の日本語は、JADE からは送れません
 
 ## Java のオブジェクト
 
@@ -356,6 +378,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | WebAssembly のエージェントと、その移動（`jade.wasm`） | できます |
 | 通常のコンテナーとしての参加（`Container.full`） | できます |
 | メインコンテナー（`Container.main`） | できます。AMS と DF も動きます。予備のメインコンテナーは作れません |
+| ほかのプラットフォームとのやり取り（`Http`） | できます。HTTP だけです |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
 | AMS からの、エージェントの作成（`next_birth`） | できます。種類は `example.Echo[runtime=blood,version=1.2]` のように、条件を付けて頼めます |
 | AMS からの、一時停止と再開 | できます。止まるのは、次に受信するところです |
@@ -387,6 +410,7 @@ FrontEnd の側からは避けられません。
 | [`jade.internal`](jade/internal) | JICP、LEAP の符号化、2 本の接続の管理、通常のコンテナーとしての参加、メインコンテナーの名簿、控えとの接続の封 | 約束なしに変えるもの。外からは依存できない |
 | [`jade.internal.bytes`](jade/internal/bytes) | Java の `DataOutputStream` の形の、バイトの並び | `jade.java` が、通信の権限を持つ `jade.internal` に依存しなくて済むように |
 | [`jade.internal.kind`](jade/internal/kind)、[`jade.internal.sl`](jade/internal/sl) | 種類の名前と、SL の読み書き | 権限の要らないパッケージからも使うため |
+| [`jade.internal.mtp`](jade/internal/mtp) | ほかのプラットフォームとの、封筒の XML と HTTP の形 | 外から届くものを読むので、権限を持たせないように。Blood に付属する `xml` に依存する |
 | [`counter`](examples/counter)、[`wasm_host`](examples/wasm_host) | WebAssembly の見本 | Wasmtime が、見本にだけ要る |
 | [`echo`](examples/echo)、[`echo_tcp`](examples/echo_tcp)、[`echo_tls`](examples/echo_tls) | 見本 | 環境変数や標準出力の権限と、OpenSSL の FFI は、見本にだけ要る |
 | [`probe`](it/probe) | 結合テストのエージェント | テストにだけ要る |

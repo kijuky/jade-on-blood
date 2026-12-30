@@ -3,7 +3,7 @@
 /// 答えられるのは、FIPA-Agent-Management、JADE-Agent-Management、jade-mobility-ontologyの頼みのうち、名簿、作成、終了、
 /// 一時停止、居場所、移動についてのもの。監視の道具（RMAなど）の購読には、答えない。
 ///
-/// JADEと同じく、頼んだのがだれかは確かめない。
+/// このプラットフォームにいる送り主なら、JADEと同じく、だれでも頼める。ほかのプラットフォームからは、調べることだけができる。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.ams, AMSFipaAgentManagementBehaviour,
 /// AMSJadeAgentManagementBehaviour).
@@ -13,6 +13,8 @@ namespace jade
 
 /// 時間のかかることを、同時に進める数。
 priv const CLERKS: u64 = 4
+/// ほかのプラットフォームからでも聞く頼み。
+priv const OPEN: [str; 2] = ["search", "get-description"]
 
 /// 頼みに、メインコンテナーが終わるまで応え続ける。
 fn keep_ams(c: Container, seats: std.sync.Channel<Agent>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
@@ -40,6 +42,11 @@ fn keep_ams(c: Container, seats: std.sync.Channel<Agent>) needs { jade.wire.Wire
                 out.put(jade.internal.sl.puzzled(m, ["unrecognised-value", "content", what]))
                 continue
             } }
+            let known = m.sender is .Some(from) && c.line.full[0].is_ours(from.name)
+            if !known && !OPEN.any({ x => x == p.name() }) {
+                out.put(p.fault(m, .Refuse, ["unauthorised"]))
+                continue
+            }
             if is_slow(p) { let _ = slow.send(m) } else { out.put(look_up(c, c.line.full[0], mut others, m, p)) }
         }
         slow.close()

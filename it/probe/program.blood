@@ -26,6 +26,15 @@ priv fn door() -> std.sys.SocketAddr needs { std.sys.Env } fails { std.NotFound,
     std.sys.SocketAddr.localhost(std.text.parse_u64(port)?.to_u16())
 }
 
+/// ほかのプラットフォームとの、HTTPの口。
+priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
+    let .Some(text) = std.sys.Env.var("JADE_HTTP") else { return .None }
+    let port: Option<u64> = try std.text.parse_u64(text)
+    let limit: Option<u64> = try millis("JADE_HTTP_MAX", 10_000_000)
+    let .Some(p) = port else { return .None }
+    .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0 })
+}
+
 priv fn millis(name: str, default: u64) -> u64 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
     match std.sys.Env.var(name) { .Some(s) => std.text.parse_u64(s)?, .None => default }
 }
@@ -41,8 +50,8 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     if std.sys.Env.var("JADE_TWIN") is .Some(ports) { return run_twin(settings, who, ports) }
     let listen: Option<std.sys.SocketAddr> = try door()
     let c = if std.sys.Env.var("JADE_MAIN") is .Some(name) {
-        jade.Container.main(jade.Platform { listen: settings.addr, name, classes: settings.classes })
-    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at }) } else { jade.Container.new(settings) }
+        jade.Container.main(jade.Platform { listen: settings.addr, name, classes: settings.classes, http: outside() })
+    } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, http: outside() }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {
         let done = scope {

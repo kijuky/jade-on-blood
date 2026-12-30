@@ -10,6 +10,7 @@ Package {
         Dep { name: "jade.acl", caps: [] }
         Dep { name: "jade.acl.text", caps: [] }
         Dep { name: "jade.internal.bytes", caps: [] }
+        Dep { name: "jade.internal.mtp", caps: [] }
         Dep { name: "jade.internal.sl", caps: [] }
         Dep { name: "jade.java", caps: [] }
         Dep { name: "jade.wire", caps: [.Net] }

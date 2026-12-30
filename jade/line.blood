@@ -46,6 +46,23 @@ fn Line.run(l: Line) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std
     if l.is_full() { l.full[0].run()? } else { l.split[0].run()? }
 }
 
+/// ほかのプラットフォームとの、HTTPの口（MTP）。JADEや、FIPAのHTTPの形で話すものとやり取りできる。
+///
+/// 暗号化はしない。だれがつないできたかも確かめないので、信用できるネットワークだけで待ち受けること。
+pub struct Http {
+    /// 待ち受ける住所。ポートに0は使えない。JADEの既定のポートは7778。
+    pub listen: std.sys.SocketAddr
+    /// ほかのプラットフォームから届く、この端末の名前か住所。省くと`listen`の住所。
+    pub host: str = ""
+    /// 受け取る1通の長さの上限。超えたら断る。
+    pub max_bytes: u64 = 10_485_760
+}
+
+fn gate(http: Option<Http>) -> Option<jade.internal.peer.Gate> {
+    let .Some(h) = http else { return .None }
+    .Some(jade.internal.peer.Gate { listen: h.listen, host: if h.host.len() > 0 { h.host.clone() } else { "${h.listen.ip()}" }, max_bytes: h.max_bytes })
+}
+
 /// 通常のコンテナーの、待ち受ける口。
 pub struct Door {
     /// 待ち受ける住所。ポートに0は使えない。ほかのコンテナーに教えるため。
@@ -54,6 +71,8 @@ pub struct Door {
     pub host: str = ""
     /// コンテナーの名前。省くか、もう使われていると、メインコンテナーが決める。
     pub name: str = ""
+    /// ほかのプラットフォームとの口。省くと、口のあるコンテナーに任せる。
+    pub http: Option<Http> = .None
 }
 
 /// 通常のコンテナーを作る。BackEndを挟まず、ほかのコンテナーと直接やり取りする。
@@ -63,6 +82,6 @@ pub struct Door {
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
     let host = if at.host.len() > 0 { at.host.clone() } else { "${at.listen.ip()}" }
-    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None }
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, gate: gate(at.http) }
     assemble(config.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

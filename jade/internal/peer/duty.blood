@@ -87,6 +87,12 @@ priv fn Member.pass_on(m: Member, o: Order) -> Value needs { jade.wire.Wire, std
             }
             .Null
         },
+        "2" if m.settings.gate is .Some(_) => {
+            if o.params.len() >= 4 && o.params[0] is .Envelope(e) && o.params[1] is .Bytes(payload) && o.params[2] is .Id(to) && o.params[3] is .Text(address) {
+                m.post(address, e, to, payload) catch { jade.wire.Broken { what } => return undelivered(what)? }
+            }
+            .Null
+        },
         "8" | "9" => {
             if o.params.len() >= 2 && o.params[0] is .Mtp(mtp) && o.params[1] is .Text(container) {
                 let route = Route { mtp: mtp.clone(), container: container.clone() }

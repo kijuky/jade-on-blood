@@ -1,0 +1,52 @@
+/// 封筒とメッセージの、2つの部分に分かれた本文（`multipart/mixed`）。
+///
+/// Written with reference to JADE 4.6.0 (jade.mtp.http.HTTPIO).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.mtp
+
+/// `payload`に現れない区切り。JADEは引用符で囲まれた区切りだけを読むので、囲むことが要る`=`を入れる。
+pub fn boundary_for(payload: Vec<u8>) -> str {
+    let n: u64 = 0
+    loop {
+        let out = "=_jade_$n"
+        if std.bytes.find(payload, 0, payload.len(), std.bytes.of_str(out)) >= payload.len() { return out }
+        n += 1
+    }
+}
+
+/// 改行の入れ方まで、JADEの形に合わせる。JADEは行ごとに読む。
+pub fn join_parts(boundary: str, envelope: str, payload: Vec<u8>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("This is not part of the MIME multipart encoded message.\r\n--$boundary\r\nContent-Type: application/xml\r\n\r\n")
+    out.push_str(envelope)
+    out.push_str("\r\n--$boundary\r\nContent-Type: application/text\r\n\r\n")
+    out.push_bytes(payload)
+    out.push_str("\r\n--$boundary--\r\n")
+    out
+}
+
+/// 封筒とメッセージ。
+pub fn split_parts(boundary: str, body: [u8]) -> (Vec<u8>, Vec<u8>) fails { jade.acl.Bad } {
+    let mark = std.bytes.of_str("\r\n--$boundary")
+    let first = if std.bytes.starts_with(body, mark.view_of()[2..]) { mark.len() - 2 } else { after(body, 0, mark)? }
+    let second = after(body, first, mark)?
+    let end = after(body, second, mark)?
+    (content(body[first..second - mark.len()])?, content(body[second..end - mark.len()])?)
+}
+
+/// `mark`のすぐ後ろの位置。
+priv fn after(body: [u8], from: u64, mark: Vec<u8>) -> u64 fails { jade.acl.Bad } {
+    let at = std.bytes.find(body, from, body.len, mark)
+    if at >= body.len { fail jade.acl.Bad { what: "expected an envelope and a message" } }
+    at + mark.len()
+}
+
+/// 部分の見出しを除いた中身。`part`は、区切りの行の改行から始まる。
+priv fn content(part: [u8]) -> Vec<u8> fails { jade.acl.Bad } {
+    let blank = std.bytes.find(part, 0, part.len, b"\r\n\r\n")
+    if blank >= part.len { fail jade.acl.Bad { what: "a part without a blank line" } }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(part[blank + 4..])
+    std.bytes.Bytes.into_vec(move out)
+}

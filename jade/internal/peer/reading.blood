@@ -113,7 +113,7 @@ priv fn get_order(mut r: std.bytes.Reader, depth: u64) -> Order fails { jade.acl
 
 priv fn get_parcel(mut r: std.bytes.Reader, depth: u64) -> Parcel fails { jade.acl.Bad } {
     let payload = get_bytes(mut r)?
-    let envelope: Option<Envelope> = if get_value(mut r, depth + 1)? is .Envelope(e) { .Some(e.clone()) } else { .None }
+    let envelope: Option<jade.internal.mtp.Envelope> = if get_value(mut r, depth + 1)? is .Envelope(e) { .Some(e.clone()) } else { .None }
     let _ = jade.internal.bytes.get_bool(mut r)?
     let _ = get_value(mut r, depth + 1)?
     Parcel { payload, envelope }
@@ -140,7 +140,7 @@ priv fn get_received(mut r: std.bytes.Reader) fails { jade.acl.Bad } {
     for _i in 0..2 { let _ = get_text(mut r)? }
 }
 
-priv fn get_envelope(mut r: std.bytes.Reader, depth: u64) -> Envelope fails { jade.acl.Bad } {
+priv fn get_envelope(mut r: std.bytes.Reader, depth: u64) -> jade.internal.mtp.Envelope fails { jade.acl.Bad } {
     let to = jade.internal.jicp.get_aids(mut r)?
     let from: Option<jade.acl.Aid> = if jade.internal.bytes.get_bool(mut r)? { .Some(jade.internal.jicp.get_aid(mut r)?) } else { .None }
     let _ = get_text(mut r)?
@@ -154,5 +154,5 @@ priv fn get_envelope(mut r: std.bytes.Reader, depth: u64) -> Envelope fails { ja
         let _ = get_text(mut r)?
         let _ = get_value(mut r, depth + 1)?
     }
-    Envelope { to, from, representation, encoding, length, date }
+    jade.internal.mtp.Envelope { to, from, representation, encoding, length, date }
 }

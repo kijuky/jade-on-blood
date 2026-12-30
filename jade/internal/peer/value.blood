@@ -30,21 +30,9 @@ struct Order {
 @derive(std.Eq)
 struct Mtp { name: str, class: str, addresses: Vec<str>, protocols: Vec<str> }
 
-/// メッセージの封筒のうち、使うものだけ。
-@derive(std.Eq)
-struct Envelope {
-    to: Vec<jade.acl.Aid>
-    from: Option<jade.acl.Aid>
-    representation: str
-    encoding: str
-    length: u64
-    /// 書いた時刻。1970年からのミリ秒。
-    date: u64
-}
-
 /// 運ばれるメッセージ。
 @derive(std.Eq)
-struct Parcel { payload: Vec<u8>, envelope: Option<Envelope> }
+struct Parcel { payload: Vec<u8>, envelope: Option<jade.internal.mtp.Envelope> }
 
 @derive(std.Eq)
 enum Value {
@@ -66,7 +54,7 @@ enum Value {
     Texts(Vec<str>),
     Bytes(Vec<u8>),
     Mtp(Mtp),
-    Envelope(Envelope),
+    Envelope(jade.internal.mtp.Envelope),
     Parcel(Parcel),
     /// JADEは、同じ相手へのメッセージが溜まると、まとめて送ってくる。
     Parcels(Vec<Parcel>),

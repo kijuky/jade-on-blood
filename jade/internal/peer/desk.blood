@@ -6,10 +6,12 @@
 namespace jade.internal.peer
 
 /// 同時に相手をする接続の数。超えたら、1つ答えるごとに切る。
-priv const CROWD: u64 = 200
+priv const CROWD: u64 = 150
+/// ほかのプラットフォームからの接続の数。超えたら断る。
+priv const OUTSIDERS: u64 = 40
 
-/// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。
-fn Member.receive_all(m: Member, door: jade.wire.Conn) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+/// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。`outside`なら、ほかのプラットフォームの相手。
+fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: bool) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let knocks = std.sync.Channel.new<jade.wire.Conn>(0)
     defer std.sync.Channel.close_drain(move knocks) { move c => jade.wire.Wire.close(move c) }
     scope {
@@ -21,23 +23,28 @@ fn Member.receive_all(m: Member, door: jade.wire.Conn) needs { jade.wire.Wire, s
                     continue
                 },
             }
+            while lives.find_index({ t => std.tasks.Task.is_finished(t) }) is .Some(at) {
+                if Vec.try_remove(mut lives, at) is .Some(t) { std.tasks.Task.join_ok(move t) }
+            }
+            if outside && lives.len() >= OUTSIDERS {
+                turn_away(move conn)
+                continue
+            }
             if move knocks.send(move conn) is .Err(e) {
                 match move e { .Full { item } | .Closed { item } => jade.wire.Wire.close(move item) }
                 break
             }
             let crowded = lives.len() >= CROWD
-            lives.push_linear(fork { m.attend(knocks, crowded) })
-            while lives.find_index({ t => std.tasks.Task.is_finished(t) }) is .Some(at) {
-                if Vec.try_remove(mut lives, at) is .Some(t) { std.tasks.Task.join_ok(move t) }
-            }
+            lives.push_linear(fork { m.attend(knocks, crowded, outside) })
         }
         Vec.drain_with(move lives) { move t => std.tasks.Task.cancel(move t) }
     }
 }
 
-priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowded: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowded: bool, outside: bool) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let conn = knocks.recv() catch { std.sync.ChannelClosed {} => return }
     defer jade.wire.Wire.close(move conn)
+    if outside { return m.attend_outsider(conn) }
     let buf = std.bytes.Bytes.new()
     try {
         loop {
