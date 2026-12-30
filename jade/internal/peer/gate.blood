@@ -10,22 +10,6 @@ priv const PATIENCE_MS: i64 = 60_000
 /// 1通の宛先の上限。
 priv const RECEIVERS_MAX: u64 = 100
 
-pub struct Gate {
-    pub listen: std.sys.SocketAddr
-    /// ほかのプラットフォームに教える、この端末の名前。
-    pub host: str
-    /// 受け取る本文の長さの上限。
-    pub max_bytes: u64
-}
-
-/// 自分の持つ口。JADEのものと同じ種類を名乗る。
-fn Member.own_routes(m: Member, container: str) -> Vec<Route> {
-    let .Some(g) = m.settings.gate else { return [] }
-    let host = if std.text.contains(g.host, ":") { "[${g.host}]" } else { g.host.clone() }
-    let mtp = Mtp { name: "fipa.mts.mtp.http.std", class: "jade.mtp.http.MessageTransportProtocol", addresses: ["http://$host:${g.listen.port()}/acc"], protocols: ["http"] }
-    [Route { mtp, container: container.clone() }]
-}
-
 // 受け取る ----------------------------------------------------------------------------------------------
 
 fn turn_away(move conn: jade.wire.Conn) needs { jade.wire.Wire, std.Log } {
@@ -39,8 +23,7 @@ priv fn decline(conn: jade.wire.Conn, code: u32, what: str) needs { jade.wire.Wi
 }
 
 /// 相手が切るか、黙るか、読めないものを送るまで、続けて受け取る。
-fn Member.attend_outsider(m: Member, conn: jade.wire.Conn) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
-    let .Some(g) = m.settings.gate else { return }
+fn Member.attend_outsider(m: Member, conn: jade.wire.Conn, g: Gate) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let rest: Vec<u8> = []
     try {
         loop {
@@ -104,7 +87,7 @@ fn Member.post(m: Member, address: str, e: jade.internal.mtp.Envelope, to: jade.
     let limit = m.settings.link.response_ms
     let addr = locate(a.host, a.port)?
     let code = try {
-        with_timeout(std.time.millis(limit.to_i64())) { knock(addr, limit, request)? }
+        with_timeout(std.time.millis(limit.to_i64())) { knock(a, addr, limit, request)? }
     } catch {
         std.tasks.Timeout {} => fail jade.wire.Broken { what: "no answer from $address" },
         jade.acl.Bad { what } => fail jade.wire.Broken { what },
@@ -113,8 +96,8 @@ fn Member.post(m: Member, address: str, e: jade.internal.mtp.Envelope, to: jade.
     if code >= 300 { fail jade.wire.Broken { what: "HTTP $code from $address" } }
 }
 
-priv fn knock(addr: std.sys.SocketAddr, limit: u64, request: Vec<u8>) -> u32 needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
-    let conn = jade.wire.Wire.connect(addr, limit)?
+priv fn knock(a: jade.internal.mtp.Address, addr: std.sys.SocketAddr, limit: u64, request: Vec<u8>) -> u32 needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
+    let conn = if a.secure { jade.wire.Wire.connect_private(a.host, addr, limit)? } else { jade.wire.Wire.connect(addr, limit)? }
     defer jade.wire.Wire.close(move conn)
     jade.wire.Wire.send(conn, request)?
     let buf = std.bytes.Bytes.new()

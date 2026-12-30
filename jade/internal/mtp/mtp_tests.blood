@@ -105,7 +105,8 @@ test "answers one after another are told apart, even when the body is skipped" {
 test "addresses are read, and lines cannot be slipped into the header" {
     assert Address.read("HTTP://h/a?b=1")? == Address { host: "h", port: 80, path: "/a?b=1" }
     assert Address.read("http://[::1]:7778")? == Address { host: "::1", port: 7778, path: "/" }
-    let texts: Vec<str> = ["https://h/", "http://", "http://:1/", "http://h:0/", "http://h:70000/", "http://h/ x", "http://h/\r\nX: y", "http://日本/"]
+    assert Address.read("https://h/")? == Address { host: "h", port: 443, path: "/", secure: true }
+    let texts: Vec<str> = ["ftp://h/", "https://", "http://", "http://:1/", "http://h:0/", "http://h:70000/", "http://h/ x", "http://h/\r\nX: y", "http://日本/"]
     for s in texts {
         let r: Option<Address> = try Address.read(s)
         assert r is .None

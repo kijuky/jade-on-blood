@@ -84,6 +84,15 @@ pub fn Member.set_suspended(m: Member, name: str, on: bool) needs { jade.wire.Wi
     m.command_about(name, MANAGEMENT, "3", [.Int(if on { SUSPENDED } else { ACTIVE })])?
 }
 
+/// `container`に、ほかのプラットフォームへの口を開けさせ、その住所を返す。
+pub fn Member.open_mtp(m: Member, container: str, address: str, class: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let asked: Value = if address == "" { .Null } else { .Text(address.clone()) }
+    let .Mtp(mtp) = m.command(container, Order { service: MESSAGING, name: "4", params: [asked, .Text(class.clone())] })? else { fail jade.acl.Bad { what: "no MTP" } }
+    if mtp.addresses.is_empty() { "" } else { mtp.addresses[0].clone() }
+}
+
+pub fn Member.close_mtp(m: Member, container: str, address: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } { let _ = m.command(container, Order { service: MESSAGING, name: "5", params: [.Text(address.clone())] })? }
+
 /// 監視の道具の頼みで、エージェントを見始めるか、やめる。`tool`と`targets`は、道具と、見られるエージェントの項目の名前。
 pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets: str, verb: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let who = jade.internal.sl.read_aid(body.field(tool))

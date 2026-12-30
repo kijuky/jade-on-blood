@@ -21,8 +21,8 @@ pub struct Settings {
     pub rivals: Vec<std.sys.SocketAddr> = []
     /// ほかのコンテナーへの命令を圧縮するか。
     pub squeeze: bool = false
-    /// ほかのプラットフォームへの、HTTPの口。
-    pub gate: Option<Gate> = .None
+    /// はじめから開ける、ほかのプラットフォームへの口。
+    pub gates: Vec<Gate> = []
 }
 
 /// コンテナーを動かす仕事への依頼。
@@ -71,6 +71,10 @@ struct State {
     perched: u32 = 0
     /// 前に届いた、エージェントの居場所。
     known: Map<str, Node>
+    /// ここで開いている口。
+    gates: Vec<Gate> = []
+    /// 閉じかけている口。
+    shutting: Vec<Gate> = []
     routes: Vec<Route> = []
     subscriptions: Vec<Subscription> = []
     /// 監視の道具と、それの見ているエージェント。
@@ -99,6 +103,11 @@ pub struct Member {
     errands: std.sync.Channel<Ask>
     /// 予備への知らせ。
     news: std.sync.Channel<News>
+    /// 開けたい口と、それを知らせる鈴。
+    doors: std.sync.Channel<Doorway>
+    bells: std.sync.Channel<()>
+    /// 口を1つ閉じた知らせ。
+    shut_doors: std.sync.Channel<()>
     /// 監視の道具への知らせ。
     sights: std.sync.Channel<Sight>
     /// メッセージを取り出したことまで見ている道具があるか。
@@ -120,6 +129,9 @@ pub fn Member.new(settings: Settings) -> Member {
         asks: std.sync.Channel.new<Ask>(0),
         errands: std.sync.Channel.new<Ask>(0),
         news: std.sync.Channel.new<News>(0),
+        doors: std.sync.Channel.new<Doorway>(0),
+        bells: std.sync.Channel.new<()>(0),
+        shut_doors: std.sync.Channel.new<()>(0),
         sights: std.sync.Channel.new<Sight>(0),
         deep: std.sync.Shared.new(std.sync.Atomic.new<bool>(false)),
         happenings: std.sync.Channel.new<Happening>(0),
@@ -130,12 +142,15 @@ pub fn Member.new(settings: Settings) -> Member {
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, news, sights, deep, happenings, fronts, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, doors, bells, shut_doors, sights, deep, happenings, fronts, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move errands) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move news) { move n => drop_news(move n) }
+    std.sync.Channel.close_drain(move doors) { move d => drop_doorway(move d) }
+    std.sync.Channel.release(move bells)
+    std.sync.Channel.release(move shut_doors)
     std.sync.Channel.release(move sights)
     std.sync.Shared.release(move deep)
     std.sync.Channel.release(move happenings)

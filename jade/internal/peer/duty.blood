@@ -96,12 +96,14 @@ priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wir
             }
             .Null
         },
-        "2" if m.settings.gate is .Some(_) => {
+        "2" => {
             if o.params.len() >= 4 && o.params[0] is .Envelope(e) && o.params[1] is .Bytes(payload) && o.params[2] is .Id(to) && o.params[3] is .Text(address) {
                 m.post(address, e, to, payload) catch { jade.wire.Broken { what } => return undelivered(what)? }
             }
             .Null
         },
+        "4" if seat == 0 => m.install(text_of(o.params, 0), text_of(o.params, 1))?,
+        "5" if seat == 0 => m.uninstall(text_of(o.params, 0))?,
         "8" | "9" => {
             if o.params.len() >= 2 && o.params[0] is .Mtp(mtp) && o.params[1] is .Text(container) {
                 let route = Route { mtp: mtp.clone(), container: container.clone() }

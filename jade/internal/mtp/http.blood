@@ -101,24 +101,26 @@ pub fn take_status(mut buf: std.bytes.Bytes) -> Option<u32> fails { jade.acl.Bad
 
 /// 送り先。
 @derive(std.Eq, std.Show)
-pub struct Address { pub host: str, pub port: u16, pub path: str }
+pub struct Address { pub host: str, pub port: u16, pub path: str, pub secure: bool = false }
 
-/// `http://ホスト:ポート/パス`。暗号化した`https`へは送れない。
+/// `http://ホスト:ポート/パス`か、暗号化した`https`。
 pub fn Address.read(url: str) -> Address fails { jade.acl.Bad } {
     // 住所はメッセージに書かれているので、見出しに行を足されないように。
     if url.len() > 2000 || std.bytes.of_str(url).any({ b => b <= 0x20 || b >= 0x7f }) { fail jade.acl.Bad { what: "bad address" } }
-    if !std.text.starts_with(std.text.ascii_lower_str(url), "http://") { fail jade.acl.Bad { what: "only http is supported: $url" } }
-    let rest = url[7..]
+    let lower = std.text.ascii_lower_str(url)
+    let secure = std.text.starts_with(lower, "https://")
+    if !secure && !std.text.starts_with(lower, "http://") { fail jade.acl.Bad { what: "only http and https are supported: $url" } }
+    let rest = url[if secure { 8 } else { 7 }..]
     let slash = std.text.find(rest, "/") catch { std.NotFound {} => rest.len() }
     let place = rest[..slash].clone()
     // IPv6の住所は、`[]`で囲む。
     let colon = if std.text.ends_with(place, "]") { place.len() } else { std.text.rfind(place, ":") catch { std.NotFound {} => place.len() } }
     let named = place[..colon].clone()
     let host = std.text.trim_matches(named, "[]")
-    let given: Option<u64> = if colon < place.len() { try std.text.parse_u64(place[colon + 1..]) } else { .Some(80) }
+    let given: Option<u64> = if colon < place.len() { try std.text.parse_u64(place[colon + 1..]) } else { .Some(if secure { 443 } else { 80 }) }
     let port = given ?? 0
     if host.len() == 0 || port == 0 || port > 65535 { fail jade.acl.Bad { what: "bad address: $url" } }
-    Address { host, port: port.to_u16(), path: if slash < rest.len() { rest[slash..].clone() } else { "/" } }
+    Address { host, port: port.to_u16(), path: if slash < rest.len() { rest[slash..].clone() } else { "/" }, secure }
 }
 
 /// 封筒とメッセージを送る要求。返事を受けたら切る。

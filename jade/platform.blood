@@ -36,6 +36,6 @@ pub fn Container.main(p: Platform) -> Container {
     let host = if p.host.len() > 0 { p.host.clone() } else { "${p.listen.ip()}" }
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
     let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
-    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gate: gate(p.http) }
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http) }
     assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

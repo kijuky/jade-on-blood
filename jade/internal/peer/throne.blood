@@ -55,7 +55,7 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
         } else {
             s.name = MAIN_NAME.clone()
             s.registry = Registry.new()
-            for r in m.own_routes(MAIN_NAME) { s.set_route(r, true) }
+            for r in s.own_routes(MAIN_NAME) { s.set_route(r, true) }
         }
         s.ring = Ring { behind: s.ring.behind.filter({ r => r.chief && r.node is .Some(_) }) }
         s.main = .None
