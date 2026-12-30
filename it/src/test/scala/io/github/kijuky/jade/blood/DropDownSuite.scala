@@ -80,6 +80,8 @@ class DropDownSuite extends FunSuite {
     withResting("JADE_MAX_DISCONNECTION_MS" -> "300")((platform, _, blood) => {
       platform.tell("blood", "nap 2500")
       blood.await("connection dropped")
+      // JADE が接続を閉じている途中に送ると、BackEnd はあきらめず、起きたときに届ける
+      Thread.sleep(300)
       platform.tell("blood", "lost")
       assertEquals(
         platform.next().map(_.getPerformative),
