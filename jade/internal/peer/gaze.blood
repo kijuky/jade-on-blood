@@ -60,8 +60,8 @@ fn Member.gaze(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.
         let done = jade.internal.sl.frame("start-notify")
         done.put("observed", jade.internal.sl.write_aid(target))
         let action: jade.internal.sl.Term = .List([.Word("action"), jade.internal.sl.write_aid(m.aid("ams")), done.term()])
-        m.inform(tool, "control", jade.internal.sl.Term.List([.List([.Word("done"), action])]).write())
-        if deep { m.inform(tool, "event", jade.internal.sl.occurred(state_change(target, "Active", "Active"))) }
+        m.show([m.notice(tool, "control", jade.internal.sl.Term.List([.List([.Word("done"), action])]).write())])
+        if deep { m.show([m.notice(tool, "event", jade.internal.sl.occurred(state_change(target, "Active", "Active")))]) }
     }
     .Null
 }
@@ -90,15 +90,18 @@ priv fn state_change(who: jade.acl.Aid, from: str, to: str) -> jade.internal.sl.
 
 fn Member.saw_state(m: Member, name: str, suspended: bool) {
     let (from, to) = if suspended { ("Active", "Suspended") } else { ("Suspended", "Active") }
-    m.show(name, true) { jade.internal.sl.occurred(state_change(m.aid(name), from, to)) }
+    m.show(m.notices(name, true) { jade.internal.sl.occurred(state_change(m.aid(name), from, to)) })
 }
 
-/// `x`が、`to`へ送られたか、`to`に届いたか、`to`に取り出された。それへの返事より先に知らせるために、届ける前に呼ぶ。監視の通知そのものは、数えない。
-fn Member.saw(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) {
-    if jade.internal.sl.is_introspection(x) { return }
+/// `x`が、`to`へ送られたか、`to`に届いた。それへの返事より先に知らせるために、届ける前に呼ぶ。
+fn Member.saw(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) { m.show(m.sightings(event, x, to)) }
+
+/// 送った、届いた、取り出したの、どれかの通知。監視の通知そのものは、数えない。
+priv fn Member.sightings(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) -> Vec<jade.acl.Message> {
+    if jade.internal.sl.is_introspection(x) { return [] }
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
     let who = if event == SENT { from } else { to }
-    m.show(who.local_name(), event == TAKEN) {
+    m.notices(who.local_name(), event == TAKEN) {
         let carried = jade.internal.sl.frame("acl-message")
         carried.put_text("acl-representation", "fipa.acl.rep.string.std")
         carried.put_text("payload", jade.acl.text.write(x))
@@ -110,20 +113,22 @@ fn Member.saw(m: Member, event: str, x: jade.acl.Message, to: jade.acl.Aid) {
     }
 }
 
-/// `name`を見ているツールがあれば、`content`を知らせる。`deep`なら、詳しく見ているものにだけ。
-priv fn Member.show(m: Member, name: str, deep: bool, content: || -> str from { content }) {
+/// `name`を見ているツールへの、`content`の通知。`deep`なら、詳しく見ているものにだけ。
+priv fn Member.notices(m: Member, name: str, deep: bool, content: || -> str from { content }) -> Vec<jade.acl.Message> {
     let tools = m.see { mut s =>
         let out: Vec<jade.acl.Aid> = []
         for g in s.gazes { if g.target == name && (g.deep || !deep) && !out.any({ a => a.name == g.tool.name }) { out.push(g.tool.clone()) } }
         out
     }
-    if tools.is_empty() { return }
+    if tools.is_empty() { return [] }
     let text = content()
-    for t in tools { m.inform(t, "event", text) }
+    tools.map({ t => m.notice(t, "event", text) })
 }
 
-priv fn Member.inform(m: Member, tool: jade.acl.Aid, topic: str, content: str) {
-    let x = jade.acl.Message {
+priv fn Member.show(m: Member, notices: Vec<jade.acl.Message>) { for x in notices { let _ = m.sights.send(.Letter(x.clone())) } }
+
+priv fn Member.notice(m: Member, tool: jade.acl.Aid, topic: str, content: str) -> jade.acl.Message {
+    jade.acl.Message {
         performative: .Inform,
         sender: .Some(m.aid("ams")),
         receivers: [tool.clone()],
@@ -133,22 +138,24 @@ priv fn Member.inform(m: Member, tool: jade.acl.Aid, topic: str, content: str) {
         conversation_id: .Some("${tool.name}-$topic"),
         properties: [jade.acl.Property { key: "JADE-ignore-failure", value: "true" }],
     }
-    let _ = m.sights.send(.Letter(x))
 }
 
 /// 通知を、起きた順に送り続ける。
 fn Member.run_sights(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     loop {
         match m.sights.recv() catch { std.sync.ChannelClosed {} => return } {
-            .Taken { name, message } => m.saw(TAKEN, message, m.aid(name)),
-            .Letter(x) => {
-                let to = x.receivers[0].clone()
-                m.hand_over(x, to) catch {
-                    // ツールはもういない。
-                    Refused { .. } => m.change_gazes { mut all => all.retain({ g => g.tool.name != to.name }) },
-                    jade.wire.Broken { what } | jade.acl.Bad { what } => std.Log.warn("cannot tell ${to.name} what happened: $what"),
-                }
-            },
+            // 並べ直すと、そのあとに送ったものの通知に追い越される。
+            .Taken { name, message } => for x in m.sightings(TAKEN, message, m.aid(name)) { m.deliver_notice(x) },
+            .Letter(x) => m.deliver_notice(x),
         }
+    }
+}
+
+priv fn Member.deliver_notice(m: Member, x: jade.acl.Message) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let to = x.receivers[0].clone()
+    m.hand_over(x, to) catch {
+        // ツールはもういない。
+        Refused { .. } => m.change_gazes { mut all => all.retain({ g => g.tool.name != to.name }) },
+        jade.wire.Broken { what } | jade.acl.Bad { what } => std.Log.warn("cannot tell ${to.name} what happened: $what"),
     }
 }
