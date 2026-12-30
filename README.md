@@ -247,7 +247,7 @@ DF への頼みは、`jade.df.registering` や `jade.df.subscribing` で作っ�
 ## WebAssembly のエージェント
 
 `jade.wasm` は、WebAssembly で書いたエージェントを動かし、ほかのプラットフォームとの間で、状態を持ったまま移動させます。
-モジュールとの約束も、移動の会話も、[kijuky/jade#16](https://github.com/kijuky/jade/pull/16) の `PROTOCOL.md`（第 1 版、まだ案）のとおりです。同じ約束を守る JADE や Pekko のホストと行き来できます。
+モジュールとの約束も、移動の会話も、kijuky/jade の [`PROTOCOL.md`](https://github.com/kijuky/jade/blob/main/jade-wasm-common/PROTOCOL.md)（第 1 版）のとおりです。同じ約束を守る JADE や Pekko のホストと行き来できます。
 
 WASM の実行環境は `jade.wasm.engine.Engine` の層として渡します。`jade.wasm.wasmtime` は、[Wasmtime](https://wasmtime.dev/) 48 の C API を使う層です。`include` と `libwasmtime.so` を `/usr/local` に置いてください。
 モジュールに使えるのは、約束のとおり WebAssembly 2.0 の範囲（SIMD を含む）です。末尾呼び出し、例外、GC、スレッドなどを使うモジュールは、読み込むときに断ります。
@@ -353,7 +353,7 @@ java -Djavax.net.ssl.keyStore=server.jks -Djavax.net.ssl.keyStorePassword=... \
 | DF の新着、変更、取り消しの知らせ（`jade.df.subscribe`） | できます。JADE が起動し直しても続き、そのとき合うものがもう 1 度届きます |
 | Java のオブジェクトの読み書き（`jade.java`） | できます。書けるのは、よく使う型だけです |
 | 控えによる引き継ぎ（`jade.replica`） | できます。控えは 1 つでも、2 つ以上でも構いません |
-| WebAssembly のエージェントと、その移動（`jade.wasm`） | できます。約束がまだ案なので、変わることがあります |
+| WebAssembly のエージェントと、その移動（`jade.wasm`） | できます |
 | 通常のコンテナーとしての参加（`Container.full`） | できます |
 | メインコンテナー（`Container.main`） | できます。AMS と DF も動きます。予備のメインコンテナーは作れません |
 | トピックの購読と、トピックへの送信（`subscribe`、`Aid.topic`） | できます。JADE の側で `TopicManagementService` を動かしてください |
@@ -394,7 +394,7 @@ FrontEnd の側からは避けられません。
 ## 結合テスト
 
 [`it`](it) は独立した sbt のプロジェクトで、Maven Central の [`jade-4.6.0`](https://central.sonatype.com/artifact/io.github.kijuky/jade-4.6.0) を起動し、見本と [`probe`](it/probe) をつないで確かめます。TLS の鍵は、テストのたびに作ります。
-WASM のエージェントを動かす JADE の側はまだ公開されていないので、サブモジュールの `it/jade`（kijuky/jade#16 の途中のコミット）のソースから作ります。
+WASM のエージェントを動かす JADE の側はまだ公開されていないので、サブモジュールの `it/jade`（kijuky/jade のコミット）のソースから作ります。
 
 ```shell
 blood build echo_tcp.main -o build/echo_tcp
