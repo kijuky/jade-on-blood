@@ -2,7 +2,7 @@ namespace jade
 
 priv fn pick(asked: str) -> str {
     let known: Vec<str> = ["plain", "a.Echo[version=1]", "a.Echo[version=2]", "guest[runtime=wasm,sha256=ab12]"]
-    resolve(known, asked) catch { jade.acl.Bad { what } => return what }
+    jade.internal.kind.resolve(known, asked) catch { jade.acl.Bad { what } => return what }
 }
 
 test "a class name is matched on every key that was asked for" {

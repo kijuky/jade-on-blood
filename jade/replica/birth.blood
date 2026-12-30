@@ -1,0 +1,45 @@
+/// AMSからの、エージェントの作成と、一時停止と再開。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.replica
+
+/// JADEに登録し、`Born`を片づける。
+fn Node.bear(n: Node, l: jade.internal.jicp.Link, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.Refused, jade.internal.jicp.Closed, jade.acl.Bad } {
+    n.enroll(l, h)?
+    n.act(l, mut h, Entry { cause: .Born, at_ms: now_ms }, { s, e => step(s, e) })?
+    std.Log.info("the standby has seq ${h.seq}")
+}
+
+/// 登録を取り消す。登録していなくても、困らない。
+fn Node.bury(n: Node, l: jade.internal.jicp.Link, h: Held) fails { jade.internal.jicp.Closed, jade.acl.Bad } {
+    let _ = n
+    let _ = l.call(jade.internal.jicp.Command { code: jade.internal.jicp.DEAD_AGENT, params: [.Text(h.core.name.clone())] })?
+}
+
+/// 作成の依頼に応える。登録が済んでから、返事をする。
+///
+/// 返事の前にリーダーが替わると、同じ依頼がもう1度届く。そのときは、もう済んでいるか、続きをする。
+fn Node.create(n: Node, l: jade.internal.jicp.Link, params: Vec<jade.internal.jicp.Param>, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> jade.internal.jicp.Command needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
+    let name = jade.internal.jicp.text_at(params, 0)
+    let _ = jade.internal.kind.resolve([n.pair.kind.clone()], jade.internal.jicp.text_at(params, 1)) catch { jade.acl.Bad { what } => return unable(what) }
+    if h.core.born && h.core.name == name && n.pair.name == "" { return jade.internal.jicp.ok() }
+    if h.core.born || n.pair.name != "" { return unable("this group has its agent already") }
+    let arguments: Vec<str> = if params.len() > 2 && params[2] is .Texts(xs) { xs.clone() } else { [] }
+    n.act(l, mut h, Entry { cause: .Created { name: name.clone(), arguments }, at_ms: now_ms }, { s, e => step(s, e) })?
+    n.bear(l, now_ms, mut h, { s, e => step(s, e) }) catch {
+        jade.Refused { class, message } => {
+            n.act(l, mut h, Entry { cause: .Created { name: "", arguments: [] }, at_ms: now_ms }, { s, e => step(s, e) })?
+            return unable("$class $message")
+        },
+        _ => ?,
+    }
+    jade.internal.jicp.ok()
+}
+
+/// 一時停止するか、再開する。JADEに知らせるまでを済ませる。
+fn Node.rest(n: Node, l: jade.internal.jicp.Link, on: bool, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
+    n.act(l, mut h, Entry { cause: .Rested(on), at_ms: now_ms }, { s, e => step(s, e) })?
+    n.deliver(l, mut h)?
+}

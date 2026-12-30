@@ -4,12 +4,13 @@ package io.github.kijuky.jade.blood
   *
   * リーダーは `main` の口から、レプリカは JADE に直につなぎます。`toStandby` は、リーダーからレプリカへの口です。
   *
-  * `environment` は、両方に渡す環境変数です。
+  * `environment` は、両方に渡す環境変数です。`created` なら、AMS から作成されるのを待ちます。
   */
 class Twins(
     platform: JadePlatform,
     main: Int,
-    environment: Map[String, String] = Map.empty
+    environment: Map[String, String] = Map.empty,
+    created: Boolean = false
 ) extends AutoCloseable {
   private val leaderPort = JadePlatform.freePort()
   private val standbyPort = JadePlatform.freePort()
@@ -27,7 +28,8 @@ class Twins(
     Program.startProbe(
       port,
       "blood",
-      environment ++ more + ("JADE_TWIN" -> ports)
+      environment ++ more +
+        ("JADE_TWIN" -> (if (created) s"$ports created" else ports))
     )
 
   /** 状態を持たないレプリカを、もう 1 度動かします。 */

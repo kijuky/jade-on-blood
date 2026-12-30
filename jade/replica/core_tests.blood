@@ -3,14 +3,14 @@ namespace jade.replica
 
 priv fn start() -> Held {
     let seat = jade.internal.jicp.Seat { at: 0, platform: "P", mediator: "BE-1", out: 0, last: .None }
-    Held { epoch: 1, seq: 0, core: Core { state: [] }, seat }
+    Held { epoch: 1, seq: 0, core: Core { name: "me", state: [] }, seat }
 }
 
 priv fn text(to: str, s: str) -> jade.acl.Message { jade.acl.Message { performative: .Inform, receivers: [jade.acl.Aid.of(to)], content: .Text(s.clone()) } }
 
 /// 届いた語を状態につなげ、語のとおりにする。
 priv fn step(state: Vec<u8>, e: Event) -> Result<Turn, jade.acl.Bad> {
-    let word = match e { .Born { me } => me.name.clone(), .Alarm { name } => name.clone(), .Message(m) => m.text() }
+    let word = match e { .Born { me, arguments } => std.text.join([me.name.clone(), std.text.join(arguments, "")], ""), .Alarm { name } => name.clone(), .Message(m) => m.text() }
     let out = state.clone()
     out.push_bytes(std.bytes.of_str(word))
     let wants: Vec<Want> = match word {
@@ -30,7 +30,7 @@ priv fn told(word: str, at_ms: u64) -> Entry fails { jade.acl.Bad } { Entry { ca
 
 priv fn after(h: Held, entries: Vec<Entry>) -> Held fails { jade.acl.Bad } {
     let out = h.clone()
-    for e in entries { out = out.apply("me", e, { s, x => step(s, x) })? }
+    for e in entries { out = out.apply(e, { s, x => step(s, x) })? }
     out
 }
 
@@ -62,6 +62,17 @@ test "a standing message needs a conversation" {
     assert (try after(start(), [bad])) is .Err(_)
 }
 
+test "while suspended, messages wait in line and nothing is done" {
+    let h = after(start(), [Entry { cause: .Created { name: "you", arguments: ["x", "y"] }, at_ms: 0 }, Entry { cause: .Born, at_ms: 0 }, Entry { cause: .Rested(true), at_ms: 1 }])?
+    assert h.core.name == "you" && h.core.born && h.core.state == std.bytes.of_str("you@Pxy")
+    assert h.wants == [jade.internal.jicp.rested("you", true).encode()?]
+    let waiting = after(h, [told("a", 2)?, told("b", 3)?])?
+    assert waiting.core.state == h.core.state && waiting.core.inbox.len() == 2 && waiting.wants.is_empty()
+    let inbox = Entry { cause: .Inbox, at_ms: 4 }
+    let done = after(waiting, [Entry { cause: .Rested(false), at_ms: 4 }, inbox.clone(), inbox])?
+    assert done.core.state == std.bytes.of_str("you@Pxyab")
+}
+
 test "replaying the events gives the same copy" {
     let entries: Vec<Entry> = [told("wake", 5)?, told("self", 9)?, Entry { cause: .Inbox, at_ms: 9 }, told("bye", 12)?]
     let done = after(start(), entries)?
@@ -69,10 +80,10 @@ test "replaying the events gives the same copy" {
     kept.log = entries
     kept.seq = 4
     kept.sum = done.digest()
-    let back = kept.replay("me", { s, e => step(s, e) })?
+    let back = kept.replay({ s, e => step(s, e) })?
     assert back.core == done.core && back.wants == done.wants && back.finish && back.seq == 4 && back.log.len() == 0
     // 同じ出来事に違う結果を返す`step`は、続けない。
-    let other = try kept.replay("me", { s, _ => .Ok(Turn { state: s.clone(), wants: [] }) })
+    let other = try kept.replay({ s, _ => .Ok(Turn { state: s.clone(), wants: [] }) })
     assert other is .Err(_)
 }
 

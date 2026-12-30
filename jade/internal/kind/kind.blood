@@ -32,3 +32,21 @@ pub fn Kind.option(k: Kind, key: str) -> Option<str> {
     for o in k.options { if o.key == key { return .Some(o.value.clone()) } }
     .None
 }
+
+/// `known`から、頼まれた種類`asked`に合う最初のものを選ぶ。
+///
+/// `asked`のキーは、すべて`known`の側にも同じ値で書いてあること。知らないキーを黙って無視すると、頼まれたのとは
+/// 違うものを動かしてしまう。
+pub fn resolve(known: Vec<str>, asked: str) -> str fails { jade.acl.Bad } {
+    let wanted = Kind.read(asked)?
+    let why = "class ${wanted.name} not found"
+    for text in known {
+        let kind = Kind.read(text)?
+        if kind.name != wanted.name { continue }
+        if !kind.options.any({ o => o.key == RUNTIME }) { kind.options.push(jade.acl.Property { key: RUNTIME, value: "blood" }) }
+        let .Some(at) = wanted.options.find_index({ o => !kind.options.any({ has => has == o }) }) else { return text.clone() }
+        let lacking = wanted.options[at]
+        why = "class ${wanted.name} is not available with ${lacking.key}=${lacking.value}"
+    }
+    fail jade.acl.Bad { what: why }
+}

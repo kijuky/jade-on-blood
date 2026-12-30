@@ -69,21 +69,30 @@ priv fn Timeline.now_ms(t: Timeline) -> u64 needs { std.sys.Clock } { t.at_ms + 
 /// 届いたことを、1つずつ片づけ続ける。エージェントが終わったら`true`、続けられなければ`false`。
 priv fn Node.govern(n: Node, l: jade.internal.jicp.Link, t: Timeline, mut h: Held, fresh: bool, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { std.sys.Clock, std.Log } fails { jade.Ended } {
     try {
-        if fresh {
-            l.wait()?
-            n.enroll(l, h)?
-            n.act(l, mut h, Entry { cause: .Born, at_ms: t.now_ms() }, { s, e => step(s, e) })?
-            std.Log.info("the standby has seq ${h.seq}")
+        if fresh { l.wait()? }
+        if n.pair.name == "" && !h.core.born {
+            // 待っている間にリーダーが替わっても、同じBackEndで待てるように預ける。
+            if fresh { n.snapshot(l, mut h)? } else if h.core.name != "" { n.bury(l, h)? }
+            std.Log.info("waiting to be created as ${n.pair.kind}")
+        } else if !h.core.born {
+            // 前のリーダーが、登録したところで落ちたのかもしれない。
+            if !fresh { n.bury(l, h)? }
+            n.bear(l, t.now_ms(), mut h, { s, e => step(s, e) })?
         }
         loop {
             n.deliver(l, mut h)?
             if h.finish {
-                let _ = l.call(jade.internal.jicp.Command { code: jade.internal.jicp.DEAD_AGENT, params: [.Text(n.pair.name.clone())] })?
+                n.bury(l, h)?
                 return true
             }
             if n.see({ mut p => p.wanted }) { n.snapshot(l, mut h)? }
             let now = t.now_ms()
             let wait = TICK_MS
+            // 一時停止している間は、JADEからのコマンドだけを待つ。
+            if h.core.suspended || !h.core.born {
+                if l.poll_request(TICK_MS)? is .Some(r) && n.obey(l, move r, now, mut h, { s, e => step(s, e) })? { return true }
+                continue
+            }
             if h.core.inbox.len() > 0 {
                 n.act(l, mut h, Entry { cause: .Inbox, at_ms: now }, { s, e => step(s, e) })?
                 continue
@@ -106,27 +115,40 @@ priv fn Node.govern(n: Node, l: jade.internal.jicp.Link, t: Timeline, mut h: Hel
 }
 
 /// JADEからのコマンドに応える。エージェントが終わったら`true`。
-priv fn Node.obey(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { std.sys.Clock, std.Log } fails { Fallen, jade.acl.Bad } {
+priv fn Node.obey(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
     let code = r.command.code
     if code == jade.internal.jicp.MESSAGE_IN {
         n.handle(l, move r, now_ms, mut h, { s, e => step(s, e) })?
         return false
     }
-    let reply = match code {
-        // BackEndが作り直された。登録し直して、レプリカに新しい接続を伝える。
-        jade.internal.jicp.SYNCH => {
-            let again: Option<()> = try n.enroll(l, h)
-            n.see { mut p => p.wanted = p.paired }
-            if again is .Some(_) { jade.internal.jicp.ok() } else { unable("cannot register again") }
-        },
-        jade.internal.jicp.KILL_AGENT | jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
-        _ => unable("not supported by a replicated agent"),
-    }
+    let reply = n.decide(l, r.command, now_ms, mut h, { s, e => step(s, e) }) catch { e => {
+        jade.internal.jicp.Request.forget(move r)
+        fail e
+    } }
     l.reply(move r, reply)?
     code == jade.internal.jicp.KILL_AGENT
 }
 
-priv fn unable(what: str) -> jade.internal.jicp.Command { jade.internal.jicp.failed("jade.core.IMTPException", what) }
+/// メッセージのほかのコマンドへの返事。
+priv fn Node.decide(n: Node, l: jade.internal.jicp.Link, command: jade.internal.jicp.Command, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> jade.internal.jicp.Command needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
+    match command.code {
+        // BackEndが作り直された。登録し直して、レプリカに新しい接続を伝える。
+        jade.internal.jicp.SYNCH => {
+            let again: Option<()> = if h.core.born { try n.enroll(l, h) } else { .Some(()) }
+            n.see { mut p => p.wanted = p.paired }
+            if again is .Some(_) { jade.internal.jicp.ok() } else { unable("cannot register again") }
+        },
+        jade.internal.jicp.CREATE_AGENT => n.create(l, command.params, now_ms, mut h, { s, e => step(s, e) })?,
+        jade.internal.jicp.SUSPEND_AGENT | jade.internal.jicp.RESUME_AGENT => {
+            n.rest(l, command.code == jade.internal.jicp.SUSPEND_AGENT, now_ms, mut h, { s, e => step(s, e) })?
+            jade.internal.jicp.ok()
+        },
+        jade.internal.jicp.KILL_AGENT | jade.internal.jicp.EXIT => jade.internal.jicp.ok(),
+        _ => unable("not supported by a replicated agent"),
+    }
+}
+
+fn unable(what: str) -> jade.internal.jicp.Command { jade.internal.jicp.failed("jade.core.IMTPException", what) }
 
 /// 届いた1通を片づける。レプリカに預けてから、JADEに受け取ったと返す。
 priv fn Node.handle(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.acl.Bad } {
@@ -153,7 +175,7 @@ priv fn Node.answered(n: Node, h: Held, seat: jade.internal.jicp.Seat, r: jade.i
 }
 
 /// JADEから届いたのでないことを、1つ片づける。
-priv fn Node.act(n: Node, l: jade.internal.jicp.Link, mut h: Held, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.acl.Bad } {
+fn Node.act(n: Node, l: jade.internal.jicp.Link, mut h: Held, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.acl.Bad } {
     let (held, brief) = n.settle(h, l.seat(), entry, { s, e => step(s, e) })?
     n.commit(l, held, brief)?
     h = held
@@ -163,7 +185,7 @@ priv fn Node.act(n: Node, l: jade.internal.jicp.Link, mut h: Held, entry: Entry,
 priv fn Node.settle(n: Node, h: Held, seat: jade.internal.jicp.Seat, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> (Held, Option<Entry>) fails { jade.acl.Bad } {
     let from = h.clone()
     from.seat = seat.clone()
-    let held = from.apply(n.pair.name, entry, { s, e => step(s, e) })?
+    let held = from.apply(entry, { s, e => step(s, e) })?
     // やり直しに使うプラットフォームの名前が違うと、同じ結果にならない。
     if held.seq % n.pair.snapshot_every == 0 || h.seat.platform != seat.platform { return (held, .None) }
     held.sum = held.digest()
@@ -173,7 +195,7 @@ priv fn Node.settle(n: Node, h: Held, seat: jade.internal.jicp.Seat, entry: Entr
 /// 送ると決めたものを、順に送る。2つ目からは、どこまで送ったかをレプリカに伝えてから送る。
 ///
 /// レプリカが送り直すとき、届いたか分からないのは1つだけになる。それは同じ番号で送るので、BackEndが重複を捨てる。
-priv fn Node.deliver(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
+fn Node.deliver(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
     if h.sent == h.wants.len() && !h.finish { return }
     loop {
         if h.sent > 0 { n.report(l, h)? }
@@ -207,9 +229,10 @@ priv fn Node.snapshot(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { 
 }
 
 /// JADEに登録する。BackEndの作り直しのあとなら、続いている頼みも、もう1度送る。
-priv fn Node.enroll(n: Node, l: jade.internal.jicp.Link, h: Held) fails { jade.Refused, jade.internal.jicp.Closed, jade.acl.Bad } {
-    let commands: Vec<Vec<u8>> = [jade.internal.jicp.born(n.pair.name).encode()?]
+fn Node.enroll(n: Node, l: jade.internal.jicp.Link, h: Held) fails { jade.Refused, jade.internal.jicp.Closed, jade.acl.Bad } {
+    let commands: Vec<Vec<u8>> = [jade.internal.jicp.born(h.core.name).encode()?]
     for s in h.core.standing { commands.push(s.command.clone()) }
+    if h.core.suspended { commands.push(jade.internal.jicp.rested(h.core.name, true).encode()?) }
     for c in commands {
         let reply = l.call_encoded(c)?
         if reply.code != jade.internal.jicp.OK { fail jade.Refused { class: jade.internal.jicp.text_at(reply.params, 1), message: jade.internal.jicp.text_at(reply.params, 2) } }

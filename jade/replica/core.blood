@@ -7,12 +7,20 @@ namespace jade.replica
 /// エージェントの中身。
 @derive(std.Eq, bind.Pack)
 struct Core {
+    /// エージェントの名前。AMSから作成されるのを待つ間は空。
+    name: str = ""
+    /// AMSから作成されたときの引数。
+    arguments: Vec<str> = []
+    /// JADEに登録し、`Born`を片づけたか。
+    born: bool = false
+    /// 一時停止しているか。その間に届いたメッセージは`inbox`にためる。
+    suspended: bool = false
     /// `step`の状態を並べたもの。
     state: Vec<u8>
     /// 最後に片づけた時刻。
     now_ms: u64 = 0
     alarms: Vec<Alarm> = []
-    /// 自分から自分へ送ったもの。[[jade.internal.jicp.message_out]]の形。
+    /// 自分から自分へ送ったものと、一時停止の間に届いたもの。1つ目の引数がメッセージのコマンド。
     inbox: Vec<Vec<u8>> = []
     /// BackEndが作り直されたら、もう1度送るコマンド。
     standing: Vec<Standing> = []
@@ -27,12 +35,16 @@ struct Standing { id: str, command: Vec<u8> }
 /// 片づけること。
 @derive(std.Eq, bind.Pack)
 enum Cause {
+    /// AMSから作成された。`name`が空なら、登録できなかったので、取り消す。
+    Created { name: str, arguments: Vec<str> },
     Born,
     /// JADEから届いたコマンド。
     Command(Vec<u8>),
     /// 自分に送ったものの、1つ目。
     Inbox,
     Alarm { name: str },
+    /// 一時停止したか、再開した。
+    Rested(bool),
 }
 
 @derive(std.Eq, bind.Pack)
@@ -42,12 +54,15 @@ struct Entry { cause: Cause, at_ms: u64 }
 struct Turn { state: Vec<u8>, wants: Vec<Want> }
 
 /// `entry`を片づけたあとの写し。まだ何も外に見せない。
-fn Held.apply(h: Held, name: str, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
+fn Held.apply(h: Held, entry: Entry, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
     let platform = h.seat.platform.clone()
-    let me = jade.acl.Aid.of("$name@$platform")
     let core = h.core.clone()
     core.now_ms = entry.at_ms
-    let event = core.take(entry.cause, me)?
+    let me = jade.acl.Aid.of("${core.name}@$platform")
+    let .Some(event) = core.take(entry.cause, me)? else {
+        let wants: Vec<Vec<u8>> = if entry.cause is .Rested(on) { [jade.internal.jicp.rested(core.name, on).encode()?] } else { [] }
+        return Held { epoch: h.epoch, seq: h.seq + 1, core, wants, seat: h.seat.clone() }
+    }
     let turn = step(core.state, event)?
     core.state = turn.state.clone()
     let wants: Vec<Vec<u8>> = []
@@ -103,20 +118,38 @@ priv fn Core.send(mut c: Core, platform: str, me: jade.acl.Aid, m: jade.acl.Mess
     if out.receivers.any({ to => to.name != me.name }) { [command] } else { [] }
 }
 
-/// `cause`を取り出して、`step`に渡す形にする。
-priv fn Core.take(mut c: Core, cause: Cause, me: jade.acl.Aid) -> Event fails { jade.acl.Bad } {
+/// `cause`を取り出して、`step`に渡す形にする。`step`が要らなければ`.None`。
+priv fn Core.take(mut c: Core, cause: Cause, me: jade.acl.Aid) -> Option<Event> fails { jade.acl.Bad } {
     match cause {
-        .Born => .Born { me: me.clone() },
-        .Command(bytes) => .Message(message(bytes)?),
+        .Created { name, arguments } => {
+            c.name = name.clone()
+            c.arguments = arguments.clone()
+            .None
+        },
+        .Rested(on) => {
+            c.suspended = on
+            .None
+        },
+        .Born => {
+            c.born = true
+            .Some(.Born { me: me.clone(), arguments: c.arguments.clone() })
+        },
+        .Command(bytes) => {
+            if c.suspended {
+                c.inbox.push(bytes.clone())
+                return .None
+            }
+            .Some(.Message(message(bytes)?))
+        },
         .Inbox => {
             if c.inbox.len() == 0 { fail jade.acl.Bad { what: "nothing to itself" } }
             let first = c.inbox[0].clone()
             c.inbox = c.inbox[1..c.inbox.len()].to_vec()
-            .Message(message(first)?)
+            .Some(.Message(message(first)?))
         },
         .Alarm { name } => {
             c.alarms.retain({ a => a.name != name })
-            .Alarm { name: name.clone() }
+            .Some(.Alarm { name: name.clone() })
         },
     }
 }
@@ -150,11 +183,11 @@ fn Held.digest(h: Held) -> Vec<u8> {
 }
 
 /// 預かった出来事を片づけて、続きを始められる形にする。
-fn Held.replay(h: Held, name: str, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
+fn Held.replay(h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Held fails { jade.acl.Bad } {
     if h.log.len() == 0 { return h.clone() }
     let out = h.clone()
     out.seq = h.seq - h.log.len()
-    for e in h.log { out = out.apply(name, e, { s, x => step(s, x) })? }
+    for e in h.log { out = out.apply(e, { s, x => step(s, x) })? }
     if out.digest() != h.sum { fail jade.acl.Bad { what: "the step gives another result for the same event" } }
     out.sent = h.sent
     out

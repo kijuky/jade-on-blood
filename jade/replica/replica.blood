@@ -10,7 +10,7 @@ namespace jade.replica
 
 /// 同じエージェントを動かすプロセスの組。`listen`、`peer`、`others`、`first`のほかは、どのプロセスでも同じにする。
 pub struct Pair {
-    /// エージェントの名前。`@`より前。
+    /// エージェントの名前。`@`より前。空なら、AMSから`kind`で作成されるまで待ち、そのときの名前になる。
     pub name: str
     /// エージェントの種類と版。状態の形や`step`を変えたら、これも変える。違うものどうしは組まない。
     pub kind: str
@@ -36,8 +36,8 @@ pub struct Pair {
 
 /// 起きたこと。
 pub enum Event {
-    /// JADEに登録された。始めに1度だけ起きる。
-    Born { me: jade.acl.Aid },
+    /// JADEに登録された。始めに1度だけ起きる。`arguments`は、AMSから作成されたときの引数。
+    Born { me: jade.acl.Aid, arguments: Vec<str> },
     Message(jade.acl.Message),
     /// [[Want.SetAlarm]]で頼んだ時刻になった。リーダーが替わる間は遅れる。
     Alarm { name: str },

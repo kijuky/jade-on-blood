@@ -17,16 +17,16 @@ fn pause(ms: u64) -> bool needs { std.tasks.Tasks } { (try std.tasks.sleep(std.t
 /// レプリカとリーダーを行き来しながら、エージェントが終わるまで動かし、最後の状態を返す。
 fn Node.serve(n: Node, settings: jade.internal.jicp.Settings, start: Vec<u8>, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Vec<u8> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     loop {
-        let duty = n.await_duty(start)
+        let duty = n.await_duty(Core { name: n.pair.name.clone(), state: start.clone() })
         let (.Over(kept) | .Lead(kept)) = duty
-        let held = kept.replay(n.pair.name, { s, e => step(s, e) }) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
+        let held = kept.replay({ s, e => step(s, e) }) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
         if duty is .Over(_) { return held.core.state }
-        std.Log.info("leading ${n.pair.name}, epoch ${held.epoch}, seq ${held.seq}")
+        std.Log.info("leading ${if held.core.name == "" { n.pair.kind } else { held.core.name }}, epoch ${held.epoch}, seq ${held.seq}")
         if n.reign(settings, held, { s, e => step(s, e) })? is .Some(end) { return end }
     }
 }
 
-priv fn Node.await_duty(n: Node, start: Vec<u8>) -> Duty needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
+priv fn Node.await_duty(n: Node, start: Core) -> Duty needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let asked_at: u64 = 0
     let seen_at = std.sys.Clock.now()
     loop {
@@ -47,7 +47,7 @@ priv fn Node.await_duty(n: Node, start: Vec<u8>) -> Duty needs { std.sys.Net, st
 priv fn Node.is_blank(n: Node) -> bool { n.see { mut p => p.role == .Blank } }
 
 /// だれも状態を持っていなければ、始めの状態でリーダーになる。1人でも答えないうちは、持っているかもしれないので待つ。
-priv fn Node.found(n: Node, start: Vec<u8>) -> Option<Held> needs { std.sys.Net, std.sys.Random, std.tasks.Tasks, std.Log } {
+priv fn Node.found(n: Node, start: Core) -> Option<Held> needs { std.sys.Net, std.sys.Random, std.tasks.Tasks, std.Log } {
     let answers = n.canvass(.Status, n.pair.beat_ms)
     if answers.len() < n.mates() { return .None }
     let top: u64 = 0
@@ -63,9 +63,9 @@ priv fn Node.found(n: Node, start: Vec<u8>) -> Option<Held> needs { std.sys.Net,
     }
 }
 
-fn unborn(epoch: u64, start: Vec<u8>) -> Held {
+fn unborn(epoch: u64, start: Core) -> Held {
     let seat = jade.internal.jicp.Seat { at: 0, platform: "", mediator: "", out: 0, last: .None }
-    Held { epoch, seq: 0, core: Core { state: start.clone() }, seat }
+    Held { epoch, seq: 0, core: start.clone(), seat }
 }
 
 /// 相手が役目を終えていたら、一緒に終わる。レプリカが1つで、便りが途絶えていたら、リーダーになる。

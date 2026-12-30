@@ -13,7 +13,7 @@
 ///
 /// 環境変数は次のとおり。
 ///
-///     JADE_TWIN           LISTEN PEER... [first]（どれも手元のポート）
+///     JADE_TWIN           LISTEN PEER... [first] [created]（どれも手元のポート。createdなら、AMSから作成されるのを待つ）
 ///     JADE_TWIN_KEY       64桁の16進数の鍵
 ///     JADE_TWIN_EVERY     状態を丸ごと預ける間隔
 namespace probe
@@ -28,12 +28,12 @@ priv struct Diary {
 }
 
 priv fn pair(name: str, ports: str) -> jade.replica.Pair needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
-    let first = false
+    let (first, created) = (false, false)
     let at: Vec<std.sys.SocketAddr> = []
-    for w in split(ports) { if w == "first" { first = true } else { at.push(local(w)?) } }
+    for w in split(ports) { if w == "first" { first = true } else if w == "created" { created = true } else { at.push(local(w)?) } }
     if at.len() < 2 { fail std.Malformed { at: 0 } }
     let p = jade.replica.Pair {
-        name: name.clone(),
+        name: if created { "" } else { name.clone() },
         kind: "probe.Diary[version=2]",
         listen: at[0],
         peer: at[1],
@@ -58,8 +58,9 @@ priv fn local(port: str) -> std.sys.SocketAddr fails { std.Malformed, std.Overfl
 priv fn live(d: Diary, e: jade.replica.Event) -> jade.replica.Next<Diary> {
     let state = Diary { lines: d.lines.clone(), me: d.me.clone(), owner: d.owner.clone(), pad: d.pad.clone() }
     let wants = match e {
-        .Born { me } => {
+        .Born { me, arguments } => {
             state.me = me.name.clone()
+            state.lines = arguments.clone()
             []
         },
         .Alarm { name } => state.note(name),
@@ -133,7 +134,7 @@ priv fn say(m: jade.acl.Message, text: str) -> jade.replica.Want {
 priv fn run_twin(config: jade.Config, name: str, ports: str) -> u8 needs { std.sys.Env, jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let known: Option<jade.replica.Pair> = try pair(name, ports)
     let .Some(p) = known else {
-        complain("JADE_TWIN: LISTEN PEER... [first]")
+        complain("JADE_TWIN: LISTEN PEER... [first] [created]")
         return 2
     }
     let end = jade.replica.run_events(config, p, Diary {}, { d, e => live(d, e) }) catch {

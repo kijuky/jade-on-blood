@@ -17,7 +17,7 @@ priv fn register_again(c: Container) -> jade.internal.jicp.Command needs { std.L
             commands.push(jade.internal.jicp.born(i.name))
             for t in i.topics { commands.push(jade.internal.jicp.topic_command(i.name, "register", t)) }
             for m in i.standing { commands.push(jade.internal.jicp.message_out(i.name, m)) }
-            if i.suspended { commands.push(state_command(i.name, true)) }
+            if i.suspended { commands.push(jade.internal.jicp.rested(i.name, true)) }
         }
     }
     for command in commands {

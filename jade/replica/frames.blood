@@ -89,7 +89,7 @@ enum Answer {
 struct Letter { name: str, kind: str, size: u64, ask: Ask }
 
 priv const MAGIC: str = "jade.replica"
-priv const VERSION: u8 = 2
+priv const VERSION: u8 = 3
 
 priv fn frame<T: bind.Pack>(x: T) -> std.bytes.Bytes {
     let body = std.buf.new<u8>()
