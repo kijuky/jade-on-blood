@@ -128,8 +128,15 @@ trait JadeDesk extends JadeTalker {
       ontology: Ontology,
       action: AgentAction
   ): Seq[AnyRef] = {
-    val manager = ask(name, ontology, action)
-    val reply = next().getOrElse(throw AssertionError(s"$name の返事がありません"))
+    val key = java.util.UUID.randomUUID().toString
+    val manager = ask(name, ontology, action, key)
+    // 前の頼みの返事が、あとから届いていることがある
+    val reply =
+      Iterator
+        .continually(next())
+        .map(_.getOrElse(throw AssertionError(s"$name の返事がありません")))
+        .find(_.getInReplyTo == key)
+        .get
     manager
       .extractContent(reply)
       .asInstanceOf[Result]
@@ -209,7 +216,8 @@ trait JadeDesk extends JadeTalker {
   private def ask(
       name: String,
       ontology: Ontology,
-      action: AgentAction
+      action: AgentAction,
+      key: String = ""
   ): ContentManager = {
     val to = AID(name, AID.ISLOCALNAME)
     val codec = SLCodec()
@@ -220,6 +228,7 @@ trait JadeDesk extends JadeTalker {
     request.addReceiver(to)
     request.setLanguage(codec.getName)
     request.setOntology(ontology.getName)
+    if (key.nonEmpty) request.setReplyWith(key)
     manager.fillContent(request, Action(to, action))
     tell(request)
     manager
