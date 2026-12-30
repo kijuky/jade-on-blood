@@ -60,6 +60,11 @@ class BackupSuite extends FunSuite {
     // 購読は、引き継ぐ前のもの
     guest.tellTopic("news", "x")
     assertEquals(guest.nextContent(), Some("heard:x"))
+    // 引き継いだあとの購読も、ほかのコンテナーに伝わる
+    guest.tell("reader", s"topic subscribe news$round")
+    assertEquals(guest.nextContent(), Some("done"))
+    guest.tellTopic(s"news$round", "y")
+    assertEquals(guest.nextContent(), Some("heard:y"))
     val kind = s"book$round"
     guest.tell("reader", s"df register $kind shop")
     assertEquals(guest.nextContent(), Some("done"))
