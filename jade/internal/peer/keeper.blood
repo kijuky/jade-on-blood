@@ -1,0 +1,68 @@
+/// FrontEndのエージェントのメッセージを配り、FrontEndが戻らなければ片づける。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.BackEndContainer, jade.imtp.leap.JICP.BIBEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 様子を見る間隔。作り直したあと、エージェントを知らせ直してもらうまで待つ長さでもある。
+priv const ROUND_MS: u64 = 1000
+
+/// 代わりのコンテナーが終わるまで続ける。`limit_ms`は、切れたままで待つ長さ。
+fn Member.keep_front(m: Member, seat: u32, posts: std.sync.Channel<Post>, limit_ms: u64) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let round = ROUND_MS * 1_000_000
+    let next = std.sys.Clock.now() + round
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= next {
+            next = now + round
+            if !m.check_front(seat, now, limit_ms * 1_000_000) { return }
+            continue
+        }
+        match posts.recv_timeout(next - now) {
+            .Ok(p) => m.forward(seat, p),
+            .Err(.Closed) => return,
+            .Err(.Timeout) => (),
+        }
+    }
+}
+
+/// 同じFrontEndの宛先には、FrontEndの中で、もう届いている。
+priv fn Member.forward(m: Member, seat: u32, p: Post) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let done = m.see { mut s =>
+        let platform = s.platform.clone()
+        s.folk(seat) { mut all => all.map({ a => "$a@$platform" }) }
+    }
+    m.send(p.message, done)
+}
+
+/// まだ続けるか。
+priv fn Member.check_front(m: Member, seat: u32, now: u64, limit: u64) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let state = m.fronts.with({ mut s => s.at(seat) { mut f =>
+        if f.up || f.resting { f.lost_at = .None } else if f.lost_at is .None { f.lost_at = .Some(now) }
+        (if f.lost_at is .Some(at) { now - at > limit } else { false }, f.unsettled && f.bell.len() > 0)
+    } })
+    let .Some((lost, unsettled)) = state else { return false }
+    if lost {
+        std.Log.warn("the FrontEnd has not come back")
+        m.vacate(seat)
+        return false
+    }
+    if unsettled { m.resettle(seat) }
+    true
+}
+
+/// 作り直したので、いるエージェントを知らせ直してもらう。失敗したら、次にまた頼む。
+priv fn Member.resettle(m: Member, seat: u32) needs { std.Log } {
+    let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH })
+    if reply.code != jade.internal.jicp.OK {
+        std.Log.warn("cannot synchronize the FrontEnd: ${jade.internal.jicp.text_at(reply.params, 2)}")
+        return
+    }
+    m.fronts.with({ mut s => s.at(seat) { mut f =>
+        for p in f.held { let _ = f.mail.send(p.clone()) }
+        f.held = []
+        f.unsettled = false
+    } })
+    ()
+}

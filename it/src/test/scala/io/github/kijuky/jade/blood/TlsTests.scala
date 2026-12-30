@@ -78,7 +78,7 @@ trait TlsTests extends ReconnectTests { this: FunSuite =>
     if (visitor.isEmpty) platform.port else platform.restfulPort
 
   override protected def withAgent(
-      body: (JadePlatform, Proxy) => Unit
+      body: (JadeDesk, Proxy) => Unit
   ): Unit = {
     val keys = newKeys()
     Using.resource(JadePlatform(Some(keys)))(platform => {

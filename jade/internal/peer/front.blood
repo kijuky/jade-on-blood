@@ -1,0 +1,166 @@
+/// 分割コンテナーのFrontEndへ頼むこと。
+///
+/// 順に1つずつ送る。INPがつながっていない間は、続けて頼めるものだけを取っておき、つながったら送る。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.MicroStub, FrontEndStub, jade.imtp.leap.JICP.BIBEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// FrontEndへの、1つの頼み。
+linear struct Job {
+    command: jade.internal.jicp.Command
+    /// 送ってみたときの番号。届いたのに返事を受け損ねたなら、同じ番号で送ると、処理せずに返事だけが来る。
+    session: Option<u8>
+    /// 待っている人への、返事の入れ先。高々1つ。
+    answer: Vec<std.sync.Sink<jade.internal.jicp.Command>>
+}
+
+/// FrontEndのエージェントが送るメッセージ。
+struct Post { sender: str, message: jade.acl.Message }
+
+struct Reply { session: u8, packet: jade.internal.jicp.Packet }
+
+/// 1つのFrontEndとの、つなぎ直しをまたいで覚えておくこと。
+linear struct Front {
+    /// 代わりのコンテナーの番号。
+    seat: u32
+    /// FrontEndが名乗るBackEndの名前。
+    mediator: str
+    jobs: Vec<Job>
+    /// 今のINPの受け持ちを起こすもの。つながっていなければ空。
+    bell: Vec<std.sync.Sink<()>>
+    /// これまでのINPとOUTの数。最後のものだけを使う。
+    inps: u64 = 0
+    outs: u64 = 0
+    /// OUTがつながっているか。
+    up: bool = true
+    /// OUTが切れたことに気付いた時刻。
+    lost_at: Option<u64> = .None
+    /// FrontEndが、生きていることを知らせてくる間隔。0なら知らせてこない。
+    alive_ms: u64 = 60_000
+    /// 休む約束をして切ったまま。
+    resting: bool = false
+    /// 次に送る番号。
+    next: u8
+    /// 最後に受けた命令への返事と、まだ済んでいない命令の番号。
+    last: Option<Reply> = .None
+    serving: Option<u8> = .None
+    /// エージェントを知らせ直してもらっている間か。
+    unsettled: bool
+    /// その間の、まだ知らないエージェントのメッセージ。
+    held: Vec<Post> = []
+    mail: std.sync.Sink<Post>
+}
+
+/// つながっていなくても引き受ける頼みか。
+priv fn lasts(code: u8) -> bool {
+    match code { jade.internal.jicp.CREATE_AGENT | jade.internal.jicp.EXIT | jade.internal.jicp.SYNCH => false, _ => true }
+}
+
+/// あとで送ることにした、という返事。
+priv fn later() -> jade.internal.jicp.Command { jade.internal.jicp.Command { code: jade.internal.jicp.OK, params: [.Flag(true)] } }
+
+fn is_later(c: jade.internal.jicp.Command) -> bool { c.code == jade.internal.jicp.OK && c.params.len() == 1 && c.params[0] == .Flag(true) }
+
+fn drop_front(move f: Front) {
+    let Front { jobs, bell, mail, .. } = move f
+    Vec.drain_with(move jobs) { move j => drop_job(move j) }
+    Vec.drain_with(move bell) { move b => std.sync.Sink.release(move b) }
+    std.sync.Sink.release(move mail)
+}
+
+priv fn drop_job(move j: Job) {
+    let Job { answer, .. } = move j
+    Vec.drain_with(move answer) { move a => std.sync.Sink.release(move a) }
+}
+
+/// このコンテナーにつないでいるFrontEnd。
+linear struct Fronts { all: Vec<Front> }
+
+/// `seat`のFrontEndについて覚えていることを読み書きする。もういなければ`.None`。
+fn Fronts.at<R>(mut s: Fronts, seat: u32, f: |mut Front| -> R from { f }) -> Option<R> {
+    match s.all.find_index({ x => x.seat == seat }) {
+        .Some(at) => .Some(f(mut s.all[at])),
+        .None => .None,
+    }
+}
+
+fn drop_fronts(move s: Fronts) {
+    let Fronts { all } = move s
+    Vec.drain_with(move all) { move f => drop_front(move f) }
+}
+
+/// 頼んで、返事を待つ。つながっていなければ、取っておいて[[later]]を返すか、断る。
+fn Member.ask_front(m: Member, seat: u32, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command {
+    let answer = std.sync.Channel.new<jade.internal.jicp.Command>(1)
+    defer std.sync.Channel.release(move answer)
+    let up = m.fronts.with({ mut s => s.at(seat) { mut f =>
+        let up = f.bell.len() > 0
+        if up || lasts(command.code) {
+            let waiting = Vec.new_linear<std.sync.Sink<jade.internal.jicp.Command>>()
+            if up { waiting.push_linear(answer.sink()) }
+            f.jobs.push_linear(Job { command: command.clone(), session: .None, answer: move waiting })
+            f.ring()
+        }
+        // 休んでいるFrontEndがつなぎ直すまでの時間を、ここから数える。
+        if !up { f.resting = false }
+        up
+    } })
+    match up {
+        .Some(true) => answer.recv() catch { std.sync.ChannelClosed {} => jade.internal.jicp.failed("jade.core.IMTPException", "the FrontEnd is disconnected") },
+        .Some(false) if lasts(command.code) => later(),
+        _ => jade.internal.jicp.failed("jade.core.IMTPException", "the FrontEnd is disconnected"),
+    }
+}
+
+priv fn Front.ring(f: Front) { for b in f.bell { let _ = b.send(()) } }
+
+/// INPの受け持ちを替える。戻り値は、新しい受け持ちの番号。
+fn Front.take_inp(mut f: Front, move bell: std.sync.Sink<()>) -> u64 {
+    while Vec.try_pop(mut f.bell) is .Some(old) { std.sync.Sink.release(move old) }
+    f.bell.push_linear(move bell)
+    f.inps += 1
+    f.resting = false
+    f.inps
+}
+
+/// INPを手放す。待っている人には、あとで届くことを知らせ、続けて頼めないものは断る。
+fn Front.drop_inp(mut f: Front) {
+    while Vec.try_pop(mut f.bell) is .Some(old) { std.sync.Sink.release(move old) }
+    f.inps += 1
+    let left = Vec.new_linear<Job>()
+    while Vec.try_remove(mut f.jobs, 0) is .Some(j) {
+        if !lasts(j.command.code) {
+            drop_job(move j)
+            continue
+        }
+        while Vec.try_pop(mut j.answer) is .Some(a) {
+            let _ = a.send(later())
+            std.sync.Sink.release(move a)
+        }
+        left.push_linear(move j)
+    }
+    while Vec.try_remove(mut left, 0) is .Some(j) { f.jobs.push_linear(move j) }
+    Vec.drain_with(move left) { move j => drop_job(move j) }
+}
+
+/// 次に送るもの。なければ`.None`。
+fn Front.next_job(mut f: Front) -> Option<(u8, jade.internal.jicp.Command)> {
+    if f.jobs.is_empty_linear() { return .None }
+    if f.jobs[0].session is .None {
+        f.jobs[0].session = .Some(f.next)
+        f.next = (f.next + 1) & 15
+    }
+    .Some((f.jobs[0].session ?? 0, f.jobs[0].command.clone()))
+}
+
+/// 先頭の頼みに、返事が来た。
+fn Front.finish_job(mut f: Front, reply: jade.internal.jicp.Command) {
+    let .Some(j) = Vec.try_remove(mut f.jobs, 0) else { return }
+    while Vec.try_pop(mut j.answer) is .Some(a) {
+        let _ = a.send(reply.clone())
+        std.sync.Sink.release(move a)
+    }
+    drop_job(move j)
+}

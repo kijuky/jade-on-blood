@@ -84,6 +84,11 @@ priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs {
         m.keep(to.local_name(), x)
         return
     }
+    if m.seat_of(name) is .Some(seat) {
+        let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(to.local_name())] })
+        if reply.code != jade.internal.jicp.OK { fail Refused { class: "jade.core.NotFoundException", message: jade.internal.jicp.text_at(reply.params, 2) } }
+        return
+    }
     let .Some(node) = m.find(MESSAGING, name)? else { fail jade.wire.Broken { what: "no container $name" } }
     let _ = m.order(node, order)?
     m.see { mut s =>

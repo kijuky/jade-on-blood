@@ -9,16 +9,16 @@ trait ReconnectTests { this: FunSuite =>
   protected def prefix: String
 
   /** 中継を通してつないだ `blood` と話せるようになってから、`body` を動かします。 */
-  protected def withAgent(body: (JadePlatform, Proxy) => Unit): Unit
+  protected def withAgent(body: (JadeDesk, Proxy) => Unit): Unit
 
   /** `content` を送り、返事が 1 回だけ届くことを確かめます。 */
-  protected def assertOnce(platform: JadePlatform, content: String): Unit = {
+  protected def assertOnce(platform: JadeDesk, content: String): Unit = {
     platform.tell("blood", content)
     assertAnsweredOnce(platform, content)
   }
 
   protected def assertAnsweredOnce(
-      platform: JadePlatform,
+      platform: JadeDesk,
       content: String
   ): Unit = {
     assertEquals(platform.nextContent(), Some(s"$prefix:$content"))

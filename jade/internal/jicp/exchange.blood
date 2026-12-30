@@ -7,9 +7,9 @@ namespace jade.internal.jicp
 
 /// CONNECT_MEDIATORの本文。どちら向きの接続かを伝える。
 const OUT: u8 = 0
-const INP: u8 = 1
+pub const INP: u8 = 1
 /// BackEndがもういないときの、JICPの誤りの文面。
-const NOT_FOUND: str = "Not-found"
+pub const NOT_FOUND: str = "Not-found"
 /// JICPの誤りが返ってきた。
 @derive(std.Eq, std.Show)
 struct Refused { what: str }
@@ -27,6 +27,17 @@ fn receive(fd: jade.wire.Conn, mut buf: std.bytes.Bytes) -> Packet needs { jade.
     loop {
         if Packet.take(mut buf)? is .Some(p) { return p.clone() }
         if jade.wire.Wire.recv(fd, mut buf)? == 0 { fail jade.wire.Broken { what: "closed by the peer" } }
+    }
+}
+
+/// 次のパケットを、`limit_ms`ミリ秒まで待つ。`before`は前に余分に読んだ分で、今度余った分と一緒に返す。
+fn receive_within(fd: jade.wire.Conn, before: std.bytes.Bytes, limit_ms: i64) -> (Packet, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } {
+    with_timeout(std.time.millis(limit_ms)) {
+        let buf = before.clone()
+        (receive(fd, mut buf)?.unpacked()?, buf)
+    } catch {
+        std.tasks.Timeout {} => fail jade.wire.Broken { what: "timed out" },
+        _ => ?,
     }
 }
 

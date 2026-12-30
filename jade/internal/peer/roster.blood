@@ -7,7 +7,7 @@
 namespace jade.internal.peer
 
 /// 頼んだことが名簿に表れたかを、確かめ直す間隔。
-priv const LOOK_MS: i64 = 20
+const LOOK_MS: i64 = 20
 
 /// コンテナーの名前と、その端末。
 @derive(std.Eq)
@@ -41,7 +41,7 @@ pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
 
 /// `container`のサービスに命令する。
 fn Member.command(m: Member, container: str, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    if container == m.name() { return accepted(m.obey(o)?)? }
+    if container == m.name() { return accepted(m.obey(o, 0)?)? }
     let .Some(node) = m.see({ mut s => s.registry.serving(o.service).find({ g => g.node.name == container }) }) else {
         fail Refused { class: "jade.core.NotFoundException", message: "no ${o.service} on $container" }
     }

@@ -78,7 +78,10 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
         }
         notices
     }
-    if gone is .None { return }
+    if gone is .None {
+        m.settle_perches() catch { _ => std.Log.warn("cannot take the FrontEnds back") }
+        return
+    }
     std.Log.info("taking over from $dead")
     let guests = m.see { mut s => s.registry.guests.clone() }
     for g in guests {

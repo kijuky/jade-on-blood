@@ -10,10 +10,11 @@ namespace jade.internal.peer
 const ACTIVE: u32 = 2
 const SUSPENDED: u32 = 4
 
-fn Member.obey(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+/// `seat`は、命令を受けた、分割コンテナーの代わりの番号。自分のコンテナーなら0。
+fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.service {
-        s if s == MANAGEMENT => m.manage_agent(o)?,
-        s if s == MESSAGING => m.pass_on(o)?,
+        s if s == MANAGEMENT => m.manage_agent(o, seat)?,
+        s if s == MESSAGING => m.pass_on(o, seat)?,
         s if s == MOBILITY && m.is_main() => m.rule(o)? ?? unable(o)?,
         s if s == REPLICATION && m.is_office() => m.copy_roster(o)?,
         s if s == TOPICS => {
@@ -34,45 +35,50 @@ fn id_at(o: Order, i: u64) -> str {
 }
 
 /// コンテナーを動かす仕事に頼み、断られたらJADEの例外にする。
-priv fn Member.request(m: Member, code: u8, params: Vec<jade.internal.jicp.Param>) -> Value fails { jade.acl.Bad } {
-    let reply = m.ask(jade.internal.jicp.Command { code, params: params.clone() })
+priv fn Member.request(m: Member, seat: u32, code: u8, params: Vec<jade.internal.jicp.Param>) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    let command = jade.internal.jicp.Command { code, params: params.clone() }
+    let reply = if seat == 0 { m.ask(command) } else { m.ask_front(seat, command) }
+    if is_later(reply) && (code == jade.internal.jicp.SUSPEND_AGENT || code == jade.internal.jicp.RESUME_AGENT) {
+        // つながっていないFrontEndの代わりに、済んだことにする。
+        m.report(if code == jade.internal.jicp.SUSPEND_AGENT { "6" } else { "7" }, jade.internal.jicp.text_at(params, 0)) catch { _ => std.Log.warn("cannot report the state of an agent") }
+    }
     if reply.code == jade.internal.jicp.OK { return .Null }
     not_found(jade.internal.jicp.text_at(reply.params, 2))?
 }
 
-priv fn Member.manage_agent(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.manage_agent(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
-    if m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
+    if seat == 0 && m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
         "1" => {
             let class = if o.params.len() > 1 && o.params[1] is .Text(s) { s.clone() } else { "" }
             let args = if o.params.len() > 2 { arguments(o.params[2]) } else { [] }
-            m.request(jade.internal.jicp.CREATE_AGENT, [.Text(name), .Text(class), .Texts(args)])?
+            m.request(seat, jade.internal.jicp.CREATE_AGENT, [.Text(name), .Text(class), .Texts(args)])?
         },
         "2" => {
-            let done = m.request(jade.internal.jicp.KILL_AGENT, [.Text(name.clone())])?
+            let done = m.request(seat, jade.internal.jicp.KILL_AGENT, [.Text(name.clone())])?
             // 消えたことは、消した側から知らせる。
-            if done is .Null { m.bury(name) catch { _ => std.Log.warn("cannot tell that $name is dead") } }
+            if done is .Null { m.bury(name, seat) catch { _ => std.Log.warn("cannot tell that $name is dead") } }
             done
         },
         "3" => {
             let state = if o.params.len() > 1 && o.params[1] is .Int(n) { n } else { 0 }
             match state {
-                SUSPENDED => m.request(jade.internal.jicp.SUSPEND_AGENT, [.Text(name)])?,
-                ACTIVE => m.request(jade.internal.jicp.RESUME_AGENT, [.Text(name)])?,
+                SUSPENDED => m.request(seat, jade.internal.jicp.SUSPEND_AGENT, [.Text(name)])?,
+                ACTIVE => m.request(seat, jade.internal.jicp.RESUME_AGENT, [.Text(name)])?,
                 _ => unable(o)?,
             }
         },
         "8" => {
-            m.stop()
+            if seat == 0 { m.stop() } else { m.dismiss(seat) }
             .Null
         },
         _ => unable(o)?,
     }
 }
 
-priv fn Member.pass_on(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
-    if m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
+priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    if seat == 0 && m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
         "1" => {
             let parcels: Vec<Parcel> = if o.params.len() < 2 { [] } else { match o.params[1] { .Parcel(p) => [p.clone()], .Parcels(ps) => ps.clone(), _ => [] } }
@@ -83,7 +89,7 @@ priv fn Member.pass_on(m: Member, o: Order) -> Value needs { jade.wire.Wire, std
                     std.Log.warn("dropped a message to $name: $what")
                     continue
                 } }
-                let done = m.request(jade.internal.jicp.MESSAGE_IN, [.Acl(text), .Text(name.clone())])?
+                let done = m.request(seat, jade.internal.jicp.MESSAGE_IN, [.Acl(text), .Text(name.clone())])?
                 if !(done is .Null) { return done }
             }
             .Null

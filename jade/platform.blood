@@ -25,13 +25,13 @@ pub struct Platform {
 }
 
 /// メインコンテナーを作る。JADEの通常のコンテナーと、[[Container.full]]のコンテナーが参加できる。
+/// 分割コンテナーも、JADEのものと[[Container.new]]のもののどちらも、つなげる。
 ///
 /// 予備のメインコンテナーも、JADEのものとこのパッケージのもののどちらも、参加できる。予備は、自分のエージェントも
 /// 動かせる。代わったあとも、コンテナーとエージェントの居場所、口、トピックの購読は続く。DFの登録と購読、AMSに載せた
 /// よそのエージェントは、JADEと同じく、なくなる。
 ///
-/// だれがつないできたかは確かめないので、信用できるネットワークだけで待ち受けること。分割コンテナー
-/// （[[Container.new]]）は受け入れない。
+/// だれがつないできたかは確かめないので、信用できるネットワークだけで待ち受けること。
 pub fn Container.main(p: Platform) -> Container {
     let host = if p.host.len() > 0 { p.host.clone() } else { "${p.listen.ip()}" }
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }

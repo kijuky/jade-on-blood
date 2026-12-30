@@ -37,7 +37,10 @@ fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.
         Vec.drain_with(move watches) { move t => std.tasks.Task.cancel(move t) }
         next
     }
-    if next is .Leave { m.gone.notify_all() }
+    if next is .Leave {
+        m.dismiss_all()
+        m.gone.notify_all()
+    }
     next
 }
 

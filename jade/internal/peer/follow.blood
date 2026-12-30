@@ -95,7 +95,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
         s.platform = platform.clone()
         s.agents = []
         s.routes = []
-        s.subscriptions = []
+        s.forget_topics()
         s.main = .None
         s.registry = Registry.new()
         s.ring = Ring {}
@@ -118,6 +118,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
     for (_label, node) in mates { let _ = m.order(node, hello)? }
     std.Log.info("backing up the main container at $addr")
     m.move_in(name)?
+    m.settle_perches()?
 }
 
 /// ほかのメインコンテナーと予備を、並びの順に。

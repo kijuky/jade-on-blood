@@ -16,6 +16,10 @@ class FullManagementSuite
 /** 同じことを、Blood のメインコンテナーの AMS から確かめます。 */
 class MainManagementSuite extends ManagementTests(BloodPlatform(), Joining.Full)
 
+/** 同じことを、Blood のメインコンテナーにつないだ分割コンテナーで確かめます。 */
+class MainSplitManagementSuite
+    extends ManagementTests(BloodPlatform(Joining.Split), Joining.Split)
+
 abstract class ManagementTests(start: => JadeDesk, joining: Joining)
     extends FunSuite {
   private def suspend(platform: JadeDesk): Unit = {

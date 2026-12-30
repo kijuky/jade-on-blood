@@ -26,7 +26,7 @@ class ReconnectSuite extends FunSuite with ReconnectTests {
   override protected def prefix: String = "heard"
 
   override protected def withAgent(
-      body: (JadePlatform, Proxy) => Unit
+      body: (JadeDesk, Proxy) => Unit
   ): Unit =
     withEcho()((platform, relay, _) => {
       body(platform, relay)

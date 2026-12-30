@@ -1,0 +1,238 @@
+/// 分割コンテナーのFrontEndとの、2本の接続の受け持ち。
+///
+/// OUTはFrontEndからの命令、INPはFrontEndへの命令を運ぶ。どちらも、切れたらFrontEndがつなぎ直しに来る。
+///
+/// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPServer, BIBEDispatcher, jade.imtp.leap.nio.NIOBEDispatcher).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 始めの返事に付ける番号。命令の番号とは重ならない。
+priv const GREETING: u8 = 31
+/// FrontEndが、1つの命令に応えるのを待つ長さ。
+priv const REPLY_MS: i64 = 60_000
+/// 生きている知らせが遅れても待つ長さ。
+priv const GRACE_MS: u64 = 60_000
+/// 同じ番号の命令が、前の接続で済むのを待つ間隔。
+priv const TURN_MS: i64 = 20
+/// 命令の種類の、BackEndのクラス。どちらも、FrontEndから見た動きは同じ。
+priv const MEDIATORS: [str; 2] = ["jade.imtp.leap.JICP.BIBEDispatcher", "jade.imtp.leap.nio.NIOBEDispatcher"]
+
+priv fn response(session: Option<u8>, flags: u8, data: Option<Vec<u8>>) -> jade.internal.jicp.Packet { jade.internal.jicp.Packet { kind: jade.internal.jicp.RESPONSE, flags, session, data: data.clone() } }
+
+priv fn refusal(what: str) -> jade.internal.jicp.Packet { jade.internal.jicp.Packet { kind: jade.internal.jicp.ERROR, data: .Some(std.bytes.of_str(what)) } }
+
+/// FrontEndの、つなぎに来た最初のパケットか。
+fn is_front(p: jade.internal.jicp.Packet) -> bool { p.kind == jade.internal.jicp.CREATE_MEDIATOR || p.kind == jade.internal.jicp.CONNECT_MEDIATOR }
+
+/// FrontEndとの接続1本を、切れるまで受け持つ。
+fn Member.host(m: Member, conn: jade.wire.Conn, first: jade.internal.jicp.Packet, before: std.bytes.Bytes) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    if first.kind == jade.internal.jicp.CREATE_MEDIATOR { return m.hatch(conn, jade.internal.jicp.parse_props(first.text()), before)? }
+    let .Some(seat) = m.seat_for(first.recipient) else { return jade.internal.jicp.transmit(conn, refusal(jade.internal.jicp.NOT_FOUND))? }
+    if first.has(jade.internal.jicp.TERMINATED) { return m.vacate(seat) }
+    let ack = response(.Some(GREETING), 0, .Some(std.bytes.of_str(m.settings.host)))
+    if first.data is .Some(d) && d.len() == 1 && d[0] == jade.internal.jicp.INP { return m.hold_inp(conn, seat, ack, before)? }
+    m.hold_out(conn, seat, ack, before)?
+}
+
+/// FrontEndが覚えている名前`mediator`の、代わりの番号。
+priv fn Member.seat_for(m: Member, mediator: str) -> Option<u32> { m.fronts.with { mut s => if s.all.find_index({ f => f.mediator == mediator }) is .Some(at) { Option.Some(s.all[at].seat) } else { Option<u32>.None } } }
+
+/// 代わりのコンテナーを作り、作るのに使った接続を、そのままOUTにする。代わりのコンテナーが終わるまで戻らない。
+priv fn Member.hatch(m: Member, conn: jade.wire.Conn, props: Map<str, str>, before: std.bytes.Bytes) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    let class = props.get_str("mediator-class") ?? ""
+    if !MEDIATORS.any({ x => x == class }) { return jade.internal.jicp.transmit(conn, refusal("unknown mediator class $class"))? }
+    if !m.joined.wait_cancel(.Some(m.settings.link.response_ms * 1_000_000)) || m.signals.is_closed() { return jade.internal.jicp.transmit(conn, refusal("not joined yet"))? }
+    let old: Option<str> = try props.get_str("mediator-id")
+    // 前のものがまだいれば、入れ替わる。
+    if old is .Some(x) && m.seat_for(x) is .Some(seat) { m.vacate(seat) }
+    let topical = std.text.contains(props.get_str("be-required-services") ?? "", jade.internal.jicp.TOPIC_SERVICE)
+    let posts = std.sync.Channel.new<Post>(0)
+    defer std.sync.Channel.release(move posts)
+    let (seat, answer) = try {
+        let (seat, name) = m.perch(if old is .Some(x) { x } else { m.next_perch() }, topical)?
+        // 番号は、FrontEndが最後に受けたものの次から。
+        let next = ((number(props, "lastsid", 15) + 1) & 15).to_u8()
+        let mediator = if old is .Some(x) { x } else { name }
+        let front = Front { seat, mediator: mediator.clone(), jobs: Vec.new_linear<Job>(), bell: Vec.new_linear<std.sync.Sink<()>>(), next, alive_ms: number(props, "keep-alive-time", 60_000), unsettled: old is .Some(_), mail: posts.sink() }
+        m.fronts.with { mut s => s.all.push_linear(move front) }
+        let text = "platform-id=${m.platform()}#"
+        let addresses = m.addresses()
+        if addresses.len() > 0 { text.push("addresses=${std.text.join(addresses, ";")}#") }
+        text.push("mediator-id=$mediator#local-host=${m.settings.host}#")
+        // 作り直しなら、いるエージェントは、あとで知らせ直してもらう。
+        if old is .None {
+            let born = m.first_agents(seat, props.get_str("agents") ?? "")
+            if born.len() > 0 { text.push("agents=$born") }
+        }
+        (seat, text)
+    } catch {
+        Refused { message, .. } => return jade.internal.jicp.transmit(conn, refusal(message))?,
+        _ => ?,
+    }
+    std.Log.info("a FrontEnd has come as ${m.see({ mut s => s.title(seat) })}")
+    let limit = number(props, "max-disconnection-time", 600_000)
+    let _ = all {
+        m.keep_front(seat, posts, limit),
+        {
+            let ended: Option<()> = try m.hold_out(conn, seat, response(.Some(GREETING), 0, .Some(std.bytes.of_str(answer))), before)
+            if ended is .None { std.Log.info("the FrontEnd is disconnected") }
+        },
+    }
+}
+
+priv fn number(props: Map<str, str>, key: str, default: u64) -> u64 {
+    let n: Option<u64> = try std.text.parse_u64(props.get_str(key) ?? "")
+    n ?? default
+}
+
+/// FrontEndが起動とともに動かすエージェントを登録し、決まった名前を、頼まれた名前と組にして返す。
+priv fn Member.first_agents(m: Member, seat: u32, specs: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let out: Vec<str> = []
+    for spec in std.text.split(specs, ";") {
+        if (try std.text.split_once(spec, ":")) is .Ok(kv) {
+            let asked = kv.before.clone()
+            let done = try {
+                jade.internal.jicp.text_at(m.give_name(asked, seat)?.params, 0)
+            } catch {
+                Refused { class, message } => "$class(${plain(message)})",
+                jade.wire.Broken { what } | jade.acl.Bad { what } => "jade.core.IMTPException(${plain(what)})",
+            }
+            out.push("$asked:$done")
+        }
+    }
+    std.text.join(out, ";")
+}
+
+/// 組の並びの区切りに使う文字を除く。
+priv fn plain(s: str) -> str {
+    let out = s.clone()
+    for c in ["#", ";", "=", "(", ")"] { out = std.text.replace(out, c, " ") }
+    out
+}
+
+/// OUTの受け持ち。
+priv fn Member.hold_out(m: Member, conn: jade.wire.Conn, seat: u32, first: jade.internal.jicp.Packet, before: std.bytes.Bytes) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    let taken = m.fronts.with({ mut s => s.at(seat) { mut f =>
+        f.outs += 1
+        f.up = true
+        f.lost_at = .None
+        f.resting = false
+        (f.outs, f.alive_ms)
+    } })
+    let .Some((mine, alive)) = taken else { return }
+    defer m.fronts.with({ mut s => s.at(seat) { mut f => if f.outs == mine { f.up = false } } })
+    jade.internal.jicp.transmit(conn, first)?
+    let buf = before.clone()
+    loop {
+        let p = if alive == 0 { jade.internal.jicp.receive(conn, mut buf)?.unpacked()? } else {
+            let (p, rest) = jade.internal.jicp.receive_within(conn, buf, (alive + GRACE_MS).to_i64())?
+            buf = rest
+            p
+        }
+        let state = m.fronts.with({ mut s => s.at(seat) { mut f => (f.outs == mine, f.bell.len() > 0) } })
+        let .Some((true, reachable)) = state else { return }
+        // INPがなければ、つなぎ直してもらう。
+        let flags: u8 = if reachable { 0 } else { jade.internal.jicp.RECONNECT }
+        if p.has(jade.internal.jicp.TERMINATED) { return m.vacate(seat) }
+        match p.kind {
+            jade.internal.jicp.KEEP_ALIVE => jade.internal.jicp.transmit(conn, response(p.session, flags, .None))?,
+            jade.internal.jicp.DROP_DOWN => {
+                if m.lay_down(seat) { return jade.internal.jicp.transmit(conn, response(p.session, 0, .None))? }
+                let no = refusal("commands are waiting")
+                no.flags = flags
+                jade.internal.jicp.transmit(conn, no)?
+            },
+            jade.internal.jicp.COMMAND => {
+                let reply = m.once(seat, p)?
+                reply.flags |= flags
+                jade.internal.jicp.transmit(conn, reply)?
+            },
+            _ => jade.internal.jicp.transmit(conn, refusal("unexpected packet"))?,
+        }
+    }
+}
+
+/// 配りかけのものがなければ、INPも切って休む。
+priv fn Member.lay_down(m: Member, seat: u32) -> bool {
+    let rested = m.fronts.with({ mut s => s.at(seat) { mut f =>
+        if f.bell.len() == 0 || !f.jobs.is_empty_linear() { return false }
+        f.drop_inp()
+        f.resting = true
+        true
+    } })
+    rested ?? false
+}
+
+/// 命令を1度だけ行う。同じ番号がまた来たら、前の返事を返す。
+priv fn Member.once(m: Member, seat: u32, p: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    let session = p.session ?? 0
+    loop {
+        let turn = m.fronts.with({ mut s => s.at(seat) { mut f =>
+            if f.last is .Some(r) && r.session == session { return Turned.Done(r.packet.clone()) }
+            if f.serving is .Some(_) { return Turned.Wait }
+            f.serving = .Some(session)
+            Turned.Go
+        } })
+        match turn {
+            .None => fail jade.wire.Broken { what: "the FrontEnd has ended" },
+            .Some(.Done(packet)) => return packet.clone(),
+            .Some(.Wait) => std.tasks.sleep(std.time.millis(TURN_MS)) catch { std.tasks.Cancelled {} => fail jade.wire.Broken { what: "cancelled" } },
+            .Some(.Go) => break,
+        }
+    }
+    let command: Option<jade.internal.jicp.Command> = try jade.internal.jicp.Command.decode(p.data ?? [])
+    let reply = if command is .Some(c) { m.perform_front(seat, c) } else { jade.internal.jicp.failed("jade.core.IMTPException", "cannot read the command") }
+    let packet = response(p.session, 0, .Some(reply.encode()?))
+    m.fronts.with({ mut s => s.at(seat) { mut f =>
+        f.serving = .None
+        f.last = .Some(Reply { session, packet: packet.clone() })
+    } })
+    packet
+}
+
+priv enum Turned { Done(jade.internal.jicp.Packet), Wait, Go }
+
+priv fn Member.perform_front(m: Member, seat: u32, c: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    if c.code != jade.internal.jicp.MESSAGE_OUT { return m.perform(c, seat) }
+    if c.params.len() < 2 { return jade.internal.jicp.failed("jade.core.IMTPException", "no message") }
+    let .Acl(x) = c.params[0] else { return jade.internal.jicp.failed("jade.core.IMTPException", "no message") }
+    let sender = jade.internal.jicp.text_at(c.params, 1)
+    let known = m.see { mut s => s.folk(seat) { mut all => all.any({ a => a == sender }) } }
+    let post = Post { sender: sender.clone(), message: x.clone() }
+    let taken = m.fronts.with({ mut s => s.at(seat) { mut f =>
+        if known { return f.mail.send(post.clone()).is_ok() }
+        // 知らせ直している途中なので、済んでから送る。
+        if f.unsettled { f.held.push(post.clone()) }
+        f.unsettled
+    } })
+    if taken ?? false { jade.internal.jicp.ok() } else { jade.internal.jicp.failed("jade.core.NotFoundException", "no agent $sender") }
+}
+
+/// INPの受け持ち。頼まれたことを、順に1つずつFrontEndへ送る。
+priv fn Member.hold_inp(m: Member, conn: jade.wire.Conn, seat: u32, first: jade.internal.jicp.Packet, before: std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+    let bell = std.sync.Channel.new<()>(0)
+    defer std.sync.Channel.release(move bell)
+    let .Some(mine) = m.fronts.with({ mut s => s.at(seat, { mut f => f.take_inp(bell.sink()) }) }) else { return }
+    defer m.fronts.with({ mut s => s.at(seat) { mut f => if f.inps == mine { f.drop_inp() } } })
+    jade.internal.jicp.transmit(conn, first)?
+    let buf = before.clone()
+    loop {
+        let next = m.fronts.with({ mut s => s.at(seat) { mut f => if f.inps == mine { f.next_job() } else { Option<(u8, jade.internal.jicp.Command)>.None } } })
+        let .Some(job) = next else { return }
+        let .Some((session, command)) = job else {
+            // 替わるか、終わると、鳴らす人がいなくなる。
+            bell.recv() catch { std.sync.ChannelClosed {} => return }
+            continue
+        }
+        jade.internal.jicp.transmit(conn, jade.internal.jicp.Packet { kind: jade.internal.jicp.COMMAND, session: .Some(session), data: .Some(command.encode()?) })?
+        let reply = loop {
+            let (p, rest) = jade.internal.jicp.receive_within(conn, buf, REPLY_MS)?
+            buf = rest
+            if p.session == .Some(session) { break p }
+        }
+        let read: Option<jade.internal.jicp.Command> = try jade.internal.jicp.Command.decode(reply.data ?? [])
+        m.fronts.with({ mut s => s.at(seat) { mut f => if f.inps == mine { f.finish_job(read ?? jade.internal.jicp.failed("jade.core.IMTPException", reply.text())) } } })
+        if reply.has(jade.internal.jicp.TERMINATED) { return m.vacate(seat) }
+    }
+}

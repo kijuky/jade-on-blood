@@ -63,6 +63,12 @@ struct State {
     main: Option<Node> = .None
     /// ここにいるエージェント。
     agents: Vec<str> = []
+    /// 分割コンテナーの代わりをする、同じ口のコンテナー。
+    perches: Vec<Perch> = []
+    /// 代わりのコンテナーのエージェントのうち、一時停止しているもの。
+    asleep: Vec<str> = []
+    /// これまでに作った代わりの数。
+    perched: u32 = 0
     /// 前に届いた、エージェントの居場所。
     known: Map<str, Node>
     routes: Vec<Route> = []
@@ -91,6 +97,7 @@ pub struct Member {
     errands: std.sync.Channel<Ask>
     /// 予備への知らせ。
     news: std.sync.Channel<News>
+    fronts: Mutex<Fronts>
     /// 参加できた、または、もう参加できない知らせ。
     joined: std.sync.WaitFlag
     /// 参加をやめた知らせ。待たせていた生存の確認に答える。
@@ -105,18 +112,20 @@ pub fn Member.new(settings: Settings) -> Member {
         asks: std.sync.Channel.new<Ask>(0),
         errands: std.sync.Channel.new<Ask>(0),
         news: std.sync.Channel.new<News>(0),
+        fronts: Mutex.new(Fronts { all: Vec.new_linear<Front>() }),
         joined: std.sync.WaitFlag.new(),
         gone: std.sync.WaitFlag.new(),
     }
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, news, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, fronts, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move errands) { move a => drop_ask(move a) }
     std.sync.Channel.close_drain(move news) { move n => drop_news(move n) }
+    drop_fronts(Mutex.into_inner(move fronts))
     std.sync.WaitFlag.close(move joined)
     std.sync.WaitFlag.close(move gone)
 }

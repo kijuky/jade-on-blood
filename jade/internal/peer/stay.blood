@@ -99,6 +99,7 @@ priv fn Member.settle(m: Member) -> bool needs { jade.wire.Wire, std.sys.Clock, 
             m.choose(addr)
             try {
                 m.report_for_duty()?
+                m.settle_perches()?
                 return false
             } catch {
                 jade.wire.Broken { what } => last = what,
@@ -181,6 +182,7 @@ fn Member.url(m: Member) -> str { url_of(m.spot()) }
 
 /// 先にメインコンテナーに知らせ、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。
 fn Member.leave(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    m.dismiss_all()
     let name = m.see { mut s => s.name.clone() }
     let told: Option<Value> = try m.manage(REMOVE_NODE, [m.portrait(name), .Flag(false)])
     if told is .None { std.Log.warn("cannot tell the main container that $name leaves") }

@@ -1,0 +1,151 @@
+/// 分割コンテナーの代わりをするコンテナー（BackEnd）。
+///
+/// プラットフォームからは、ふつうのコンテナーに見える。口はこのコンテナーと同じで、番号で見分ける。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.BackEndContainer, jade.imtp.leap.JICP.JICPServer).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 終わりを頼んだFrontEndが、終わるのを待つ長さ。
+priv const FAREWELL_MS: i64 = 2000
+
+struct Perch {
+    id: u32
+    name: str
+    agents: Vec<str> = []
+    /// トピックを使うか。
+    topical: bool
+}
+
+/// `seat`にいるエージェントの並び。`seat`が0なら、自分のコンテナー。
+fn State.folk<R>(mut s: State, seat: u32, f: |mut Vec<str>| -> R from { f }) -> R {
+    match s.perches.find_index({ p => p.id == seat }) {
+        .Some(at) => f(mut s.perches[at].agents),
+        .None if seat == 0 => f(mut s.agents),
+        .None => {
+            let none: Vec<str> = []
+            f(mut none)
+        },
+    }
+}
+
+/// `seat`のコンテナーの名前。
+fn State.title(s: State, seat: u32) -> str {
+    for p in s.perches { if p.id == seat { return p.name.clone() } }
+    s.name.clone()
+}
+
+/// 代わりのコンテナーにいるエージェントの状態が変わった。
+fn State.note_state(mut s: State, name: str, verb: str) {
+    s.asleep.retain({ a => a != name })
+    if verb == "6" && s.perches.any({ p => p.agents.any({ a => a == name }) }) { s.asleep.push(name.clone()) }
+}
+
+/// トピックの購読を忘れる。代わりのコンテナーのエージェントの分は、あとで登録し直すために残す。
+fn State.forget_topics(mut s: State) {
+    let kept: Vec<Subscription> = []
+    for x in s.subscriptions { if s.perches.any({ p => p.agents.any({ a => a == x.agent.local_name() }) }) { kept.push(x.clone()) } }
+    s.subscriptions = kept
+}
+
+/// `name`のコンテナーの代わりをしていれば、その番号。
+fn Member.seat_of(m: Member, name: str) -> Option<u32> { m.see { mut s => if s.perches.find({ p => p.name == name }) is .Some(p) { Option.Some(p.id) } else { Option<u32>.None } } }
+
+/// 番号`id`の代わりをしているか。
+fn Member.seats(m: Member, id: u32) -> bool { m.see { mut s => s.perches.any({ p => p.id == id }) } }
+
+/// 次に作る代わりのコンテナーの名前。JADEと同じ形にする。
+fn Member.next_perch(m: Member) -> str { "BE-${m.settings.host}_${m.settings.listen.port()}-${m.see({ mut s => s.perched }) + 1}" }
+
+/// 代わりのコンテナーを1つ作り、参加させる。戻り値は番号と、決まった名前。
+fn Member.perch(m: Member, wanted: str, topical: bool) -> (u32, str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let id = m.see { mut s =>
+        s.perched += 1
+        let id = s.id + s.perched
+        s.perches.push(Perch { id, name: wanted.clone(), topical })
+        id
+    }
+    (id, m.admit_perch(id, wanted, topical) catch { e => {
+        m.see { mut s => s.perches.retain({ p => p.id != id }) }
+        fail e
+    } })
+}
+
+/// 参加し、決まった名前を覚える。
+priv fn Member.admit_perch(m: Member, id: u32, wanted: str, topical: bool) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }]
+    if topical { services.push(.Service { name: TOPICS }) }
+    let .Text(name) = m.manage(ADD_NODE, [m.portrait_of(wanted, id), .Many(services), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
+    m.see { mut s => for p in mut s.perches { if p.id == id { p.name = name.clone() } } }
+    name.clone()
+}
+
+priv fn Member.portrait_of(m: Member, name: str, id: u32) -> Value { .Newcomer { node: m.node_as(name, id, m.platform()), host: m.settings.host.clone(), chief: false } }
+
+/// 代わりのコンテナーを、今のメインコンテナーに知っていてもらう。忘れられていれば参加し直し、エージェントも登録し直す。
+fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    for p in m.see({ mut s => s.perches.clone() }) {
+        if m.find(MANAGEMENT, p.name)? is .Some(n) && n.id == p.id { continue }
+        let name = m.admit_perch(p.id, p.name, p.topical)?
+        std.Log.info("container $name joined again")
+        for agent in p.agents {
+            m.settle_agent(p.id, agent)?
+            if m.see({ mut s => s.asleep.any({ a => a == agent }) }) { m.report("6", agent)? }
+        }
+    }
+}
+
+priv fn Member.settle_agent(m: Member, seat: u32, agent: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    try { let _ = m.give_name(agent, seat)? } catch {
+        // 待つ間に、ほかのエージェントが同じ名前を使った。
+        Refused { message, .. } => {
+            std.Log.warn("cannot register $agent again: $message")
+            return
+        },
+        _ => ?,
+    }
+    let topics = m.see { mut s => s.subscriptions.filter({ x => x.agent.local_name() == agent }) }
+    for x in topics { m.spread_topic(agent, jade.acl.Aid.of("${x.topic}@TOPIC_"), true)? }
+}
+
+/// FrontEndを終わらせる。つながっていなければ、代わりのコンテナーだけを片づける。
+fn Member.dismiss(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let _ = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.EXIT, params: [.Flag(false)] })
+    m.vacate(seat)
+}
+
+/// 代わりのコンテナーをやめ、そこにいたエージェントの名前を空ける。
+fn Member.vacate(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let gone = m.fronts.with { mut s =>
+        let .Some(at) = s.all.find_index({ f => f.seat == seat }) else { return false }
+        if Vec.try_remove(mut s.all, at) is .Some(f) { drop_front(move f) }
+        true
+    }
+    if !gone { return }
+    let .Some(p) = m.see({ mut s =>
+        let found = s.perches.find({ p => p.id == seat })
+        s.perches.retain({ p => p.id != seat })
+        found
+    }) else { return }
+    std.Log.info("the FrontEnd of ${p.name} is gone")
+    try {
+        for agent in p.agents { m.report("5", agent)? }
+        let _ = m.manage(REMOVE_NODE, [m.portrait_of(p.name, seat), .Flag(false)])?
+    } catch { _ => std.Log.warn("cannot tell the main container that ${p.name} leaves") }
+}
+
+/// このコンテナーが終わる前に、FrontEndをすべて終わらせる。
+fn Member.dismiss_all(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let seats = m.see { mut s => s.perches.map({ p => p.id }) }
+    scope {
+        let ends = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for seat in seats { ends.push_linear(fork { m.dismiss(seat) }) }
+        let left = FAREWELL_MS
+        while left > 0 && !ends.all({ t => std.tasks.Task.is_finished(t) }) {
+            std.tasks.sleep(std.time.millis(LOOK_MS)) catch { std.tasks.Cancelled {} => break }
+            left -= LOOK_MS
+        }
+        Vec.drain_with(move ends) { move t => std.tasks.Task.cancel(move t) }
+    }
+}

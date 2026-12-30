@@ -149,6 +149,18 @@ object Program {
   def peer(port: Int, to: String, content: String): Program =
     boot(Nil, JadeOptions.guest(port) ++ agents(to, content))
 
+  /** 別の JVM の、JADE の分割コンテナーです。[[asker]] と同じエージェントが動きます。 */
+  def micro(port: Int, to: String, content: String): Program =
+    micro(port, agents(to, content).last)
+
+  /** 別の JVM の、JADE の分割コンテナーです。`agents` は `名前:クラス(引数);…` の並びです。 */
+  def micro(port: Int, agents: String): Program =
+    java(
+      Nil,
+      "jade.MicroBoot",
+      Seq("-host", "127.0.0.1", "-port", port.toString, agents)
+    )
+
   private val replication =
     Seq("Main", "Address").zip(Seq("Replication", "Notification")).map(
       (what, how) => s"jade.core.replication.$what${how}Service"
@@ -187,7 +199,14 @@ object Program {
       JadeOptions.main(port) ++ jadeOptions ++ agents(to, content)
     )
 
-  private def boot(javaOptions: Seq[String], options: Seq[String]): Program = {
+  private def boot(javaOptions: Seq[String], options: Seq[String]): Program =
+    java(javaOptions, "jade.Boot", options)
+
+  private def java(
+      javaOptions: Seq[String],
+      mainClass: String,
+      options: Seq[String]
+  ): Program = {
     val java = s"${System.getProperty("java.home")}/bin/java"
     val classpath = System.getProperty("jade.classpath")
     Program(
@@ -195,7 +214,7 @@ object Program {
         Outside.Exports,
         "-cp",
         classpath,
-        "jade.Boot"
+        mainClass
       ) ++ options,
       Map.empty
     )

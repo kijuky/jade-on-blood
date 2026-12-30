@@ -9,6 +9,8 @@ namespace jade.internal.peer
 priv const CROWD: u64 = 150
 /// ほかのプラットフォームからの接続の数。超えたら断る。
 priv const OUTSIDERS: u64 = 40
+/// 代わりのコンテナーが終わったかを確かめる間隔。
+priv const SEAT_MS: i64 = 200
 
 /// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。`outside`なら、ほかのプラットフォームの相手。
 fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: bool) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
@@ -49,6 +51,7 @@ priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowd
     try {
         loop {
             let p = jade.internal.jicp.receive(conn, mut buf)?
+            if is_front(p) { return m.host(conn, p, buf)? }
             let last = crowded || p.has(jade.internal.jicp.TERMINATED)
             let reply = m.answer(p.unpacked()?)?
             // 圧縮して送ってくる相手なら、圧縮したものを読める。
@@ -70,7 +73,7 @@ priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.
     }
     let done = try {
         let call = Call.decode(p.data ?? [])?
-        if call.object == m.id() { m.serve(call)? } else if call.object == 0 && m.is_office() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
+        if call.object == m.id() || m.seats(call.object) { m.serve(call)? } else if call.object == 0 && m.is_office() { m.govern(call) } else { failure(DISPATCHER, "No skeleton for object-id ${call.object}") }
     } catch {
         jade.acl.Bad { what } => {
             std.Log.warn("refused a command: $what")
@@ -84,18 +87,22 @@ priv const DISPATCHER: str = "jade.imtp.leap.DispatcherException"
 
 fn failure(class: str, what: str) -> Call { Call { code: ERROR, object: 0, params: [.Text(class.clone()), .Text(what.clone())] } }
 
+/// 代わりのコンテナーも、このコンテナーと同じように応える。
 priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+    let seat: u32 = if call.object == m.id() { 0 } else { call.object }
     match call.code {
         ACCEPT => {
             let .Order(o) = call.first() else { fail jade.acl.Bad { what: "no command to accept" } }
-            ok(m.obey(o)?)
+            ok(m.obey(o, seat)?)
         },
         // メインコンテナーは、これが返るまでを、生きている印とみなす。
+        PING_BLOCKING if seat != 0 => ok(.Flag(m.watch_seat(seat))),
         PING_BLOCKING => ok(.Flag(m.gone.wait_cancel(.Some(m.settings.link.keep_alive_ms * 1_000_000)))),
+        PING if seat != 0 => ok(.Flag(!m.seats(seat))),
         PING => ok(.Flag(m.gone.is_set())),
         INTERRUPT => ok(.Null),
         EXIT_NODE => {
-            m.stop()
+            if seat == 0 { m.stop() } else { m.dismiss(seat) }
             ok(.Null)
         },
         MANAGER_DEAD => {
@@ -104,4 +111,14 @@ priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.
         },
         code => failure(DISPATCHER, "unknown command $code"),
     }
+}
+
+/// 代わりのコンテナーが終わるか、しばらく過ぎるまで待つ。終わったら`true`。
+priv fn Member.watch_seat(m: Member, seat: u32) -> bool needs { std.tasks.Tasks } {
+    let left = m.settings.link.keep_alive_ms.to_i64()
+    while left > 0 && m.seats(seat) {
+        std.tasks.sleep(std.time.millis(SEAT_MS)) catch { std.tasks.Cancelled {} => break }
+        left -= SEAT_MS
+    }
+    !m.seats(seat)
 }
