@@ -1,0 +1,53 @@
+/// メインコンテナーのAMSやDFの、返事の送り方。
+///
+/// 送り先のコンテナーが止まっていると、届くか断られるまで送信は戻らない。その間も、ほかの相手に応えられるようにする。
+namespace jade
+
+/// 並んで送る数。
+priv const LANES: u64 = 4
+
+/// 送り先ごとに、順番を守って送る。使い終えたら[[Outbox.release]]する。
+struct Outbox { who: jade.acl.Aid, priv lanes: Vec<std.sync.Channel<jade.acl.Message>>, priv turns: std.sync.Channel<u64> }
+
+fn Outbox.new(who: jade.acl.Aid) -> Outbox {
+    let lanes = Vec.new_linear<std.sync.Channel<jade.acl.Message>>()
+    let turns = std.sync.Channel.new<u64>(LANES)
+    for i in 0..LANES {
+        lanes.push_linear(std.sync.Channel.new<jade.acl.Message>(0))
+        let _ = turns.send(i)
+    }
+    Outbox { who: who.clone(), lanes: move lanes, turns: move turns }
+}
+
+fn Outbox.release(move o: Outbox) {
+    let Outbox { who: _, lanes, turns } = move o
+    Vec.drain_with(move lanes) { move x => std.sync.Channel.release(move x) }
+    std.sync.Channel.release(move turns)
+}
+
+/// もう送らない。残りを送り終えると、[[Outbox.run]]が戻る。
+fn Outbox.close(o: Outbox) { for x in o.lanes { x.close() } }
+
+fn Outbox.put(o: Outbox, m: jade.acl.Message) {
+    let sum: u64 = 0
+    if m.receivers.len() > 0 { for b in std.bytes.of_str(m.receivers[0].name) { sum += b.to_u64() } }
+    let _ = o.lanes[sum % LANES].send(m.clone())
+}
+
+/// [[Outbox.close]]されるまで、送り続ける。
+fn Outbox.run(o: Outbox, c: Container) needs { std.tasks.Tasks, std.Log } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _i in 0..LANES { tasks.push_linear(fork { o.carry(c) }) }
+        Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+    }
+}
+
+priv fn Outbox.carry(o: Outbox, c: Container) needs { std.Log } {
+    let i = o.turns.recv() catch { std.sync.ChannelClosed {} => return }
+    loop {
+        let m = o.lanes[i].recv() catch { std.sync.ChannelClosed {} => return }
+        let sent: Option<()> = try c.post(o.who, m)
+        if sent is .None { std.Log.warn("${o.who.local_name()} cannot answer") }
+    }
+}

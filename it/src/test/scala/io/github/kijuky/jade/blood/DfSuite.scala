@@ -5,7 +5,7 @@ import munit.FunSuite
 import scala.util.Using
 
 /** Blood で書いたエージェントが、本物の JADE の DF を使います。 */
-class DfSuite extends DfTests(Joining.Split) {
+class DfSuite extends DfTests(JadePlatform(), Joining.Split) {
 
   test("接続が切れている間の知らせも、つなぎ直して届く") {
     Using.resource(JadePlatform())(platform => {
@@ -30,12 +30,15 @@ class DfSuite extends DfTests(Joining.Split) {
 }
 
 /** 同じことを、通常のコンテナーで確かめます。 */
-class FullDfSuite extends DfTests(Joining.Full)
+class FullDfSuite extends DfTests(JadePlatform(), Joining.Full)
 
-abstract class DfTests(joining: Joining) extends FunSuite {
+/** 同じことを、Blood のメインコンテナーの DF で確かめます。 */
+class MainDfSuite extends DfTests(BloodPlatform(), Joining.Full)
+
+abstract class DfTests(start: => JadeDesk, joining: Joining) extends FunSuite {
 
   test("登録したサービスを、JADE からも Blood からも見つけられる") {
-    Using.resource(JadePlatform())(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         platform.tell("seller", "df register book-selling 本屋")
         assertEquals(platform.nextContent(), Some("done"))
@@ -55,7 +58,7 @@ abstract class DfTests(joining: Joining) extends FunSuite {
   }
 
   test("登録した内容を変えたり消したりできる") {
-    Using.resource(JadePlatform())(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         val orders =
           Seq("register old a", "modify new b", "search old", "search new")
@@ -74,7 +77,7 @@ abstract class DfTests(joining: Joining) extends FunSuite {
   }
 
   test("二重の登録は断られる") {
-    Using.resource(JadePlatform())(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         platform.tell("seller", "df register a a")
         assertEquals(platform.nextContent(), Some("done"))
@@ -87,7 +90,7 @@ abstract class DfTests(joining: Joining) extends FunSuite {
   }
 
   test("購読すると、合うものの登録、変更、取り消しの知らせが届く") {
-    Using.resource(JadePlatform())(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         Using.resource(joining.probe(platform.port, "buyer"))(_ => {
           // 2 つのエージェントからの返事は、前後することがある

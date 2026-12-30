@@ -1,0 +1,56 @@
+/// メインコンテナーの、AMSとDFの動かし方。
+namespace jade
+
+/// メインコンテナーに要るエージェントと一緒に、接続を受け持つ。
+fn run_with_offices(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.internal.jicp.Ended } {
+    let ams = seat(c, "ams")
+    defer vacate(move ams)
+    let df = seat(c, "df")
+    defer vacate(move df)
+    let ended = scope {
+        let first = fork { keep_ams(c, ams) }
+        let second = fork { keep_df(c, df) }
+        let ended = try c.line.run()
+        for name in jade.internal.peer.OFFICES { let _ = expel(c, name) }
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move second)
+        ended
+    }
+    if ended is .Err(e) { fail e }
+}
+
+/// `name`の受け口を、接続を受け付ける前に作っておく。
+priv fn seat(c: Container, name: str) -> std.sync.Channel<Agent> {
+    let out = std.sync.Channel.new<Agent>(1)
+    if out.send(move c.appoint(name)) is .Err(e) { match move e { .Full { item } | .Closed { item } => release_agent(move item) } }
+    out
+}
+
+priv fn vacate(move seat: std.sync.Channel<Agent>) { std.sync.Channel.close_drain(move seat) { move a => release_agent(move a) } }
+
+/// DFとして、メインコンテナーが終わるまで応え続ける。
+priv fn keep_df(c: Container, seats: std.sync.Channel<Agent>) needs { std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let me = seats.recv() catch { std.sync.ChannelClosed {} => return }
+    let out = Outbox.new(me.aid)
+    defer {
+        release_agent(move me)
+        Outbox.release(move out)
+    }
+    let book = jade.df.Catalog.new()
+    scope {
+        let post = fork { out.run(c) }
+        loop {
+            let m = me.receive() catch { Disconnected {} => break }
+            for name in book.watcher_names() { if is_gone(c, c.line.full[0], name) { book.forget(name) } }
+            for x in book.answer(m, (std.sys.Clock.wall().ns / 1_000_000).to_u64()) { out.put(x) }
+        }
+        out.close()
+        std.tasks.Task.join_ok(move post)
+    }
+}
+
+/// このプラットフォームにいたエージェントで、もういないか。
+priv fn is_gone(c: Container, main: jade.internal.peer.Member, name: str) -> bool {
+    let local = jade.acl.Aid.of(name).local_name()
+    name == "$local@${c.platform()}" && main.resident(local) is .None
+}

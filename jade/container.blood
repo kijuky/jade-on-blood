@@ -161,7 +161,7 @@ pub fn Container.run(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.ta
     let ended = scope {
         // 接続が終わると、続けて終わる。終わったわけを知っているのは接続の側なので、先に終わっても待つ。
         let servant = fork { obey(c) }
-        let ended = try c.line.run()
+        let ended = if c.line.is_main() { try run_with_offices(c) } else { try c.line.run() }
         std.tasks.Task.join(move servant)
         ended
     }

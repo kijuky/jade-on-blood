@@ -9,8 +9,9 @@ namespace jade.internal.peer
 @derive(std.Eq)
 struct Guest { node: Node, host: str, services: Vec<str> }
 
+/// どこかのコンテナーにいるエージェント。
 @derive(std.Eq)
-struct Resident { name: str, container: str, suspended: bool = false }
+pub struct Resident { pub name: str, pub container: str, pub suspended: bool = false }
 
 struct Registry {
     guests: Vec<Guest> = []
@@ -66,6 +67,14 @@ fn Registry.settle(mut r: Registry, agent: str, container: str) -> bool {
 fn Registry.resident(r: Registry, agent: str) -> Option<Resident> {
     let .Ok(x) = try r.residents.get(key(agent)) else { return .None }
     .Some(x.clone())
+}
+
+/// `agent`の居場所を`container`に替える。どちらかがいなければ`false`。
+fn Registry.rehouse(mut r: Registry, agent: str, container: str) -> bool {
+    if r.guest(container) is .None { return false }
+    let .Some(x) = r.resident(agent) else { return false }
+    let _ = r.residents.put(key(agent), Resident { container: container.clone(), ..x })
+    true
 }
 
 fn Registry.suspend(mut r: Registry, agent: str, on: bool) {

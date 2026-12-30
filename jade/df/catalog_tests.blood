@@ -1,0 +1,51 @@
+namespace jade.df
+
+priv fn agent(name: str) -> jade.acl.Aid { jade.acl.Aid.of("$name@p") }
+
+priv fn selling(kind: str) -> Description { Description { services: [Service { name: "n", kind: kind.clone() }] } }
+
+/// `who`からのメッセージを片づけ、返ったものを`宛先 遂行動詞`で並べる。
+priv fn tell(mut c: Catalog, who: str, m: jade.acl.Message, now: u64) -> Vec<str> {
+    let said = m.clone()
+    said.sender = .Some(agent(who))
+    let out: Vec<str> = []
+    for x in c.answer(said, now) {
+        let how = match x.performative { .Inform => "Inform", .Failure => "Failure", .Refuse => "Refuse", _ => "?" }
+        out.push("${x.receivers[0].local_name()} $how")
+    }
+    out
+}
+
+test "only watchers of what changed are told" {
+    let c = Catalog.new()
+    assert tell(mut c, "w", subscribing(agent("w"), selling("BOOK"), "1"), 0).len() == 0
+    assert tell(mut c, "s", registering(agent("s"), selling("book"), "2"), 0) == ["s Inform", "w Inform"]
+    assert tell(mut c, "s", registering(agent("s"), selling("book"), "3"), 0) == ["s Failure"]
+    // 種類が変わると、合わなくなったことが知らされる。
+    assert tell(mut c, "s", modifying(agent("s"), selling("cd"), "4"), 0) == ["s Inform", "w Inform"]
+    assert tell(mut c, "s", deregistering(agent("s"), "5"), 0) == ["s Inform"]
+    assert tell(mut c, "s", deregistering(agent("s"), "6"), 0) == ["s Failure"]
+    assert tell(mut c, "x", unsubscribing(agent("x"), "1"), 0).len() == 0
+    assert c.watcher_names() == ["w@p"]
+    assert tell(mut c, "w", unsubscribing(agent("w"), "1"), 0).len() == 0
+    assert c.watcher_names().len() == 0
+}
+
+test "a registration ends when its lease does" {
+    let c = Catalog.new()
+    let m = registering(agent("s"), selling("book"), "1")
+    m.content = .Text(std.text.replace(m.text(), "(df-agent-description", "(df-agent-description :lease-time 19700101T000001000Z"))
+    assert tell(mut c, "s", m, 0) == ["s Inform"]
+    let ask = searching(agent("b"), selling("book"), 9, "2")
+    let before = c.answer(ask, 999)
+    // 読まなかった項目も、そのまま返る。
+    assert found(before[0])?.len() == 1 && before[0].text().contains(":lease-time 19700101T000001000Z")
+    let after = c.answer(ask, 1000)
+    assert found(after[0])?.len() == 0
+}
+
+test "a registration needs a name and complete services" {
+    let c = Catalog.new()
+    let bare = Description { services: [Service { name: "n" }] }
+    assert tell(mut c, "s", registering(agent("s"), bare, "1"), 0) == ["s Refuse"]
+}

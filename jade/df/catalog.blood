@@ -1,0 +1,139 @@
+/// DFの帳簿。登録と購読を覚え、届いたメッセージへの返事と、購読している相手への知らせを決める。
+///
+/// 期限（`lease-time`）の過ぎた登録は、ないものとして扱う。ほかのDFとの連合と、少しずつ受け取る検索には対応しない。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.df, DFMemKB, KBSubscriptionManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+/// 1度の検索で返す数の上限。JADEの既定と同じ。
+priv const PLENTY: u64 = 100
+
+priv struct Entry {
+    /// 登録された名前を、小文字にしたもの。
+    key: str
+    known: Description
+    /// 届いたまま。返すときは、読まなかった項目も失わないように、こちらを使う。
+    written: jade.internal.sl.Term
+    /// 1970年からのミリ秒。
+    until: Option<u64>
+}
+
+priv struct Watcher {
+    asked: jade.acl.Message
+    /// 知らせに、そのまま書き戻す式。
+    iota: jade.internal.sl.Term
+    template: Description
+}
+
+pub struct Catalog { priv entries: Vec<Entry> = [], priv watchers: Vec<Watcher> = [] }
+
+pub fn Catalog.new() -> Catalog { Catalog {} }
+
+/// `m`を片づけ、送るものを返す。`now_ms`は1970年からのミリ秒。
+pub fn Catalog.answer(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<jade.acl.Message> {
+    c.entries.retain({ e => match e.until { .Some(t) => t > now_ms, .None => true } })
+    match m.performative {
+        .Request => c.serve(m, now_ms),
+        .Subscribe => c.watch(m),
+        .Cancel => {
+            c.watchers.retain({ w => !(w.asked.conversation_id == m.conversation_id && name_of(w.asked) == name_of(m)) })
+            []
+        },
+        // 購読していた相手に、届かなかった。
+        .Failure => {
+            c.watchers.retain({ w => w.asked.conversation_id != m.conversation_id })
+            []
+        },
+        .QueryRef | .QueryIf | .Cfp | .Propose => [jade.internal.sl.puzzled(m, ["unsupported-act"])],
+        _ => [],
+    }
+}
+
+priv fn name_of(m: jade.acl.Message) -> str { if m.sender is .Some(a) { std.text.ascii_lower_str(a.name) } else { "" } }
+
+priv fn Catalog.serve(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<jade.acl.Message> {
+    let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { what } => return [jade.internal.sl.puzzled(m, ["unrecognised-value", "content", what])] }
+    if m.protocol == Option.Some("iterated-fipa-request") { return [p.fault(m, .Refuse, ["unsupported-value", "protocol"])] }
+    let written = p.body.at(1)
+    let known = Description.read(written)
+    if p.name() == "search" {
+        let limit = jade.internal.sl.limit_of(p.body.at(2), PLENTY)
+        let found: Vec<jade.internal.sl.Term> = []
+        for e in c.entries { if found.len() < limit && e.known.fits(known) { found.push(e.written.clone()) } }
+        return [p.found(m, found)]
+    }
+    let name = if known.agent is .Some(a) { a.name.clone() } else { "" }
+    let key = std.text.ascii_lower_str(name)
+    let lacking: Vec<str> = if name == "" { ["df-agent-description", "name"] } else if known.services.any({ s => s.name == "" }) { ["service-description", "name"] } else if known.services.any({ s => s.kind == "" }) { ["service-description", "type"] } else { [] }
+    let at = c.entries.find_index({ e => e.key == key })
+    let entry = Entry { key: key.clone(), known: known.clone(), written, until: jade.internal.sl.read_date(p.body.at(1).field("lease-time").text()) }
+    match p.name() {
+        "register" | "modify" => {
+            if lacking.len() > 0 { return [p.fault(m, .Refuse, ["missing-parameter", lacking[0].clone(), lacking[1].clone()])] }
+            if p.name() == "register" {
+                if at is .Some(_) { return [p.fault(m, .Failure, ["already-registered"])] }
+                c.entries.push(entry)
+                return c.tell([p.done(m)], known, .None)
+            }
+            let .Some(i) = at else { return [p.fault(m, .Failure, ["not-registered"])] }
+            let old = c.entries[i].known.clone()
+            c.entries[i] = entry
+            c.tell([p.done(m)], known, .Some(old))
+        },
+        "deregister" => {
+            let .Some(i) = at else { return [p.fault(m, .Failure, ["not-registered"])] }
+            let old = c.entries[i].known.clone()
+            let _ = Vec.try_remove(mut c.entries, i)
+            // サービスのない項目が、消えた知らせになる。
+            c.tell([p.done(m)], Description { agent: old.agent.clone() }, .Some(old))
+        },
+        other => [jade.internal.sl.puzzled(m, ["unsupported-function", other])],
+    }
+}
+
+/// `replies`に、変わる前か後の内容の合う購読への知らせを足す。
+priv fn Catalog.tell(c: Catalog, replies: Vec<jade.acl.Message>, new: Description, old: Option<Description>) -> Vec<jade.acl.Message> {
+    let out = replies.clone()
+    for w in c.watchers {
+        let had = if old is .Some(d) { d.fits(w.template) } else { false }
+        if had || new.fits(w.template) { out.push(w.notice([new.write()])) }
+    }
+    out
+}
+
+// 購読 --------------------------------------------------------------------------------------------
+
+/// `((iota ?x (result (action df (search 条件 制限)) ?x)))`
+priv fn Catalog.watch(mut c: Catalog, m: jade.acl.Message) -> Vec<jade.acl.Message> {
+    let content: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
+    let iota = if content is .Some(t) { t.at(0) } else { jade.internal.sl.Term.List([]) }
+    let search = iota.at(2).at(1).at(2)
+    if iota.at(0).text().lower() != "iota" || search.at(0).text().lower() != "search" { return [jade.internal.sl.puzzled(m, ["unrecognised-value", "content"])] }
+    let w = Watcher { asked: m.clone(), iota, template: Description.read(search.at(1)) }
+    // 同じ会話で頼み直されたら、置き換える。
+    c.watchers.retain({ x => !(x.asked.conversation_id == m.conversation_id && name_of(x.asked) == name_of(m)) })
+    c.watchers.push(w.clone())
+    let found: Vec<jade.internal.sl.Term> = []
+    for e in c.entries { if found.len() < PLENTY && e.known.fits(w.template) { found.push(e.written.clone()) } }
+    if found.len() > 0 { [w.notice(found)] } else { [] }
+}
+
+priv fn Watcher.notice(w: Watcher, found: Vec<jade.internal.sl.Term>) -> jade.acl.Message {
+    let all: Vec<jade.internal.sl.Term> = [.Word("sequence")]
+    for x in found { all.push(x.clone()) }
+    let reply = w.asked.reply(.Inform)
+    reply.content = .Text(jade.internal.sl.Term.List([.List([.Word("="), w.iota.clone(), .List(all)])]).write())
+    reply
+}
+
+/// 購読している相手の名前。
+pub fn Catalog.watcher_names(c: Catalog) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in c.watchers { if w.asked.sender is .Some(a) { out.push(a.name.clone()) } }
+    out
+}
+
+/// いなくなった相手の購読を、消す。
+pub fn Catalog.forget(mut c: Catalog, name: str) { c.watchers.retain({ w => if w.asked.sender is .Some(a) { a.name != name } else { false } }) }

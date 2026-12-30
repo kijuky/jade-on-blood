@@ -74,7 +74,7 @@ class TwinEventSuite extends DiarySuite {
       Using.resource(twins.restartLeader())(successor => {
         successor.await("now a standby")
         twins.standby.crash()
-        platform.killBackEnd()
+        platform.killMember()
         // 作り直されると、DF からは今の内容がもう 1 度届く
         assertEquals(
           Seq

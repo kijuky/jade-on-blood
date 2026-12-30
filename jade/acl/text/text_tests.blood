@@ -50,9 +50,3 @@ test "what is not a message is refused" {
         assert r is .None
     }
 }
-
-test "dates that do not exist are ignored" {
-    assert read_date("20260229T000000000Z") is .None
-    assert read_date("20261301T000000000Z") is .None
-    assert read_date("20240229T010203004") == Option.Some(1_709_168_523_004)
-}

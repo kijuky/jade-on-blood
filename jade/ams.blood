@@ -1,0 +1,123 @@
+/// メインコンテナーのAMS（エージェントの名簿と、その動かし方を受け持つエージェント）。
+///
+/// 答えられるのは、FIPA-Agent-Management、JADE-Agent-Management、jade-mobility-ontologyの頼みのうち、名簿、作成、終了、
+/// 一時停止、居場所、移動についてのもの。監視の道具（RMAなど）の購読には、答えない。
+///
+/// JADEと同じく、頼んだのがだれかは確かめない。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.ams, AMSFipaAgentManagementBehaviour,
+/// AMSJadeAgentManagementBehaviour).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// 時間のかかることを、同時に進める数。
+priv const CLERKS: u64 = 4
+
+/// 頼みに、メインコンテナーが終わるまで応え続ける。
+fn keep_ams(c: Container, seats: std.sync.Channel<Agent>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let me = seats.recv() catch { std.sync.ChannelClosed {} => return }
+    let slow = std.sync.Channel.new<jade.acl.Message>(0)
+    let out = Outbox.new(me.aid)
+    defer {
+        release_agent(move me)
+        std.sync.Channel.release(move slow)
+        Outbox.release(move out)
+    }
+    let others: Vec<Listing> = []
+    scope {
+        let post = fork { out.run(c) }
+        let clerks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _i in 0..CLERKS { clerks.push_linear(fork { toil(c, out, slow) }) }
+        loop {
+            let m = me.receive() catch { Disconnected {} => break }
+            if m.performative != .Request {
+                // 返事への返事はしない。
+                if m.performative is .Subscribe | .QueryRef | .QueryIf | .Cfp | .Propose { out.put(jade.internal.sl.puzzled(m, ["unsupported-act"])) }
+                continue
+            }
+            let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { what } => {
+                out.put(jade.internal.sl.puzzled(m, ["unrecognised-value", "content", what]))
+                continue
+            } }
+            if is_slow(p) { let _ = slow.send(m) } else { out.put(look_up(c, c.line.full[0], mut others, m, p)) }
+        }
+        slow.close()
+        Vec.drain_with(move clerks) { move t => std.tasks.Task.join_ok(move t) }
+        out.close()
+        std.tasks.Task.join_ok(move post)
+    }
+}
+
+/// ほかのコンテナーに頼むので、待つことになるもの。
+priv fn is_slow(p: jade.internal.sl.Plea) -> bool {
+    let state = p.body.at(1).field("state").text()
+    match p.name() {
+        "create-agent" | "kill-agent" | "kill-container" | "shutdown-platform" | "move-agent" | "clone-agent" => true,
+        "modify" => state == "suspended" || state == "active",
+        _ => false,
+    }
+}
+
+// コンテナーとエージェントを動かす ----------------------------------------------------------------------
+
+/// `slow`に来た頼みを、順に片づける。
+priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    loop {
+        let m = slow.recv() catch { std.sync.ChannelClosed {} => return }
+        let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { .. } => continue }
+        let name = p.name()
+        if name == "shutdown-platform" || name == "kill-container" && p.body.field("container").field("name").text() == jade.internal.peer.MAIN_NAME {
+            // 終わると返事を送れないので、送り終えてから。
+            let told: Option<()> = try c.post(out.who, p.done(m))
+            if told is .None { std.Log.warn("ams cannot answer") }
+            shut_down(c, c.line.full[0], name == "shutdown-platform")
+            continue
+        }
+        let reply = try {
+            move_about(c.line.full[0], p, name)?
+            p.done(m)
+        } catch {
+            jade.internal.peer.Refused { class, message } => p.fault(m, .Failure, if class == jade.internal.peer.NAME_CLASH { ["already-registered"] } else { ["internal-error", "$class $message"] }),
+            jade.wire.Broken { what } | jade.acl.Bad { what } => p.fault(m, .Failure, ["internal-error", what]),
+        }
+        out.put(reply)
+    }
+}
+
+priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.internal.peer.Refused, jade.acl.Bad } {
+    let place = p.body.field("container").field("name").text()
+    match name {
+        "create-agent" => line.create(place, p.body.field("agent-name").text(), p.body.field("class-name").text(), p.body.field("arguments").texts())?,
+        "kill-agent" => line.kill(someone(p.body.field("agent"))?)?,
+        "modify" => {
+            let x = p.body.at(1)
+            line.set_suspended(someone(x.field("name"))?, x.field("state").text() == "suspended")?
+        },
+        "kill-container" => line.shut(place)?,
+        _ => {
+            let d = p.body.field("mobile-agent-description")
+            let new_name = p.body.field("new-name").text()
+            line.relocate(someone(d.field("name"))?, d.field("destination").field("name").text(), if name == "clone-agent" { .Some(new_name) } else { .None })?
+        },
+    }
+}
+
+/// 頼みに書かれたエージェントの名前。AMSのような、プラットフォームに要るものは動かさせない。
+priv fn someone(t: jade.internal.sl.Term) -> str fails { jade.internal.peer.Refused } {
+    let name = jade.internal.sl.read_aid(t).local_name()
+    if jade.internal.peer.OFFICES.any({ x => std.text.eq_ignore_ascii_case(x, name) }) { fail jade.internal.peer.Refused { class: "unauthorised", message: name } }
+    name
+}
+
+/// メインコンテナーを終える。`everyone`なら、ほかのコンテナーを先に終わらせる。
+priv fn shut_down(c: Container, line: jade.internal.peer.Member, everyone: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    if everyone {
+        for x in line.sites() {
+            if x.name == jade.internal.peer.MAIN_NAME { continue }
+            let done: Option<()> = try line.shut(x.name)
+            if done is .None { std.Log.warn("${x.name} did not end") }
+        }
+    }
+    c.stop()
+}

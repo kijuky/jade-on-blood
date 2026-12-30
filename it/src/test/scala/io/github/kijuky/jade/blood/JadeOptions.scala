@@ -44,5 +44,6 @@ object JadeOptions {
   /** `port` のメインコンテナーに参加する、通常のコンテナーの起動の引数です。 */
   def guest(port: Int): Seq[String] =
     Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
-      Seq("-local-host", "127.0.0.1", "-services", services)
+      Seq("-local-host", "127.0.0.1", "-services") ++
+      Seq(s"$services;jade.core.mobility.AgentMobilityService")
 }

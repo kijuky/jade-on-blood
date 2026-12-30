@@ -25,10 +25,7 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
     let id = (std.sys.Clock.wall().ns / 1000 % 0x7fff_fffe).to_u32() + 1
     m.see { mut s =>
         s.id = id
-        if m.settings.platform is .Some(p) {
-            s.platform = p.clone()
-            s.name = MAIN_NAME.clone()
-        }
+        if m.is_main() { s.name = MAIN_NAME.clone() }
     }
     let door = jade.wire.Wire.listen(m.settings.listen) catch {
         jade.wire.Broken { what } => fail jade.internal.jicp.Ended.Unreachable { what: "cannot listen: $what" },

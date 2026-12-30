@@ -13,7 +13,7 @@ priv const REPLICATION: str = "jade.core.replication.MainReplication"
 priv const SERVICE_EXCEPTION: str = "jade.core.ServiceException"
 
 /// 自分の動かすサービス。
-priv fn is_mine(service: str) -> bool { service == MANAGEMENT || service == MESSAGING || service == TOPICS }
+priv fn is_mine(service: str) -> bool { service == MANAGEMENT || service == MESSAGING || service == TOPICS || service == MOBILITY }
 
 priv fn slice(service: str, node: Node) -> Value { .Slice { proxy: "${service}Proxy", node: .Some(node.clone()) } }
 
@@ -121,19 +121,18 @@ priv fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wir
 
 /// メインコンテナーだけが受ける、サービスへの命令。どのコンテナーも受けるものなら`.None`。
 fn Member.rule(m: Member, o: Order) -> Option<Value> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
-    let place = if o.params.len() > 1 && o.params[1] is .Place { name, .. } { name.clone() } else { "" }
-    if o.service == MANAGEMENT { m.rule_agent(o, id_at(o, 0), place)? } else if o.service == MESSAGING { m.rule_route(o, id_at(o, 0), place)? } else { .None }
+    let name = id_at(o, 0)
+    match o.service {
+        s if s == MANAGEMENT => m.rule_agent(o, name, place_at(o, 1))?,
+        s if s == MESSAGING => m.rule_route(o, name, place_at(o, 1))?,
+        s if s == MOBILITY => m.rule_move(o, name)?,
+        _ => .None,
+    }
 }
 
 priv fn Member.rule_agent(m: Member, o: Order, name: str, place: str) -> Option<Value> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.name {
-        "4" => {
-            let (here, new) = m.see { mut s =>
-                let here = place == MAIN_NAME || s.registry.guest(place) is .Some(_)
-                (here, here && s.registry.settle(name, place))
-            }
-            .Some(if new { .Null } else if here { name_clash(name)? } else { not_found("container $place")? })
-        },
+        "4" => .Some(m.house(name, place)?),
         "5" => {
             m.see { mut s => s.registry.forget(name) }
             m.unsubscribe(name)

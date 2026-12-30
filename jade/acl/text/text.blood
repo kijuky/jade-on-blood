@@ -33,7 +33,7 @@ pub fn write(m: jade.acl.Message) -> str {
     let content = match m.content { .Empty => "", .Text(s) => s.clone(), .Binary(bytes) => std.enc.base64_str(bytes, .Standard) }
     // JADEは、内容を語として書くと読み違えるので、いつも引用符で囲む。
     if content.len() > 0 { f.put("content", .Symbol(jade.internal.sl.quote(content))) }
-    if m.reply_by is .Some(at) { f.put("reply-by", .Symbol(write_date(at))) }
+    if m.reply_by is .Some(at) { f.put("reply-by", .Symbol(jade.internal.sl.write_date(at))) }
     f.put_text("reply-with", m.reply_with ?? "")
     f.put_text("in-reply-to", m.in_reply_to ?? "")
     f.put_text("encoding", m.encoding ?? "")
@@ -68,7 +68,7 @@ pub fn read(text: str) -> jade.acl.Message fails { jade.acl.Bad } {
         conversation_id: known(t.field("conversation-id")),
         in_reply_to: known(t.field("in-reply-to")),
         reply_with: known(t.field("reply-with")),
-        reply_by: read_date(t.field("reply-by").text()),
+        reply_by: jade.internal.sl.read_date(t.field("reply-by").text()),
         properties,
     }
 }

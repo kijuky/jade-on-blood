@@ -7,13 +7,14 @@
 namespace jade.internal.peer
 
 /// エージェントの状態の番号。
-priv const ACTIVE: u32 = 2
-priv const SUSPENDED: u32 = 4
+const ACTIVE: u32 = 2
+const SUSPENDED: u32 = 4
 
 fn Member.obey(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.service {
         s if s == MANAGEMENT => m.manage_agent(o)?,
         s if s == MESSAGING => m.pass_on(o)?,
+        s if s == MOBILITY && m.is_main() => m.rule(o)? ?? unable(o)?,
         s if s == TOPICS => {
             if o.params.len() >= 2 && o.params[0] is .Id(agent) && o.params[1] is .Id(topic) { m.note_topic(agent, topic, o.name == "R") }
             .Null

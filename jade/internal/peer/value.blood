@@ -103,11 +103,12 @@ const MANAGER_DEAD: u32 = 16
 
 const MANAGEMENT: str = "jade.core.management.AgentManagement"
 const MESSAGING: str = "jade.core.messaging.Messaging"
+const MOBILITY: str = "jade.core.mobility.AgentMobility"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
 /// メインコンテナーの分を指す名前。
 const MAIN: str = "$$$$$$Main-Slice$$$$$$"
 /// メインコンテナーの名前。
-const MAIN_NAME: str = "Main-Container"
+pub const MAIN_NAME: str = "Main-Container"
 /// まだ名前のないコンテナーが名乗る名前。
 const UNNAMED: str = "No-Name"
 

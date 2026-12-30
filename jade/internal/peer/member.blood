@@ -63,6 +63,9 @@ struct State {
     registry: Registry
 }
 
+/// メインコンテナーに、はじめからいるエージェント。
+pub const OFFICES: [str; 2] = ["ams", "df"]
+
 /// 使い終えたら[[Member.close]]する。
 pub struct Member {
     settings: Settings
@@ -79,9 +82,12 @@ pub struct Member {
 }
 
 pub fn Member.new(settings: Settings) -> Member {
+    let platform = if settings.platform is .Some(p) { p.clone() } else { "" }
+    let registry = Registry.new()
+    if settings.platform is .Some(_) { for name in OFFICES { let _ = registry.settle(name, MAIN_NAME) } }
     Member {
         settings: settings.clone(),
-        state: Mutex.new(State { mains: settings.link.addrs.clone(), known: Map.new(), registry: Registry.new() }),
+        state: Mutex.new(State { mains: settings.link.addrs.clone(), known: Map.new(), platform, registry }),
         signals: std.sync.Channel.new<Signal>(0),
         asks: std.sync.Channel.new<Ask>(0),
         errands: std.sync.Channel.new<Ask>(0),
@@ -107,7 +113,7 @@ fn drop_ask(move a: Ask) {
 
 fn Member.see<R>(m: Member, f: |mut State| -> R from { f }) -> R { m.state.with(f) }
 
-fn Member.is_main(m: Member) -> bool { m.settings.platform is .Some(_) }
+pub fn Member.is_main(m: Member) -> bool { m.settings.platform is .Some(_) }
 
 fn Member.id(m: Member) -> u32 { m.see { mut s => s.id } }
 

@@ -20,3 +20,31 @@ test "broken SL is refused" {
         assert r is .None
     }
 }
+
+test "dates that do not exist are ignored" {
+    assert read_date("20260229T000000000Z") is .None
+    assert read_date("20261301T000000000Z") is .None
+    assert read_date("20240229T010203004") == Option.Some(1_709_168_523_004)
+}
+
+test "a plea is answered with the action as it came" {
+    let m = jade.acl.Message {
+        performative: .Request,
+        sender: .Some(jade.acl.Aid.of("a@p")),
+        content: .Text("((ACTION (agent-identifier :name ams@p) (Search (d :name \"two words\") (search-constraints :max-results 3))))"),
+        reply_with: .Some("r1"),
+    }
+    let p = read_plea(m)?
+    assert p.name() == "search" && p.body.at(1).field("name").text() == "two words"
+    assert limit_of(p.body.at(2), 100) == 3 && limit_of(.List([]), 100) == 1 && limit_of(read("(c :max-results -1)")?, 100) == 100
+    let action = "(ACTION (agent-identifier :name ams@p) (Search (d :name \"two words\") (search-constraints :max-results 3)))"
+    assert p.done(m).text() == "((done $action))"
+    assert p.found(m, [.Word("x")]).text() == "((result $action (sequence x)))"
+    let no = p.fault(m, .Failure, ["internal-error", "a b"])
+    assert no.text() == "($action (internal-error \"a b\"))" && no.in_reply_to == m.reply_with && no.performative == .Failure
+    assert puzzled(m, ["unsupported-act"]).text() == "((unsupported-act))"
+    for bad in ["", "(done x)", "((action a))", "((action a b c))"] {
+        let r: Option<Plea> = try read_plea(jade.acl.Message { performative: .Request, content: .Text(bad.clone()) })
+        assert r is .None
+    }
+}

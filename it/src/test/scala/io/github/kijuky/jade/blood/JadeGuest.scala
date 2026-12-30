@@ -6,7 +6,7 @@ import jade.core.Runtime
 import jade.wrapper.AgentContainer
 
 /** この JVM で動かす、本物の JADE の通常のコンテナーと、テストの話し相手のエージェント。`port` のメインコンテナーに参加します。 */
-class JadeGuest(port: Int) extends JadeTalker {
+class JadeGuest(val port: Int) extends JadeDesk {
   override protected val container: AgentContainer =
     Runtime
       .instance()
@@ -22,6 +22,9 @@ class JadeGuest(port: Int) extends JadeTalker {
 
   /** メインコンテナーの決めた、コンテナーの名前です。 */
   def name: String = container.getContainerName
+
+  /** Blood のメインコンテナーに、このコンテナーの次に参加したものです。 */
+  override protected def member: String = "Container-2"
 
   override protected def stop(): Unit = container.kill()
 }

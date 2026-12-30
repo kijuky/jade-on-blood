@@ -1,0 +1,60 @@
+/// AMSやDFに届いた頼みの読み方と、返事の書き方。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.RequestManagementBehaviour, jade.content.onto.basic).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.sl
+
+/// `((action 相手 (名前 ...)))`の形の頼み。
+@derive(std.Eq)
+pub struct Plea {
+    /// 返事に、そのまま書き戻すもの。
+    priv action: Term
+    /// `(名前 ...)`。引数は、[[Term.at]]の1つ目からか、[[Term.field]]で取り出す。
+    pub body: Term
+}
+
+pub fn read_plea(m: jade.acl.Message) -> Plea fails { jade.acl.Bad } {
+    let action = read(m.text())?.at(0)
+    if action.at(0).text().lower() != "action" || action.items().len() != 2 { fail jade.acl.Bad { what: "not an action" } }
+    Plea { action: action.clone(), body: action.at(2) }
+}
+
+pub fn Plea.name(p: Plea) -> str { p.body.at(0).text().lower() }
+
+/// 済んだ。
+pub fn Plea.done(p: Plea, m: jade.acl.Message) -> jade.acl.Message { answer(m, .Inform, .List([.Word("done"), p.action.clone()])) }
+
+/// 1つの値が答え。
+pub fn Plea.value(p: Plea, m: jade.acl.Message, x: Term) -> jade.acl.Message { answer(m, .Inform, .List([.Word("result"), p.action.clone(), x.clone()])) }
+
+/// 見つかったものを並べて答える。
+pub fn Plea.found(p: Plea, m: jade.acl.Message, xs: Vec<Term>) -> jade.acl.Message {
+    let all: Vec<Term> = [.Word("sequence")]
+    for x in xs { all.push(x.clone()) }
+    p.value(m, .List(all))
+}
+
+/// できなかったか、断る。`why`は、`already-registered`などの決まった語と、その説明。
+pub fn Plea.fault(p: Plea, m: jade.acl.Message, performative: jade.acl.Performative, why: Vec<str>) -> jade.acl.Message {
+    let reply = m.reply(performative)
+    reply.content = .Text(Term.List([p.action.clone(), .List(words(why))]).write())
+    reply
+}
+
+/// 分からないものへの返事。
+pub fn puzzled(m: jade.acl.Message, why: Vec<str>) -> jade.acl.Message { answer(m, .NotUnderstood, .List(words(why))) }
+
+priv fn answer(m: jade.acl.Message, performative: jade.acl.Performative, t: Term) -> jade.acl.Message {
+    let reply = m.reply(performative)
+    reply.content = .Text(Term.List([t.clone()]).write())
+    reply
+}
+
+/// `(search-constraints :max-results n)`の数。なければ1。負の数は、上限がないこと。
+pub fn limit_of(t: Term, plenty: u64) -> u64 {
+    let asked = t.field("max-results").text()
+    if asked == "" { return 1 }
+    let n = std.text.parse_u64(asked) ?? plenty
+    if n < plenty { n } else { plenty }
+}

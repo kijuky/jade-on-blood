@@ -83,7 +83,7 @@ class TwinSuite extends DiarySuite {
       relay.loseNextResponse(Side.Out)
       assertAnswer(platform, "a", "1:a")
       twins.leader.crash()
-      platform.killBackEnd()
+      platform.killMember()
       // どこまで受け取ったかを覚えていた BackEnd がいないので、控えの送り直しを見分けられない
       assertEquals(
         Seq.fill(2)(platform.next()).flatten.map(_.getSender.getLocalName),

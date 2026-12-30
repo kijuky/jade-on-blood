@@ -1,0 +1,108 @@
+/// メインコンテナーで、名簿を読み、コンテナーとエージェントを動かす口。AMSのためのもの。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.MainContainerImpl, jade.core.management.AgentManagementService,
+/// jade.core.mobility.AgentMobilityService).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 頼んだことが名簿に表れたかを、確かめ直す間隔。
+priv const LOOK_MS: i64 = 20
+
+/// コンテナーの名前と、その端末。
+@derive(std.Eq)
+pub struct Site { pub name: str, pub host: str }
+
+/// メインコンテナーを最初に、参加した順に並ぶ。
+pub fn Member.sites(m: Member) -> Vec<Site> {
+    let out: Vec<Site> = [Site { name: MAIN_NAME, host: m.settings.host.clone() }]
+    for g in m.see({ mut s => s.registry.guests.clone() }) { out.push(Site { name: g.node.name.clone(), host: g.host.clone() }) }
+    out
+}
+
+pub fn Member.residents(m: Member) -> Vec<Resident> {
+    m.see { mut s =>
+        let out: Vec<Resident> = []
+        for x in s.registry.residents.values_view() { out.push(x.clone()) }
+        out
+    }
+}
+
+pub fn Member.resident(m: Member, name: str) -> Option<Resident> { m.see { mut s => s.registry.resident(name) } }
+
+/// ほかのプラットフォームへの口の、種類と住所。
+pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
+    m.see { mut s =>
+        let out: Vec<(str, Vec<str>)> = []
+        for r in s.routes { out.push((r.mtp.name.clone(), r.mtp.addresses.clone())) }
+        out
+    }
+}
+
+/// `container`のサービスに命令する。
+fn Member.command(m: Member, container: str, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    if container == MAIN_NAME { return accepted(m.obey(o)?)? }
+    let .Some(node) = m.see({ mut s => s.registry.serving(o.service).find({ g => g.node.name == container }) }) else {
+        fail Refused { class: "jade.core.NotFoundException", message: "no ${o.service} on $container" }
+    }
+    m.order(node.node, o)?
+}
+
+/// `name`のいるコンテナーに命令する。
+priv fn Member.command_about(m: Member, name: str, service: str, verb: str, more: Vec<Value>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let .Some(x) = m.resident(name) else { fail Refused { class: "jade.core.NotFoundException", message: name.clone() } }
+    let params: Vec<Value> = [.Id(m.aid(x.name))]
+    for p in more { params.push(p.clone()) }
+    let _ = m.command(x.container, Order { service: service.clone(), name: verb.clone(), params })?
+}
+
+/// 名簿が`done`になるまで待つ。
+priv fn Member.await_change(m: Member, what: str, done: |mut Registry| -> bool) needs { std.tasks.Tasks } fails { jade.wire.Broken } {
+    let left = m.settings.link.response_ms.to_i64()
+    while left > 0 {
+        if m.see({ mut s => done(mut s.registry) }) { return }
+        std.tasks.sleep(std.time.millis(LOOK_MS)) catch { std.tasks.Cancelled {} => break }
+        left -= LOOK_MS
+    }
+    fail jade.wire.Broken { what: "$what has not happened yet" }
+}
+
+pub fn Member.create(m: Member, container: str, name: str, class: str, args: Vec<str>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let actual = std.text.replace(name, "%C", container)
+    if m.resident(actual) is .Some(_) { fail Refused { class: NAME_CLASH, message: actual } }
+    // 持ち主と証明は、ない。最後は、すぐに動かすか。
+    let _ = m.command(container, Order { service: MANAGEMENT, name: "1", params: [.Id(m.aid(actual)), .Text(class.clone()), .Texts(args.clone()), .Null, .Null, .Flag(true)] })?
+}
+
+/// 終わったことが名簿に表れるまで待つ。
+pub fn Member.kill(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    m.command_about(name, MANAGEMENT, "2", [])?
+    m.await_change("the end of $name") { mut r => r.resident(name) is .None }?
+}
+
+pub fn Member.set_suspended(m: Member, name: str, on: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    m.command_about(name, MANAGEMENT, "3", [.Int(if on { SUSPENDED } else { ACTIVE })])?
+}
+
+/// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしだけでできる。
+pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    // 受け入れられないところへ送り出させても、送り出す側は、それを知らせてこない。
+    let .Some(there) = m.see({ mut s => s.registry.serving(MOBILITY).find({ g => g.node.name == to }) }) else {
+        fail Refused { class: "jade.core.NotFoundException", message: "no $MOBILITY on $to" }
+    }
+    let place: Value = .Place { name: to.clone(), host: there.host.clone() }
+    if new_name is .Some(n) {
+        if m.resident(n) is .Some(_) { fail Refused { class: NAME_CLASH, message: n.clone() } }
+        m.command_about(name, MOBILITY, "4", [place, .Text(n.clone())])?
+    } else {
+        m.command_about(name, MOBILITY, "3", [place])?
+    }
+    let moved = new_name ?? name.clone()
+    m.await_change("the move of $name") { mut r => if r.resident(moved) is .Some(x) { x.container == to } else { false } }?
+}
+
+/// コンテナーを終わらせ、名簿から外れるまで待つ。メインコンテナーなら、終わりを頼むだけ。
+pub fn Member.shut(m: Member, container: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let _ = m.command(container, Order { service: MANAGEMENT, name: "8" })?
+    if container != MAIN_NAME { m.await_change("the end of $container") { mut r => r.guest(container) is .None }? }
+}

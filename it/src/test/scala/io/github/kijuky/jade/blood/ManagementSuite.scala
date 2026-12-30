@@ -7,13 +7,18 @@ import munit.FunSuite
 import scala.util.Using
 
 /** 本物の JADE の AMS から、Blood で書いたエージェントを管理します。 */
-class ManagementSuite extends ManagementTests(Joining.Split)
+class ManagementSuite extends ManagementTests(JadePlatform(), Joining.Split)
 
 /** 同じことを、通常のコンテナーで確かめます。 */
-class FullManagementSuite extends ManagementTests(Joining.Full)
+class FullManagementSuite
+    extends ManagementTests(JadePlatform(joining = Joining.Full), Joining.Full)
 
-abstract class ManagementTests(joining: Joining) extends FunSuite {
-  private def suspend(platform: JadePlatform): Unit = {
+/** 同じことを、Blood のメインコンテナーの AMS から確かめます。 */
+class MainManagementSuite extends ManagementTests(BloodPlatform(), Joining.Full)
+
+abstract class ManagementTests(start: => JadeDesk, joining: Joining)
+    extends FunSuite {
+  private def suspend(platform: JadeDesk): Unit = {
     platform.setState("blood", AMSAgentDescription.SUSPENDED)
     assertEquals(
       platform.next().map(_.getPerformative),
@@ -22,7 +27,7 @@ abstract class ManagementTests(joining: Joining) extends FunSuite {
   }
 
   test("止めている間はメッセージが溜まり、再開すると順番に届く") {
-    Using.resource(JadePlatform(joining = joining))(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "blood"))(_ => {
         suspend(platform)
         assertEquals(
@@ -48,7 +53,7 @@ abstract class ManagementTests(joining: Joining) extends FunSuite {
   }
 
   test("AMS から頼まれたエージェントを作り、返事のあとはすぐに話せる") {
-    Using.resource(JadePlatform(joining = joining))(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "blood"))(_ => {
         platform.createAgent("newborn", "greeter", "a", "b")
         assertEquals(
@@ -62,7 +67,7 @@ abstract class ManagementTests(joining: Joining) extends FunSuite {
   }
 
   test("種類の名前に付けた条件が合えば作り、合わなければわけを付けて断る") {
-    Using.resource(JadePlatform(joining = joining))(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "blood"))(_ => {
         def create(kind: String) = {
           platform.createAgent("newborn", kind)
@@ -90,7 +95,7 @@ abstract class ManagementTests(joining: Joining) extends FunSuite {
   }
 
   test("止まったままのエージェントも消せる") {
-    Using.resource(JadePlatform(joining = joining))(platform => {
+    Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "blood"))(echo => {
         suspend(platform)
         platform.killAgent("blood")

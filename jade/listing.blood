@@ -1,0 +1,117 @@
+/// AMSの名簿。メインコンテナーの名簿と、頼まれて載せた、よそのエージェントからなる。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.ams, AMSFipaAgentManagementBehaviour).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade
+
+/// 検索で、数を決めずに頼まれたときの上限。JADEの既定と同じ。
+priv const PLENTY: u64 = 100
+
+/// 名簿の1件。`register`で加えられた、このプラットフォームにいないエージェントにも使う。
+@derive(std.Eq)
+struct Listing { aid: jade.acl.Aid, state: str, ownership: str }
+
+priv fn Listing.write(x: Listing) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("ams-agent-description")
+    f.put("name", jade.internal.sl.write_aid(x.aid))
+    f.put_text("ownership", x.ownership)
+    f.put_text("state", x.state)
+    f.term()
+}
+
+priv fn Listing.read(t: jade.internal.sl.Term) -> Listing { Listing { aid: jade.internal.sl.read_aid(t.field("name")), state: t.field("state").text(), ownership: t.field("ownership").text() } }
+
+/// 書いてある項目が、すべて合うか。
+priv fn Listing.fits(x: Listing, wanted: Listing) -> bool {
+    (wanted.aid.name == "" || std.text.eq_ignore_ascii_case(wanted.aid.name, x.aid.name)) && (wanted.state == "" || wanted.state == x.state) && (wanted.ownership == "" || wanted.ownership == x.ownership)
+}
+
+priv fn listings(c: Container, others: Vec<Listing>) -> Vec<Listing> {
+    let platform = c.platform()
+    let addresses = c.addresses()
+    let out: Vec<Listing> = []
+    for x in c.line.full[0].residents() {
+        let aid = jade.acl.Aid { name: "${x.name}@$platform", addresses: addresses.clone() }
+        out.push(Listing { aid, state: if x.suspended { "suspended" } else { "active" }, ownership: "NONE" })
+    }
+    for x in others { out.push(x.clone()) }
+    out
+}
+
+priv fn write_site(x: jade.internal.peer.Site) -> jade.internal.sl.Term {
+    let f = jade.internal.sl.frame("container-ID")
+    f.put_text("name", x.name)
+    f.put_text("address", x.host)
+    f.term()
+}
+
+priv fn describe_platform(c: Container) -> jade.internal.sl.Term {
+    let services: Vec<jade.internal.sl.Term> = []
+    for (kind, addresses) in c.line.full[0].gates() {
+        let f = jade.internal.sl.frame("ap-service")
+        f.put_text("name", kind)
+        f.put_text("type", kind)
+        f.put_sequence("addresses", jade.internal.sl.words(addresses))
+        services.push(f.term())
+    }
+    let f = jade.internal.sl.frame("ap-description")
+    f.put_text("name", c.platform())
+    f.put_set("ap-services", services)
+    f.term()
+}
+
+/// 名簿だけで答えられる頼み。
+fn look_up(c: Container, line: jade.internal.peer.Member, mut others: Vec<Listing>, m: jade.acl.Message, p: jade.internal.sl.Plea) -> jade.acl.Message {
+    match p.name() {
+        "search" => {
+            let wanted = Listing.read(p.body.at(1))
+            let limit = jade.internal.sl.limit_of(p.body.at(2), PLENTY)
+            let found: Vec<jade.internal.sl.Term> = []
+            for x in listings(c, others) { if found.len() < limit && x.fits(wanted) { found.push(x.write()) } }
+            p.found(m, found)
+        },
+        "register" | "deregister" | "modify" => enter(c, mut others, m, p),
+        "get-description" => p.found(m, [describe_platform(c)]),
+        "query-platform-locations" => p.found(m, line.sites().map(write_site)),
+        "query-agents-on-location" => {
+            let place = p.body.field("location").field("name").text()
+            if line.sites().find({ x => x.name == place }) is .None { return p.fault(m, .Failure, ["internal-error", "Location not found. $place"]) }
+            let found: Vec<jade.internal.sl.Term> = []
+            for x in line.residents() { if x.container == place { found.push(jade.internal.sl.write_aid(jade.acl.Aid { name: "${x.name}@${c.platform()}", addresses: c.addresses() })) } }
+            p.found(m, found)
+        },
+        "where-is-agent" => {
+            let name = jade.internal.sl.read_aid(p.body.field("agent-identifier")).local_name()
+            let place = if line.resident(name) is .Some(x) { line.sites().find({ s => s.name == x.container }) } else { Option<jade.internal.peer.Site>.None }
+            if place is .Some(s) { p.value(m, write_site(s)) } else { p.fault(m, .Failure, ["internal-error", "Agent not found. $name"]) }
+        },
+        name => jade.internal.sl.puzzled(m, ["unsupported-function", name]),
+    }
+}
+
+/// 名簿への書き込み。このプラットフォームにいるエージェントは、動いている間ずっと載っている。
+priv fn enter(c: Container, mut others: Vec<Listing>, m: jade.acl.Message, p: jade.internal.sl.Plea) -> jade.acl.Message {
+    let x = Listing.read(p.body.at(1))
+    if x.aid.name == "" { return p.fault(m, .Refuse, ["missing-parameter", "ams-agent-description", "name"]) }
+    let is_here = listings(c, []).any({ y => std.text.eq_ignore_ascii_case(y.aid.name, x.aid.name) })
+    let at = others.find_index({ y => std.text.eq_ignore_ascii_case(y.aid.name, x.aid.name) })
+    match p.name() {
+        "register" => {
+            if is_here || at is .Some(_) { return p.fault(m, .Failure, ["already-registered"]) }
+            others.push(x)
+        },
+        "modify" => {
+            // 変えられるのは、状態だけ。それは、ここには来ない。
+            if is_here { return p.done(m) }
+            let .Some(i) = at else { return p.fault(m, .Failure, ["not-registered"]) }
+            others[i] = x
+        },
+        _ => {
+            if is_here { return p.fault(m, .Refuse, ["unauthorised"]) }
+            let .Some(i) = at else { return p.fault(m, .Failure, ["not-registered"]) }
+            let _ = Vec.try_remove(mut others, i)
+        },
+    }
+    p.done(m)
+}

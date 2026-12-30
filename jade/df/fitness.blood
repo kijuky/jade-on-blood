@@ -1,0 +1,27 @@
+/// DFの項目が、探しているものに合うか。
+///
+/// Written with reference to JADE 4.6.0 (jade.domain.DFMemKB, jade.domain.KBManagement.MemKB).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.df
+
+/// `template`に書いてある項目が、すべて合うか。JADEと同じく、大文字と小文字は区別しない。
+pub fn Description.fits(d: Description, template: Description) -> bool {
+    if template.agent is .Some(wanted) && wanted.name != "" {
+        let .Some(mine) = d.agent else { return false }
+        if !same(mine.name, wanted.name) || !covers(mine.addresses, wanted.addresses) { return false }
+    }
+    covers(d.protocols, template.protocols) && covers(d.ontologies, template.ontologies) && covers(d.languages, template.languages) && template.services.all({ w => d.services.any({ s => s.fits(w) }) })
+}
+
+priv fn Service.fits(s: Service, wanted: Service) -> bool {
+    matches(s.name, wanted.name) && matches(s.kind, wanted.kind) && matches(s.ownership, wanted.ownership) && covers(s.protocols, wanted.protocols) && covers(s.ontologies, wanted.ontologies) && covers(s.languages, wanted.languages)
+        && wanted.properties.all({ w => s.properties.any({ p => p.key == w.key && same(p.value, w.value) }) })
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
+
+/// 書いていなければ、何にでも合う。
+priv fn matches(mine: str, wanted: str) -> bool { wanted == "" || same(mine, wanted) }
+
+priv fn covers(mine: Vec<str>, wanted: Vec<str>) -> bool { wanted.all({ w => mine.any({ m => same(m, w) }) }) }
