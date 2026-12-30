@@ -1,0 +1,59 @@
+namespace jade.security
+
+priv const TEXT: str = """
+/* 持ち主と客 */
+grant principal jade.security.Name "alice" {
+  permission jade.security.PlatformPermission "", "create,kill";
+  permission jade.security.AgentPermission;
+};
+grant principal jade.security.Name "bob", {
+  permission jade.security.ContainerPermission "container-owner=bob", "create";
+  permission jade.security.AgentPermission "agent-name=bob-*,agent-name=guest", "create, kill"; // 2つ
+  permission java.io.FilePermission "<<ALL FILES>>", "read";
+}
+grant codebase "file:/x.jar" { permission jade.security.MessagePermission "", "send-to"; };
+grant principal jade.security.Name "*" { permission jade.security.MessagePermission "agent-name=ams@*", "send-to"; };
+"""
+
+priv fn on(kind: Kind, action: str, targets: Vec<(str, str)>) -> Access { Access { kind, action: action.clone(), targets: targets.clone() } }
+
+test "a policy of JADE-S is read" {
+    let p = Policy.parse(TEXT)?
+    let (alice, bob): (Option<str>, Option<str>) = (.Some("alice"), .Some("bob"))
+    assert p.allows(alice, on(.Platform, "kill", []))
+    assert !p.allows(bob, on(.Platform, "kill", []))
+    assert !p.allows(alice, on(.Agent, "create", []))
+    assert p.allows(bob, on(.Container, "create", [("container-owner", "bob")]))
+    assert !p.allows(bob, on(.Container, "create", [("container-owner", "alice")]))
+    assert p.allows(bob, on(.Agent, "kill", [("agent-name", "bob-1@net"), ("agent-owner", "alice")]))
+    assert p.allows(bob, on(.Agent, "kill", [("agent-name", "guest")]))
+    assert !p.allows(bob, on(.Agent, "kill", [("agent-name", "other")]))
+    // 条件の名前を知らせなければ、問われない。
+    assert p.allows(bob, on(.Agent, "kill", []))
+    assert p.allows(.None, on(.Message, "send-to", [("agent-name", "ams@net")]))
+    assert !p.allows(.None, on(.Message, "send-to", [("agent-name", "x@net")]))
+    assert Policy.free().allows(.None, on(.Platform, "kill", []))
+}
+
+test "wild cards are matched" {
+    for (p, v) in [("*", ""), ("a*c", "abbc"), ("a*c", "ac"), ("?", "é"), ("*-*", "a-b-c"), ("a.b", "a.b")] { assert matches(p, v) }
+    for (p, v) in [("", "a"), ("a*c", "ab"), ("?", ""), ("a.b", "aXb"), ("a*b*c", "acb")] { assert !matches(p, v) }
+}
+
+test "a broken policy is refused, never read halfway" {
+    for x in ["grant", "grant principal", "grant principal a \"b\"", "grant principal a \"b\" { permission", "grant principal a \"b\" { permission x \"y\" };", "grant principal a \"b { };", "/* x", "x"] {
+        let r: Option<Policy> = try Policy.parse(x)
+        assert r is .None
+    }
+}
+
+test "only the right password is known" {
+    let u = Users.parse("alice  secret one\n\n bob\tx\n")?
+    assert u.know(Credentials { user: "alice", password: "secret one" })
+    assert u.know(Credentials { user: "bob", password: "x" })
+    assert !u.know(Credentials { user: "bob", password: "secret one" })
+    assert !u.know(Credentials { user: "bob", password: "" })
+    assert !u.know(Credentials { user: "", password: "" })
+    let r: Option<Users> = try Users.parse("alice")
+    assert r is .None
+}

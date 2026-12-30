@@ -1,0 +1,8 @@
+/// `jade.security`: JADE-Sの、利用者と権限。
+///
+/// だれが、どのコンテナーとエージェントを動かし、だれに送ってよいかの決まりを読み、確かめる。通信はしない。
+Package {
+    name: "jade.security"
+    caps: []
+    deps: []
+}

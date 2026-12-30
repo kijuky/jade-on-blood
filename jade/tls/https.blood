@@ -11,22 +11,13 @@ pub layer Https(move trusted: tls.TrustStore): jade.wire.Wire needs { std.sys.Ne
     let roots: std.sync.Shared<tls.TrustStore> = share_roots(move trusted)
     defer release_roots(move roots)
 
-    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { provide { jade.wire.Tcp } { jade.wire.Wire.connect(addr, limit_ms)? } }
-    fn listen(addr: std.sys.SocketAddr) -> jade.wire.Conn fails { jade.wire.Broken } { provide { jade.wire.Tcp } { jade.wire.Wire.listen(addr)? } }
-    fn accept(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { provide { jade.wire.Tcp } { jade.wire.Wire.accept(door)? } }
-    fn resolve(host: str) -> std.sys.IpAddr fails { jade.wire.Broken } { provide { jade.wire.Tcp } { jade.wire.Wire.resolve(host)? } }
-
-    fn connect_private(host: str, addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } {
-        let name = tls.ServerName.parse(host) catch { _ => fail jade.wire.Broken { what: "TLS: bad server name $host" } }
-        dial(sessions, name, roots, addr, limit_ms)?
-    }
-
-    fn accept_private(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } {
-        let conn = provide { jade.wire.Tcp } { jade.wire.Wire.accept(door)? }
-        welcome(sessions, move conn)?
-    }
-
-    fn send(c: jade.wire.Conn, data: [u8]) fails { jade.wire.Broken } { if c.key() == 0 { provide { jade.wire.Tcp } { jade.wire.Wire.send(c, data)? } } else { jade.tls.send(sessions, c, data)? } }
-    fn recv(c: jade.wire.Conn, mut buf: std.bytes.Bytes) -> u64 fails { jade.wire.Broken } { if c.key() == 0 { provide { jade.wire.Tcp } { jade.wire.Wire.recv(c, mut buf)? } } else { jade.tls.recv(sessions, c, mut buf)? } }
-    fn close(move c: jade.wire.Conn) { if c.key() == 0 { provide { jade.wire.Tcp } { jade.wire.Wire.close(move c) } } else { jade.tls.close(sessions, move c) } }
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { connect_open(addr, limit_ms)? }
+    fn listen(addr: std.sys.SocketAddr) -> jade.wire.Conn fails { jade.wire.Broken } { listen_open(addr)? }
+    fn accept(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { accept_open(door)? }
+    fn resolve(host: str) -> std.sys.IpAddr fails { jade.wire.Broken } { find_host(host)? }
+    fn connect_private(host: str, addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { dial_host(sessions, host, roots, addr, limit_ms)? }
+    fn accept_private(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { welcome(sessions, accept_open(door)?)? }
+    fn send(c: jade.wire.Conn, data: [u8]) fails { jade.wire.Broken } { send_any(sessions, c, data)? }
+    fn recv(c: jade.wire.Conn, mut buf: std.bytes.Bytes) -> u64 fails { jade.wire.Broken } { recv_any(sessions, c, mut buf)? }
+    fn close(move c: jade.wire.Conn) { close_any(sessions, move c) }
 }

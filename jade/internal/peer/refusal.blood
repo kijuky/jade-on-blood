@@ -16,6 +16,9 @@ fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception([("jade.core
 /// 同じ名前のエージェントがいる。JADEは、このクラスのときだけ、前からいるほうを残す。
 fn name_clash(what: str) -> Value fails { jade.acl.Bad } { exception([(NAME_CLASH, 0xb023ad25f3637918)], what)? }
 
+/// 権限がない。
+fn forbidden(what: str) -> Value fails { jade.acl.Bad } { exception([(FORBIDDEN, 0x5183e447f20928e2)], what)? }
+
 /// ほかのプラットフォームへ送れなかった。
 fn undelivered(what: str) -> Value fails { jade.acl.Bad } {
     exception([("jade.mtp.MTPException", 0x7937525882a24f31), ("jade.util.WrapperException", 0x8cf826874efe5176)], what)?
@@ -42,7 +45,7 @@ priv fn exception(classes: Vec<(str, u64)>, message: str) -> Value fails { jade.
 }
 
 /// クラスの名前、番号、項目の数。
-priv fn describe(mut out: std.bytes.Bytes, class: str, version: u64, fields: u16) fails { jade.acl.Bad } {
+fn describe(mut out: std.bytes.Bytes, class: str, version: u64, fields: u16) fails { jade.acl.Bad } {
     out.push_byte(0x72)
     jade.internal.bytes.put_utf(mut out, class)?
     out.push_u64_be(version)
@@ -50,7 +53,7 @@ priv fn describe(mut out: std.bytes.Bytes, class: str, version: u64, fields: u16
     out.push_u16_be(fields)
 }
 
-priv fn put_string(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
+fn put_string(mut out: std.bytes.Bytes, s: str) fails { jade.acl.Bad } {
     out.push_byte(0x74)
     jade.internal.bytes.put_utf(mut out, s)?
 }

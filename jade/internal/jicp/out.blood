@@ -114,6 +114,7 @@ priv fn Link.create_back_end(l: Link, session: u8) -> jade.wire.Conn needs { jad
     // 口によって、動かせるBackEndが違う。
     let class = if l.settings.managed { "jade.imtp.leap.nio.NIOBEDispatcher" } else { "jade.imtp.leap.JICP.BIBEDispatcher" }
     let props = "mediator-class=$class#max-disconnection-time=$max#keep-alive-time=$alive#"
+    if l.settings.owner != "" { props.push("owner=${l.settings.owner}#") }
     if l.settings.services.len() > 0 { props.push("be-required-services=${l.settings.services}#") }
     l.session.with { mut s =>
         if s.mediator.len() > 0 {

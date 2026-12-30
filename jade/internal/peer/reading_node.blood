@@ -39,10 +39,11 @@ fn get_newcomer(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.B
         let _ = jade.internal.bytes.get_utf(mut r)?
         host = jade.internal.bytes.get_utf(mut r)?
     }
-    // 親のコンテナーと、利用者の名前。
+    // 親のコンテナー。
     let _ = get_some_node(mut r, depth)?
-    let _ = get_text(mut r)?
-    // 合言葉、役、持ち主、その証明。JADEと同じく、確かめる仕組みがなければ見ない。
-    for _i in 0..4 { let _ = get_value(mut r, depth + 1)? }
-    .Newcomer { node, host, chief }
+    let user = get_text(mut r)?
+    let password = if get_value(mut r, depth + 1)? is .Bytes(b) { std.text.from_utf8_lossy(b) } else { "" }
+    // 役、持ち主、その証明。名乗っているだけなので、見ない。
+    for _i in 0..3 { let _ = get_value(mut r, depth + 1)? }
+    .Newcomer { node, host, chief, owner: if user == "" { .None } else { .Some(jade.security.Credentials { user, password }) } }
 }

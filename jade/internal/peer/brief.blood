@@ -14,7 +14,7 @@ fn is_mine(service: str) -> bool { MINE.any({ s => s == service }) }
 fn Member.self_portrait(m: Member, s: State) -> Guest {
     let services: Vec<str> = []
     for x in MINE { services.push(x.clone()) }
-    Guest { node: m.node_as(s.name, s.id, s.platform), host: m.settings.host.clone(), services }
+    Guest { node: m.node_as(s.name, s.id, s.platform), host: m.settings.host.clone(), services, owner: if m.settings.realm is .Some(r) { r.owner.user.clone() } else { "" } }
 }
 
 /// ほかのコンテナーから見た、`name`のいる端末。
@@ -31,11 +31,11 @@ fn Member.at(m: Member, s: State, name: str) -> Value {
 fn arrival(g: Guest) -> Notice {
     let services: Vec<Value> = []
     for x in g.services { services.push(.Service { name: x.clone() }) }
-    .Manager { code: ADD_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false }, .Many(services), .Flag(true)] }
+    .Manager { code: ADD_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false, owner: if g.owner == "" { .None } else { .Some(jade.security.Credentials { user: g.owner.clone(), password: "" }) } }, .Many(services), .Flag(true)] }
 }
 
 fn departure(g: Guest) -> Notice {
-    .Manager { code: REMOVE_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false }, .Flag(true)] }
+    .Manager { code: REMOVE_NODE, params: [.Newcomer { node: g.node.clone(), host: g.host.clone(), chief: false, owner: .None }, .Flag(true)] }
 }
 
 fn Member.birth(m: Member, s: State, name: str, container: str) -> Notice { .Copy { name: "6", params: [.Id(s.aid(name)), m.at(s, container)] } }

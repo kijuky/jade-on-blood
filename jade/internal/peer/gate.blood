@@ -103,7 +103,7 @@ fn Member.post(m: Member, address: str, e: jade.internal.mtp.Envelope, to: jade.
 }
 
 priv fn knock(a: jade.internal.mtp.Address, addr: std.sys.SocketAddr, limit: u64, request: Vec<u8>) -> u32 needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
-    let conn = if a.secure { jade.wire.Wire.connect_private(a.host, addr, limit)? } else { jade.wire.Wire.connect(addr, limit)? }
+    let conn = if a.secure { jade.wire.Wire.connect_private(a.host, addr, limit)? } else { jade.wire.Wire.connect_plain(addr, limit)? }
     defer jade.wire.Wire.close(move conn)
     jade.wire.Wire.send(conn, request)?
     let buf = std.bytes.Bytes.new()

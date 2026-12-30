@@ -29,8 +29,12 @@ enum Joining {
   ): Program =
     Program.probe(port, name, environment ++ more)
 
-  def startProbe(port: Int, name: String): Program =
-    Program.startProbe(port, name, environment)
+  def startProbe(
+      port: Int,
+      name: String,
+      more: Map[String, String] = Map.empty
+  ): Program =
+    Program.startProbe(port, name, environment ++ more)
 }
 
 object Joining {

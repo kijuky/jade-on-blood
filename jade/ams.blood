@@ -35,7 +35,8 @@ fn keep_ams(c: Container, move me: Agent) needs { jade.wire.Wire, std.tasks.Task
             let m = me.receive() catch { Disconnected {} => break }
             let known = m.sender is .Some(from) && c.line.full[0].is_ours(from.name)
             if known && jade.internal.sl.is_introspection(m) && (m.performative is .Subscribe | .Cancel) {
-                watch_platform(c.line.full[0], m)
+                let user = c.line.full[0].requester(m.sender)
+                if c.line.full[0].may_rule(user) { watch_platform(c.line.full[0], m) } else { out.put(m.reply(.Refuse)) }
                 continue
             }
             if m.performative != .Request {
@@ -47,7 +48,8 @@ fn keep_ams(c: Container, move me: Agent) needs { jade.wire.Wire, std.tasks.Task
                 out.put(jade.internal.sl.puzzled(m, ["unrecognised-value", "content", what]))
                 continue
             } }
-            if !known && !OPEN.any({ x => x == p.name() }) {
+            // 時間のかかるものは、あとで確かめる。
+            if !known && !OPEN.any({ x => x == p.name() }) || !is_slow(p) && refuses(c.line.full[0], c.line.full[0].requester(m.sender), p) {
                 out.put(p.fault(m, .Refuse, ["unauthorised"]))
                 continue
             }
@@ -72,6 +74,12 @@ priv fn is_slow(p: jade.internal.sl.Plea) -> bool {
     }
 }
 
+/// 権限（JADE-S）を確かめるなら、`user`には許されていないか。確かめられなければ、断る。
+priv fn refuses(line: jade.internal.peer.Member, user: str, p: jade.internal.sl.Plea) -> bool needs { jade.wire.Wire, std.tasks.Tasks } {
+    let granted: Option<bool> = try line.grants(user, p)
+    granted != .Some(true)
+}
+
 // コンテナーとエージェントを動かす ----------------------------------------------------------------------
 
 /// `slow`に来た頼みを、順に片づける。
@@ -80,6 +88,11 @@ priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>
         let m = slow.recv() catch { std.sync.ChannelClosed {} => return }
         let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { .. } => continue }
         let name = p.name()
+        let user = c.line.full[0].requester(m.sender)
+        if refuses(c.line.full[0], user, p) {
+            out.put(p.fault(m, .Refuse, ["unauthorised"]))
+            continue
+        }
         if name == "shutdown-platform" || name == "kill-container" && p.body.field("container").field("name").text() == c.line.full[0].name() {
             // 終わると返事を送れないので、送り終えてから。
             let told: Option<()> = try c.post(out.who, p.done(m))
@@ -93,7 +106,7 @@ priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>
                 let opened = c.line.full[0].open_mtp(p.body.field("container").field("name").text(), p.body.field("address").text(), p.body.field("class-name").text())?
                 p.value(m, .Word(opened))
             } else {
-                move_about(c.line.full[0], p, name)?
+                move_about(c.line.full[0], p, name, user)?
                 p.done(m)
             }
         } catch {
@@ -104,10 +117,10 @@ priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>
     }
 }
 
-priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.internal.peer.Refused, jade.acl.Bad } {
+priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, name: str, user: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.internal.peer.Refused, jade.acl.Bad } {
     let place = p.body.field("container").field("name").text()
     match name {
-        "create-agent" => line.create(place, p.body.field("agent-name").text(), p.body.field("class-name").text(), p.body.field("arguments").texts())?,
+        "create-agent" => line.create(place, p.body.field("agent-name").text(), p.body.field("class-name").text(), p.body.field("arguments").texts(), user)?,
         "kill-agent" => line.kill(someone(p.body.field("agent"))?)?,
         "modify" => {
             let x = p.body.at(1)
@@ -125,7 +138,7 @@ priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, na
         _ => {
             let d = p.body.field("mobile-agent-description")
             let new_name = p.body.field("new-name").text()
-            line.relocate(someone(d.field("name"))?, d.field("destination").field("name").text(), if name == "clone-agent" { .Some(new_name) } else { .None })?
+            line.relocate(someone(d.field("name"))?, d.field("destination").field("name").text(), if name == "clone-agent" { .Some(new_name) } else { .None }, user)?
         },
     }
 }

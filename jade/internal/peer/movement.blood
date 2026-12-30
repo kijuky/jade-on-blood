@@ -40,10 +40,12 @@ priv fn Member.is_ready(m: Member, container: str) -> bool needs { jade.wire.Wir
 
 /// 名簿に、`container`の`name`を加える。
 fn Member.house(m: Member, name: str, container: str) -> Value fails { jade.acl.Bad } {
+    let .Some(owner) = m.may_settle(name, container) else { return forbidden("$name may not run in $container")? }
     let (here, new) = (false, false)
     m.announce { mut s =>
         here = container == s.name || s.registry.guest(container) is .Some(_)
-        new = here && s.registry.settle(name, container)
+        new = here && s.registry.settle_as(name, container, owner)
+        if new { s.claims.retain({ c => c.name != name }) }
         if new && s.registry.resident(name) is .Some(x) { m.note(s, .Born(m.dweller(s, x))) }
         if new { [m.birth(s, name, container)] } else { [] }
     }

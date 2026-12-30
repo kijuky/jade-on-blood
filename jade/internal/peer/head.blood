@@ -46,7 +46,7 @@ fn Member.govern(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.task
         },
         FIND_SLICE => {
             let own = m.name()
-            if second == MAIN || second == own { return ok(if is_mine(first) { slice(first, m.node(own)) } else { .Null }) }
+            if second == MAIN || second == own { return ok(if is_mine(first) || m.has_realm() && (first == SECURITY || first == PERMISSION) { slice(first, m.node(own)) } else { .Null }) }
             let found = m.see { mut s => s.registry.serving(first).filter({ g => g.node.name == second }) }
             ok(if found.len() > 0 { slice(first, found[0].node) } else { .Null })
         },
@@ -85,10 +85,14 @@ fn Member.change_slice(m: Member, call: Call) {
 /// コンテナーを加える。返事をする前に、ほかのプラットフォームへの口と、トピックの購読を教える。
 priv fn Member.welcome(m: Member, params: Vec<Value>) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     if params.len() < 2 { return failure(SERVICE_EXCEPTION, "no container to add") }
-    let .Newcomer { node, host, chief } = params[0] else { return failure(SERVICE_EXCEPTION, "no container to add") }
+    let .Newcomer { node, host, chief, owner } = params[0] else { return failure(SERVICE_EXCEPTION, "no container to add") }
     // JADEの予備に参加したコンテナーと、その予備自身は、もう名前が決まっている。
     let settled = params.len() > 2 && params[2] == .Flag(true)
-    let guest = Guest { node: node.clone(), host: host.clone(), services: services_of(params) }
+    let .Some(user) = m.admits(owner) else {
+        std.Log.warn("refused a container of ${if owner is .Some(c) { c.user.clone() } else { "nobody" }}")
+        return failure(FORBIDDEN, "not authorised to join ${m.platform()}")
+    }
+    let guest = Guest { node: node.clone(), host: host.clone(), services: services_of(params), owner: user }
     m.tell_ring { mut s =>
         if settled { s.registry.keep(guest) } else { guest.node.name = s.registry.admit(guest, s.name) }
         m.note(s, .Joined(m.site(s, guest.node.name)))
@@ -169,6 +173,7 @@ fn Member.rule(m: Member, o: Order) -> Option<Value> needs { jade.wire.Wire, std
         s if s == MANAGEMENT => m.rule_agent(o, name, place_at(o, 1))?,
         s if s == MESSAGING => m.rule_route(o, name, place_at(o, 1))?,
         s if s == MOBILITY => m.rule_move(o, name)?,
+        s if s == SECURITY || s == PERMISSION => m.rule_access(o)?,
         _ => .None,
     }
 }

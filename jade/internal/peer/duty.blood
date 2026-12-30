@@ -17,6 +17,8 @@ fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, 
         s if s == MESSAGING => m.pass_on(o, seat)?,
         s if s == NOTIFICATION => m.gaze(o)?,
         s if s == MOBILITY && m.is_main() => m.rule(o)? ?? unable(o)?,
+        s if s == SECURITY && o.name == "check-access" => m.check_access(o),
+        s if (s == SECURITY || s == PERMISSION) && m.is_main() => m.rule(o)? ?? unable(o)?,
         s if s == REPLICATION && m.is_office() => m.copy_roster(o)?,
         s if s == TOPICS => {
             if o.params.len() >= 2 && o.params[0] is .Id(agent) && o.params[1] is .Id(topic) { m.note_topic(agent, topic, o.name == "R") }

@@ -16,6 +16,8 @@ struct Perch {
     agents: Vec<str> = []
     /// トピックを使うか。
     topical: bool
+    /// FrontEndの名乗った利用者。
+    owner: Option<jade.security.Credentials>
 }
 
 /// `seat`にいるエージェントの並び。`seat`が0なら、自分のコンテナー。
@@ -52,6 +54,9 @@ fn State.forget_topics(mut s: State) {
 /// `name`のコンテナーの代わりをしていれば、その番号。
 fn Member.seat_of(m: Member, name: str) -> Option<u32> { m.see { mut s => if s.perches.find({ p => p.name == name }) is .Some(p) { Option.Some(p.id) } else { Option<u32>.None } } }
 
+/// エージェント`agent`のいる、代わりの番号。
+fn Member.perch_of(m: Member, agent: str) -> Option<u32> { m.see { mut s => if s.perches.find({ p => p.agents.any({ a => a == agent }) }) is .Some(p) { Option.Some(p.id) } else { Option<u32>.None } } }
+
 /// 番号`id`の代わりをしているか。
 fn Member.seats(m: Member, id: u32) -> bool { m.see { mut s => s.perches.any({ p => p.id == id }) } }
 
@@ -59,35 +64,35 @@ fn Member.seats(m: Member, id: u32) -> bool { m.see { mut s => s.perches.any({ p
 fn Member.next_perch(m: Member) -> str { "BE-${m.settings.host}_${m.settings.listen.port()}-${m.see({ mut s => s.perched }) + 1}" }
 
 /// 代わりのコンテナーを1つ作り、参加させる。戻り値は番号と、決まった名前。
-fn Member.perch(m: Member, wanted: str, topical: bool) -> (u32, str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.perch(m: Member, wanted: str, topical: bool, owner: Option<jade.security.Credentials>) -> (u32, str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let id = m.see { mut s =>
         s.perched += 1
         let id = s.id + s.perched
-        s.perches.push(Perch { id, name: wanted.clone(), topical })
+        s.perches.push(Perch { id, name: wanted.clone(), topical, owner: owner.clone() })
         id
     }
-    (id, m.admit_perch(id, wanted, topical) catch { e => {
+    (id, m.admit_perch(id, wanted, topical, owner) catch { e => {
         m.see { mut s => s.perches.retain({ p => p.id != id }) }
         fail e
     } })
 }
 
 /// 参加し、決まった名前を覚える。
-priv fn Member.admit_perch(m: Member, id: u32, wanted: str, topical: bool) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.admit_perch(m: Member, id: u32, wanted: str, topical: bool, owner: Option<jade.security.Credentials>) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }, .Service { name: NOTIFICATION }]
     if topical { services.push(.Service { name: TOPICS }) }
-    let .Text(name) = m.manage(ADD_NODE, [m.portrait_of(wanted, id), .Many(services), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
+    let .Text(name) = m.manage(ADD_NODE, [m.portrait_of(wanted, id, owner), .Many(services), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
     m.see { mut s => for p in mut s.perches { if p.id == id { p.name = name.clone() } } }
     name.clone()
 }
 
-priv fn Member.portrait_of(m: Member, name: str, id: u32) -> Value { .Newcomer { node: m.node_as(name, id, m.platform()), host: m.settings.host.clone(), chief: false } }
+priv fn Member.portrait_of(m: Member, name: str, id: u32, owner: Option<jade.security.Credentials>) -> Value { .Newcomer { node: m.node_as(name, id, m.platform()), host: m.settings.host.clone(), chief: false, owner: owner.clone() } }
 
 /// 代わりのコンテナーを、今のメインコンテナーに知っていてもらう。忘れられていれば参加し直し、エージェントも登録し直す。
 fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     for p in m.see({ mut s => s.perches.clone() }) {
         if m.find(MANAGEMENT, p.name)? is .Some(n) && n.id == p.id { continue }
-        let name = m.admit_perch(p.id, p.name, p.topical)?
+        let name = m.admit_perch(p.id, p.name, p.topical, p.owner)?
         std.Log.info("container $name joined again")
         for agent in p.agents {
             m.settle_agent(p.id, agent)?
@@ -131,7 +136,7 @@ fn Member.vacate(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, 
     std.Log.info("the FrontEnd of ${p.name} is gone")
     try {
         for agent in p.agents { m.report("5", agent)? }
-        let _ = m.manage(REMOVE_NODE, [m.portrait_of(p.name, seat), .Flag(false)])?
+        let _ = m.manage(REMOVE_NODE, [m.portrait_of(p.name, seat, .None), .Flag(false)])?
     } catch { _ => std.Log.warn("cannot tell the main container that ${p.name} leaves") }
 }
 

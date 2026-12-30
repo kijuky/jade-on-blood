@@ -1,0 +1,57 @@
+/// 決まりの文字の並びを、頭から読む。
+namespace jade.security
+
+struct Scan { text: Vec<u8>, at: u64 = 0 }
+
+fn Scan.bad(s: Scan, what: str) -> BadPolicy { BadPolicy { at: s.at, what: what.clone() } }
+
+/// 空白と、`//`と`/* */`の注釈を飛ばす。
+priv fn Scan.skip(mut s: Scan) fails { BadPolicy } {
+    loop {
+        while s.at < s.text.len() && (s.text[s.at] == ' ' || s.text[s.at] == '\t' || s.text[s.at] == '\r' || s.text[s.at] == '\n') { s.at += 1 }
+        let next = if s.at + 1 < s.text.len() && s.text[s.at] == '/' { s.text[s.at + 1] } else { return }
+        let end = if next == '/' { std.bytes.find(s.text, s.at, s.text.len(), b"\n") } else if next == '*' { std.bytes.find(s.text, s.at + 2, s.text.len(), b"*/") } else { return }
+        if end >= s.text.len() {
+            if next == '*' { fail s.bad("a comment does not end") }
+            s.at = s.text.len()
+            return
+        }
+        s.at = end + if next == '*' { 2 } else { 1 }
+    }
+}
+
+fn Scan.at_end(mut s: Scan) -> bool fails { BadPolicy } {
+    s.skip()?
+    s.at >= s.text.len()
+}
+
+/// 次の文字。終わりなら0。
+fn Scan.peek(mut s: Scan) -> u8 fails { BadPolicy } { if s.at_end()? { 0 } else { s.text[s.at] } }
+
+fn Scan.take(mut s: Scan, c: u8) -> bool fails { BadPolicy } {
+    if s.at_end()? { fail s.bad("the policy ends too early") }
+    if s.text[s.at] != c { return false }
+    s.at += 1
+    true
+}
+
+fn Scan.word(mut s: Scan) -> str fails { BadPolicy } {
+    s.skip()?
+    let from = s.at
+    while s.at < s.text.len() && is_letter(s.text[s.at]) { s.at += 1 }
+    if s.at == from { fail s.bad("expected a word") }
+    std.text.from_utf8_lossy(s.text[from..s.at])
+}
+
+fn Scan.word_is(mut s: Scan, wanted: str) fails { BadPolicy } { if s.word()? != wanted { fail s.bad("expected $wanted") } }
+
+fn Scan.quoted(mut s: Scan) -> str fails { BadPolicy } {
+    if s.peek()? != '"' { fail s.bad("expected a text in quotes") }
+    let from = s.at + 1
+    let end = std.bytes.find(s.text, from, s.text.len(), b"\"")
+    if end >= s.text.len() { fail s.bad("a text does not end") }
+    s.at = end + 1
+    std.text.from_utf8_lossy(s.text[from..end])
+}
+
+priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.' || b == '$' }

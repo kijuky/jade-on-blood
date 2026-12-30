@@ -15,9 +15,30 @@ priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails 
         drop_down_ms: if std.sys.Env.var("JADE_DROP_DOWN_MS") is .Some(ms) { .Some(std.text.parse_u64(ms)?) } else { .None },
         classes: ["greeter", "example.Echo[version=1.2]"],
         topics: std.sys.Env.var("JADE_TOPICS") is .Some(_),
+        login: if credentials() is .Some(who) { .Some(jade.security.Login { credentials: who, policy: policy("JADE_OWN_POLICY") ?? jade.security.Policy.free() }) } else { .None },
         ..base
     }
     (config, name)
+}
+
+/// `利用者名:パスワード`の形の、名乗る利用者。
+priv fn credentials() -> Option<jade.security.Credentials> needs { std.sys.Env } {
+    let .Ok(kv) = try std.text.split_once(std.sys.Env.var("JADE_OWNER") ?? "", ":") else { return .None }
+    .Some(jade.security.Credentials { user: kv.before.clone(), password: kv.after.clone() })
+}
+
+priv fn policy(name: str) -> Option<jade.security.Policy> needs { std.sys.Env } {
+    let .Some(text) = std.sys.Env.var(name) else { return .None }
+    try jade.security.Policy.parse(text)
+}
+
+/// 利用者の権限を確かめるメインコンテナーの、決まり。
+priv fn realm() -> Option<jade.security.Realm> needs { std.sys.Env } {
+    let .Some(owner) = credentials() else { return .None }
+    let users: Option<jade.security.Users> = try jade.security.Users.parse(std.sys.Env.var("JADE_USERS") ?? "")
+    let .Some(users) = users else { return .None }
+    let .Some(policy) = policy("JADE_POLICY") else { return .None }
+    .Some(jade.security.Realm { users, owner, policy })
 }
 
 /// 通常のコンテナーとして参加するときの、待ち受けるポート。
@@ -42,7 +63,7 @@ priv fn outside() -> Option<jade.Http> needs { std.sys.Env } {
     let port: Option<u64> = try std.text.parse_u64(text)
     let limit: Option<u64> = try millis("JADE_HTTP_MAX", 10_000_000)
     let .Some(p) = port else { return .None }
-    .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0, secure: std.sys.Env.var("JADE_HTTPS_OWN") is .Some(_), host: std.sys.Env.var("JADE_HTTP_HOST") ?? "" })
+    .Some(jade.Http { listen: std.sys.SocketAddr.localhost(p.to_u16()), max_bytes: limit ?? 0, secure: std.sys.Env.var("JADE_HTTPS_OWN") is .Some(_) && std.sys.Env.var("JADE_HTTPS_PLAIN") is .None, host: std.sys.Env.var("JADE_HTTP_HOST") ?? "" })
 }
 
 /// ほかのプラットフォームとの、IIOPの口。
@@ -68,7 +89,7 @@ priv fn launch(agent: (jade.Container, mut jade.Agent) -> Option<()> from { agen
     let listen: Option<std.sys.SocketAddr> = try door()
     let compress = std.sys.Env.var("JADE_COMPRESS") is .Some(_)
     let c = if std.sys.Env.var("JADE_MAIN") is .Some(name) {
-        jade.Container.main(jade.Platform { listen: settings.addr, others: rivals(), name, classes: settings.classes, http: outside(), iiop: broker(), compress })
+        jade.Container.main(jade.Platform { listen: settings.addr, others: rivals(), name, classes: settings.classes, http: outside(), iiop: broker(), compress, realm: realm() })
     } else if listen is .Some(at) { jade.Container.full(settings, jade.Door { listen: at, name: std.sys.Env.var("JADE_CONTAINER") ?? "", http: outside(), iiop: broker(), compress }) } else { jade.Container.new(settings) }
     defer jade.Container.close(move c)
     try {

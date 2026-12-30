@@ -1,4 +1,5 @@
 /// `JADE_HTTPS_TRUSTED`は信用する証明書、`JADE_HTTPS_OWN`は自分の証明書と、`JADE_HTTPS_KEY`はその鍵の、PEMのファイル。
+/// `JADE_TLS_NAME`を設定すると、コンテナーどうしの接続も、その名前の載った証明書を確かめてTLSで包む。
 /// `JADE_HTTPS_ONLY`を設定すると、信用する証明書を見せない相手を断る。
 namespace probe_https
 
@@ -10,10 +11,15 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Env
         provide { std.tasks.PoolTasks, echo.Stderr, jade.tls.mutual.Sys } {
             let me = jade.tls.mutual.Identity.from_pem(read("JADE_HTTPS_OWN")?, read("JADE_HTTPS_KEY")?)?
             if std.sys.Env.var("JADE_HTTPS_ONLY") is .Some(_) { me = me.only(trusted) }
-            provide { jade.tls.mutual.Live(move me), jade.tls.Https(move trusted) } { probe.run() }
+            if std.sys.Env.var("JADE_TLS_NAME") is .Some(text) {
+                let name = tls.ServerName.parse(text)?
+                provide { jade.tls.mutual.Live(move me), jade.tls.SecureDoors(move name, move trusted) } { probe.run() }
+            } else {
+                provide { jade.tls.mutual.Live(move me), jade.tls.Https(move trusted) } { probe.run() }
+            }
         }
     } catch {
-        jade.tls.mutual.BadIdentity {} => 2,
+        jade.tls.mutual.BadIdentity {} | tls.BadServerName {} => 2,
         std.sys.IoError { .. } => 2,
         tls.Error.Cert { .. } | tls.Error.Alert { .. } | tls.Error.Protocol { .. } | tls.Error.Truncated { .. } | tls.Error.Io { .. } => 2,
     }

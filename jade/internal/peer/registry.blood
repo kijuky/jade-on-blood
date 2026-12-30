@@ -7,13 +7,19 @@ namespace jade.internal.peer
 
 /// 参加しているコンテナー。
 @derive(std.Eq)
-struct Guest { node: Node, host: str, services: Vec<str> }
+struct Guest {
+    node: Node
+    host: str
+    services: Vec<str>
+    /// 持ち主。権限を確かめないなら、空。
+    owner: str = ""
+}
 
 fn Guest.serves(g: Guest, service: str) -> bool { g.services.any({ s => s == service }) }
 
 /// どこかのコンテナーにいるエージェント。
 @derive(std.Eq)
-pub struct Resident { pub name: str, pub container: str, pub suspended: bool = false }
+pub struct Resident { pub name: str, pub container: str, pub suspended: bool = false, pub owner: str = "" }
 
 struct Registry {
     guests: Vec<Guest> = []
@@ -72,9 +78,11 @@ fn Registry.evict(mut r: Registry, name: str) -> Vec<str> {
 }
 
 /// `agent`を加える。同じ名前がいれば、何もせずに`false`。
-fn Registry.settle(mut r: Registry, agent: str, container: str) -> bool {
+fn Registry.settle(mut r: Registry, agent: str, container: str) -> bool { r.settle_as(agent, container, "") }
+
+fn Registry.settle_as(mut r: Registry, agent: str, container: str, owner: str) -> bool {
     if r.resident(agent) is .Some(_) { return false }
-    let _ = r.residents.put(key(agent), Resident { name: agent.clone(), container: container.clone() })
+    let _ = r.residents.put(key(agent), Resident { name: agent.clone(), container: container.clone(), owner: owner.clone() })
     true
 }
 

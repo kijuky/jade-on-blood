@@ -1,0 +1,25 @@
+/// 待ち受けるコンテナーどうしの接続も、TLSで包む。
+namespace jade.tls
+
+/// [[Secure]]と同じで、待ち受けもする[[jade.Container.main]]と[[jade.Container.full]]のためのもの。
+///
+/// コンテナーは、どれも同じ`name`の載った証明書を見せること。ほかのプラットフォームとの`https`の口には、[[Https]]と同じように
+/// 応える。`http`とIIOPの口は、平文のまま。
+pub layer SecureDoors(move name: tls.ServerName, move trusted: tls.TrustStore): jade.wire.Wire needs { tls.Tls, jade.tls.host.Host, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random } {
+    let sessions: Mutex<Vec<Session>> = no_sessions()
+    let roots: std.sync.Shared<tls.TrustStore> = share_roots(move trusted)
+    defer release_roots(move roots)
+    defer drop_sessions(move sessions)
+
+    fn connect(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { dial(sessions, name, roots, addr, limit_ms)? }
+    fn accept(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { welcome(sessions, accept_open(door)?)? }
+    fn send(c: jade.wire.Conn, data: [u8]) fails { jade.wire.Broken } { send_any(sessions, c, data)? }
+    fn connect_plain(addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { connect_open(addr, limit_ms)? }
+    fn recv(c: jade.wire.Conn, mut buf: std.bytes.Bytes) -> u64 fails { jade.wire.Broken } { recv_any(sessions, c, mut buf)? }
+    fn accept_plain(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { accept_open(door)? }
+    fn close(move c: jade.wire.Conn) { close_any(sessions, move c) }
+    fn listen(addr: std.sys.SocketAddr) -> jade.wire.Conn fails { jade.wire.Broken } { listen_open(addr)? }
+    fn connect_private(host: str, addr: std.sys.SocketAddr, limit_ms: u64) -> jade.wire.Conn fails { jade.wire.Broken } { dial_host(sessions, host, roots, addr, limit_ms)? }
+    fn resolve(host: str) -> std.sys.IpAddr fails { jade.wire.Broken } { find_host(host)? }
+    fn accept_private(door: jade.wire.Conn) -> jade.wire.Conn fails { jade.wire.Broken } { welcome(sessions, accept_open(door)?)? }
+}

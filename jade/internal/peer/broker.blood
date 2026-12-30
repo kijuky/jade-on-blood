@@ -92,7 +92,7 @@ fn Member.call_out(m: Member, address: str, e: jade.internal.mtp.Envelope, to: j
 }
 
 priv fn ask_orb(addr: std.sys.SocketAddr, limit: u64, request: Vec<u8>) -> Option<str> needs { jade.wire.Wire } fails { jade.wire.Broken, jade.acl.Bad } {
-    let conn = jade.wire.Wire.connect(addr, limit)?
+    let conn = jade.wire.Wire.connect_plain(addr, limit)?
     defer jade.wire.Wire.close(move conn)
     jade.wire.Wire.send(conn, request)?
     let rest: Vec<u8> = []

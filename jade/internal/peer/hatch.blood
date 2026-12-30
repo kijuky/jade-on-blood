@@ -50,7 +50,7 @@ priv fn Member.hatch(m: Member, conn: jade.wire.Conn, props: Map<str, str>, befo
     let posts = std.sync.Channel.new<Post>(0)
     defer std.sync.Channel.release(move posts)
     let (seat, answer) = try {
-        let (seat, name) = m.perch(if old is .Some(x) { x } else { m.next_perch() }, topical)?
+        let (seat, name) = m.perch(if old is .Some(x) { x } else { m.next_perch() }, topical, owner_in(props))?
         // 番号は、FrontEndが最後に受けたものの次から。
         let next = ((number(props, "lastsid", 15) + 1) & 15).to_u8()
         let mediator = if old is .Some(x) { x } else { name }
@@ -79,6 +79,12 @@ priv fn Member.hatch(m: Member, conn: jade.wire.Conn, props: Map<str, str>, befo
             if ended is .None { std.Log.info("the FrontEnd is disconnected") }
         },
     }
+}
+
+/// FrontEndの名乗った利用者。`利用者名:パスワード`の形。
+priv fn owner_in(props: Map<str, str>) -> Option<jade.security.Credentials> {
+    let .Ok(kv) = try std.text.split_once(props.get_str("owner") ?? "", ":") else { return .None }
+    .Some(jade.security.Credentials { user: kv.before.clone(), password: kv.after.clone() })
 }
 
 priv fn number(props: Map<str, str>, key: str, default: u64) -> u64 {

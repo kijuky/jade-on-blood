@@ -17,7 +17,7 @@ fn Member.copy_platform(m: Member, call: Call) -> Call needs { jade.wire.Wire } 
     let first = call.first()
     match call.code {
         ADD_NODE => {
-            if first is .Newcomer { node, host, chief } { m.see { mut s => s.admit_copy(Guest { node: node.clone(), host: host.clone(), services: services_of(call.params) }, chief) } }
+            if first is .Newcomer { node, host, chief, owner } { m.see { mut s => s.admit_copy(Guest { node: node.clone(), host: host.clone(), services: services_of(call.params), owner: if owner is .Some(c) { c.user.clone() } else { "" } }, chief) } }
         },
         REMOVE_NODE => {
             if first is .Newcomer { node, .. } { m.see { mut s => s.drop_copy(node.name) } }

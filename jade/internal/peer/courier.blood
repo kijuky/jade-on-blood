@@ -50,6 +50,7 @@ fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.w
         m.hand_over(x, to)?
         return
     } catch {
+        Refused { class, message } if class == FORBIDDEN => "Not authorised: $message",
         Refused { message, .. } => "Agent not found: $message",
         jade.wire.Broken { what } => "Agent unreachable: $what",
         jade.acl.Bad { what } => "Service error: $what",
@@ -59,12 +60,24 @@ fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.w
 }
 
 /// `to`のいるところへ届ける。
-fn Member.hand_over(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } { if m.is_ours(to.name) { m.deliver(x, to)? } else { m.route(x, to)? } }
+fn Member.hand_over(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    if x.sender is .Some(from) && !m.may_send(from, to)? { fail Refused { class: FORBIDDEN, message: "${from.name} may not send to ${to.name}" } }
+    if m.is_ours(to.name) { m.deliver(x, to)? } else { m.route(x, to)? }
+}
+
+/// 分割コンテナーの代わりの`seat`へ。
+priv fn Member.pass_front(m: Member, seat: u32, x: jade.acl.Message, to: jade.acl.Aid) fails { Refused } {
+    m.saw(POSTED, x, to)
+    let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(to.local_name())] })
+    if reply.code != jade.internal.jicp.OK { fail Refused { class: "jade.core.NotFoundException", message: jade.internal.jicp.text_at(reply.params, 2) } }
+}
 
 /// 送り主に、届かなかったことを知らせる。
 fn Member.give_back(m: Member, x: jade.acl.Message, to: jade.acl.Aid, why: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let .Some(f) = bounce(m.platform(), x, to, why) else { return }
-    if m.is_ours(f.receivers[0].name) { m.keep(f.receivers[0].local_name(), f) } else { m.send(f, []) }
+    let who = f.receivers[0]
+    if !m.is_ours(who.name) { return m.send(f, []) }
+    if m.perch_of(who.local_name()) is .Some(seat) { m.pass_front(seat, f, who) catch { Refused { message, .. } => std.Log.warn("cannot tell ${who.name}: $message") } } else { m.keep(who.local_name(), f) }
 }
 
 /// 自分のコンテナーの`name`へ。
@@ -73,13 +86,17 @@ priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
     m.tell(jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(name.clone())] })
 }
 
+/// 前に送ったときの、エージェントの居場所。`strict`は、JADE-Sのコンテナーか。
+@derive(std.Eq)
+struct Haunt { node: Node, strict: bool }
+
 priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
-    let order = Order { service: MESSAGING, name: "1", params: [.Id(from), .Parcel(wrap(x)?), .Id(to.clone())] }
-    let before = m.see { mut s => if (try s.known.get(to.name)) is .Ok(n) { Option.Some(n.clone()) } else { Option<Node>.None } }
+    let order = Order { service: MESSAGING, name: "1", params: [.Id(from.clone()), .Parcel(wrap(x)?), .Id(to.clone())] }
+    let before = m.see { mut s => if (try s.known.get(to.name)) is .Ok(n) { Option.Some(n.clone()) } else { Option<Haunt>.None } }
     if before is .Some(n) {
         let sent = try {
-            let _ = m.order(n, order)?
+            let _ = m.order(n.node, if n.strict { m.sign(order, from)? } else { order.clone() })?
             true
         } catch { jade.wire.Broken { .. } | Refused { .. } => false, _ => ? }
         if sent { return }
@@ -93,16 +110,14 @@ priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs {
         return
     }
     if m.seat_of(name) is .Some(seat) {
-        m.saw(POSTED, x, to)
-        let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.MESSAGE_IN, params: [.Acl(x.clone()), .Text(to.local_name())] })
-        if reply.code != jade.internal.jicp.OK { fail Refused { class: "jade.core.NotFoundException", message: jade.internal.jicp.text_at(reply.params, 2) } }
-        return
+        return m.pass_front(seat, x, to)?
     }
     let .Some(node) = m.find(MESSAGING, name)? else { fail jade.wire.Broken { what: "no container $name" } }
-    let _ = m.order(node, order)?
+    let strict = m.is_guarded() && m.find(PERMISSION, name)? is .Some(_)
+    let _ = m.order(node, if strict { m.sign(order, from)? } else { order.clone() })?
     m.see { mut s =>
         if s.known.len() >= KNOWN_MAX { s.known = Map.new() }
-        let _ = s.known.put(to.name.clone(), node.clone())
+        let _ = s.known.put(to.name.clone(), Haunt { node: node.clone(), strict })
     }
 }
 

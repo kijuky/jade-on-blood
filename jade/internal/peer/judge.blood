@@ -1,0 +1,67 @@
+/// AMSへの頼みを、頼んだ利用者がしてよいか。
+///
+/// Written with reference to JADE-S 3.10 (jade.core.security.permission.PermissionFilter).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 頼んだ利用者。権限を確かめないか、分からなければ空。
+pub fn Member.requester(m: Member, from: Option<jade.acl.Aid>) -> str {
+    if !m.has_realm() { return "" }
+    if from is .Some(f) && m.is_ours(f.name) { m.owner_of(f.local_name()) } else { "" }
+}
+
+/// プラットフォーム全体を見るか、終わらせてよいか。
+pub fn Member.may_rule(m: Member, user: str) -> bool { m.may(user, access(.Platform, "kill", [])) }
+
+/// `user`が`p`を頼んでよいか。コンテナーに自分の決まりがあれば、それも尋ねる。
+pub fn Member.grants(m: Member, user: str, p: jade.internal.sl.Plea) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } {
+    if !m.has_realm() { return true }
+    let place = p.body.field("container").field("name").text()
+    let subject = p.body.at(1)
+    match p.name() {
+        "create-agent" => m.may_make(user, Birth { name: birth_name(p.body.field("agent-name").text(), place), container: place, class: p.body.field("class-name").text() })?,
+        "kill-agent" => m.may_treat(user, "kill", p.body.field("agent"))?,
+        "register" | "deregister" | "modify" => {
+            // よそのプラットフォームのエージェントのこともある。
+            let who = jade.internal.sl.read_aid(subject.field("name"))
+            let owner = if m.is_ours(who.name) { m.owner_of(who.local_name()) } else { "" }
+            if !m.may(user, access(.Ams, p.name(), [target("agent-name", who.name), target("agent-owner", owner)])) { return false }
+            match subject.field("state").text() {
+                "suspended" if p.name() == "modify" => m.may_treat(user, "suspend", subject.field("name"))?,
+                "active" if p.name() == "modify" => m.may_treat(user, "resume", subject.field("name"))?,
+                _ => true,
+            }
+        },
+        "kill-container" => m.may_in(place, user, access(.Container, "kill", [target("container-owner", m.holder(place))]))?,
+        "move-agent" | "clone-agent" => {
+            // 移すことは、消すことと作ること。写すことは、作ること。
+            let d = p.body.field("mobile-agent-description")
+            let copy = p.name() == "clone-agent"
+            let name = if copy { p.body.field("new-name").text() } else { jade.internal.sl.read_aid(d.field("name")).local_name() }
+            (copy || m.may_treat(user, "kill", d.field("name"))?) && m.may_make(user, Birth { name, container: d.field("destination").field("name").text() })?
+        },
+        "shutdown-platform" | "install-mtp" | "uninstall-mtp" | "sniff-on" | "sniff-off" | "debug-on" | "debug-off" => m.may_rule(user),
+        _ => true,
+    }
+}
+
+/// `%C`は、コンテナーの名前になる。
+fn birth_name(name: str, container: str) -> str { std.text.replace(name, "%C", container) }
+
+/// 全体の決まりと、`container`の決まりの両方で、してよいか。
+priv fn Member.may_in(m: Member, container: str, user: str, a: jade.security.Access) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } { m.may(user, a) && m.may_there(container, user, a)? }
+
+/// 作ろうとしているエージェント。
+priv struct Birth { name: str, container: str, class: str = "" }
+
+priv fn Member.may_make(m: Member, user: str, b: Birth) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } {
+    m.may_in(b.container, user, access(.Agent, "create", [target("agent-name", m.aid(b.name).name), target("agent-owner", user), target("agent-class", b.class), target("container-owner", m.holder(b.container))]))?
+}
+
+/// すでにいるエージェントを、`action`してよいか。いなければ、あとで分かる。
+priv fn Member.may_treat(m: Member, user: str, action: str, who: jade.internal.sl.Term) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, jade.acl.Bad } {
+    let name = jade.internal.sl.read_aid(who).local_name()
+    let .Some(x) = m.resident(name) else { return m.may(user, access(.Agent, action, [target("agent-name", m.aid(name).name)])) }
+    m.may_in(x.container, user, access(.Agent, action, [target("agent-name", m.aid(name).name), target("agent-owner", m.owner_of(name)), target("container-owner", m.holder(x.container))]))?
+}

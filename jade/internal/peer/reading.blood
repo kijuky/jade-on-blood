@@ -109,6 +109,7 @@ priv fn get_order(mut r: std.bytes.Reader, depth: u64) -> Order fails { jade.acl
     let service = jade.internal.bytes.get_utf(mut r)?
     let _ = get_text(mut r)?
     let params = get_values(mut r, depth + 1)?
+    // 頼んだ利用者と、その証明。確かめるのは、頼む側。
     for _i in 0..2 { let _ = get_value(mut r, depth + 1)? }
     Order { service, name, params }
 }

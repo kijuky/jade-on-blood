@@ -1,0 +1,71 @@
+/// 利用者の確かめ方と、メインコンテナー、参加するコンテナーに渡す設定。
+///
+/// Written with reference to JADE-S 3.10 (jade.core.security.authentication, SimpleLoginModule).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.security
+
+/// 利用者の名前とパスワード。パスワードをログに出さないように、[[std.Show]]は持たない。
+@derive(std.Eq)
+pub struct Credentials { pub user: str, pub password: str }
+
+/// パスワードの一覧が読めない。
+@derive(std.Eq, std.Show, Copy)
+pub struct BadUsers { pub line: u64 }
+
+/// 参加してよい利用者。
+@derive(std.Eq)
+pub struct Users { priv all: Vec<Credentials> }
+
+/// JADE-Sの`Simple`の、`利用者名 パスワード`の行の並び。空の行は読み飛ばす。
+pub fn Users.parse(text: str) -> Users fails { BadUsers } {
+    let all: Vec<Credentials> = []
+    let line: u64 = 0
+    for x in std.text.split(text, "\n") {
+        line += 1
+        let one = std.text.trim(x)
+        if one == "" { continue }
+        let .Some(at) = std.bytes.of_str(one).find_index({ b => b == ' ' || b == '\t' }) else { fail BadUsers { line } }
+        all.push(Credentials { user: one[..at].clone(), password: std.text.trim(one[at..]) })
+    }
+    Users { all }
+}
+
+/// 名前とパスワードが合っているか。
+pub fn Users.know(u: Users, who: Credentials) -> bool {
+    let found = false
+    // かかる時間から、パスワードがどこまで合ったかが分からないように、最後まで比べる。
+    for x in u.all {
+        let (user, password) = (same(x.user, who.user), same(x.password, who.password))
+        if user && password { found = true }
+    }
+    found
+}
+
+priv fn same(a: str, b: str) -> bool {
+    let (x, y) = (std.bytes.of_str(a), std.bytes.of_str(b))
+    let differ = if x.len() == y.len() { 0u8 } else { 1u8 }
+    for i in 0..std.num.min(x.len(), y.len()) { differ |= x[i] ^ y[i] }
+    differ == 0
+}
+
+/// 権限を確かめるメインコンテナーの設定。
+///
+/// コンテナーどうしの命令には、だれからのものかの情報がない。だから、つなげる相手はだれでも、権限を確かめられずに命令を
+/// 送れる。[[jade.wire.Wire]]に、互いに証明書を確かめるTLSの層を使うか、信用できるネットワークだけで使うこと。
+@derive(std.Eq)
+pub struct Realm {
+    pub users: Users
+    /// メインコンテナーと、そこで動かすエージェントの持ち主。
+    pub owner: Credentials
+    pub policy: Policy
+}
+
+/// 参加するコンテナーの設定。
+@derive(std.Eq)
+pub struct Login {
+    /// コンテナーと、そこで動かすエージェントの持ち主。
+    pub credentials: Credentials
+    /// このコンテナーだけの決まり。全体の決まりに加えて確かめる。
+    pub policy: Policy = Policy.free()
+}

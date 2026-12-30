@@ -12,6 +12,11 @@ priv const OUTSIDERS: u64 = 40
 /// 代わりのコンテナーが終わったかを確かめる間隔。
 priv const SEAT_MS: i64 = 200
 
+priv fn accept(door: jade.wire.Conn, outside: Option<Gate>) -> jade.wire.Conn needs { jade.wire.Wire } fails { jade.wire.Broken } {
+    let .Some(g) = outside else { return jade.wire.Wire.accept(door)? }
+    if g.way == .Https { jade.wire.Wire.accept_private(door)? } else { jade.wire.Wire.accept_plain(door)? }
+}
+
 /// `door`への接続の相手を、取り消されるまで続ける。相手は、接続を残して使い回す。`outside`は、ほかのプラットフォームの相手の口。
 fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let knocks = std.sync.Channel.new<jade.wire.Conn>(0)
@@ -19,7 +24,7 @@ fn Member.receive_all(m: Member, door: jade.wire.Conn, outside: Option<Gate>) ne
     scope {
         let lives = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while !std.tasks.scope_cancelled() {
-            let conn = try { if outside is .Some(g) && g.way == .Https { jade.wire.Wire.accept_private(door)? } else { jade.wire.Wire.accept(door)? } } catch {
+            let conn = accept(door, outside) catch {
                 jade.wire.Broken { what } => {
                     if outside is .Some(_) { std.Log.warn("cannot accept from outside: $what") }
                     std.tasks.sleep(std.time.millis(100)) catch { std.tasks.Cancelled {} => break }

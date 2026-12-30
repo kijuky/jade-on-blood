@@ -18,6 +18,8 @@ pub struct Settings {
     pub drop_down_ms: Option<u64>
     /// つなぎ先が`BEManagementService`の口か。
     pub managed: bool
+    /// 名乗る利用者。`利用者名:パスワード`の形か、空。
+    pub owner: str = ""
 }
 
 /// 接続が終わっていて、もう送れない。

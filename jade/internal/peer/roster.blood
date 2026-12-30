@@ -67,11 +67,18 @@ priv fn Member.await_change(m: Member, what: str, done: |mut Registry| -> bool) 
     fail jade.wire.Broken { what: "$what has not happened yet" }
 }
 
-pub fn Member.create(m: Member, container: str, name: str, class: str, args: Vec<str>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
-    let actual = std.text.replace(name, "%C", container)
+/// JADE-Sのコンテナーか。
+priv fn Member.is_strict(m: Member, container: str) -> bool { m.see { mut s => if s.registry.guest(container) is .Some(g) { g.serves(PERMISSION) } else { false } } }
+
+/// `owner`は、頼んだ利用者。権限を確かめないなら、空。
+pub fn Member.create(m: Member, container: str, name: str, class: str, args: Vec<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+    let actual = birth_name(name, container)
     if m.resident(actual) is .Some(_) { fail Refused { class: NAME_CLASH, message: actual } }
-    // 持ち主と証明は、ない。最後は、すぐに動かすか。
-    let _ = m.command(container, Order { service: MANAGEMENT, name: "1", params: [.Id(m.aid(actual)), .Text(class.clone()), .Texts(args.clone()), .Null, .Null, .Flag(true)] })?
+    // 続きは、持ち主とその証明と、すぐに動かすか。
+    let (user, proof): (Value, Value) = if owner == "" || !m.is_strict(container) { (.Null, .Null) } else { (principal(owner)?, ownership(m.aid(actual).name, owner)?) }
+    m.claim(actual, container, owner)
+    errdefer m.claim(actual, container, "")
+    let _ = m.command(container, Order { service: MANAGEMENT, name: "1", params: [.Id(m.aid(actual)), .Text(class.clone()), .Texts(args.clone()), user, proof, .Flag(true)] })?
 }
 
 /// 終わったことが名簿に表れるまで待つ。
@@ -104,7 +111,7 @@ pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets
 }
 
 /// `new_name`があれば写しを作り、なければ移す。JADEのコンテナーどうしだけでできる。
-pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     // 受け入れられないところへ送り出させても、送り出す側は、それを知らせてこない。
     let .Some(there) = m.see({ mut s => s.registry.serving(MOBILITY).find({ g => g.node.name == to }) }) else {
         fail Refused { class: "jade.core.NotFoundException", message: "no $MOBILITY on $to" }
@@ -112,6 +119,8 @@ pub fn Member.relocate(m: Member, name: str, to: str, new_name: Option<str>) nee
     let place: Value = .Place { name: to.clone(), host: there.host.clone() }
     if new_name is .Some(n) {
         if m.resident(n) is .Some(_) { fail Refused { class: NAME_CLASH, message: n.clone() } }
+        m.claim(n, to, owner)
+        errdefer m.claim(n, to, "")
         m.command_about(name, MOBILITY, "4", [place, .Text(n.clone())])?
     } else {
         m.command_about(name, MOBILITY, "3", [place])?

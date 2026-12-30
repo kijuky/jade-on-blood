@@ -100,8 +100,8 @@ fn Container.post(c: Container, from: jade.acl.Aid, m: jade.acl.Message) fails {
     let platform = c.platform()
     let out = jade.internal.jicp.addressed(platform, from, m)
     let done: Vec<str> = []
-    // 見ている道具があれば、起きた順に知らせてもらうために、任せる。
-    let watched = c.line.is_full() && c.line.full[0].is_watched()
+    // 見ている道具があれば、起きた順に知らせてもらうために、任せる。権限を確かめるときも。
+    let watched = c.line.is_full() && (c.line.full[0].is_watched() || c.line.full[0].is_guarded())
     for to in out.receivers {
         let name = to.local_name()
         if !watched && to.name == "$name@$platform" && deliver(c, name, out) { done.push(to.name.clone()) }

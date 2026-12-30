@@ -5,15 +5,15 @@ import jade.core.ProfileImpl
 import jade.core.Runtime
 import jade.wrapper.AgentContainer
 
-/** この JVM で動かす、本物の JADE の通常のコンテナーと、テストの話し相手のエージェント。`port` のメインコンテナーに参加します。 */
-class JadeGuest(val port: Int) extends JadeDesk {
+/** この JVM で動かす、本物の JADE の通常のコンテナーと、テストの話し相手のエージェント。`port` のメインコンテナーに参加します。`badge` は、名乗る利用者です。 */
+class JadeGuest(val port: Int, badge: Option[String] = None) extends JadeDesk {
   override protected val container: AgentContainer =
     Runtime
       .instance()
       .createAgentContainer(
         ProfileImpl(
           Boot.parseCmdLineArgs(
-            (JadeOptions.guest(port) ++
+            (JadeOptions.guest(port, badge) ++
               Seq("-local-port", JadePlatform.freePort().toString)).toArray
           )
         )

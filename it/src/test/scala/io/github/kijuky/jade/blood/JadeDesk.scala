@@ -98,12 +98,18 @@ trait JadeDesk extends JadeTalker {
   }
 
   /** AMS が知っている、エージェントの状態です。 */
-  def stateOf(name: String): Option[String] = {
+  def stateOf(name: String): Option[String] = listed(name).map(_.getState)
+
+  /** AMS が知っている、エージェントの持ち主です。 */
+  def ownerOf(name: String): Option[String] =
+    listed(name).map(_.getOwnership)
+
+  private def listed(name: String): Option[AMSAgentDescription] = {
     val search = Search()
     search.setDescription(entry(name, None))
     search.setConstraints(SearchConstraints())
     found("ams", search)
-      .collectFirst({ case entry: AMSAgentDescription => entry.getState })
+      .collectFirst({ case entry: AMSAgentDescription => entry })
   }
 
   /** AMS の名簿から `name` が消えるのを待ちます。 */

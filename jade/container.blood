@@ -41,6 +41,8 @@ pub struct Config {
     /// `example.Echo[version=1.2]`のように、名前のあとに条件を書ける。頼む側が付けた条件が1つでも書いていないか
     /// 違えば断る。`runtime`は、書かなければ`blood`とみなす。
     pub classes: Vec<str> = []
+    /// 権限を確かめるプラットフォーム（JADE-S）に、参加するときに名乗る利用者と、このコンテナーだけの決まり。
+    pub login: Option<jade.security.Login> = .None
 }
 
 /// 接続が終わっていて、これ以上は送ることも受け取ることもできない。
@@ -104,6 +106,8 @@ pub fn Config.settings(config: Config) -> jade.internal.jicp.Settings {
         response_ms: config.response_ms,
         drop_down_ms: config.drop_down_ms,
         managed: config.managed || config.drop_down_ms is .Some(_),
+        // `#`は、項目の区切り。含んでいれば断られるように、そこまでで切れる。
+        owner: if config.login is .Some(l) { "${l.credentials.user}:${l.credentials.password}" } else { "" },
         services: if config.topics { jade.internal.jicp.TOPIC_SERVICE } else { "" },
     }
 }

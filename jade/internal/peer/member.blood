@@ -21,6 +21,10 @@ pub struct Settings {
     pub rivals: Vec<std.sys.SocketAddr> = []
     /// ほかのコンテナーへの命令を圧縮するか。
     pub squeeze: bool = false
+    /// 利用者の権限を確かめるなら、その決まり。
+    pub realm: Option<jade.security.Realm> = .None
+    /// 参加するときに名乗る利用者。
+    pub login: Option<jade.security.Login> = .None
     /// はじめから開ける、ほかのプラットフォームへの口。
     pub gates: Vec<Gate> = []
 }
@@ -70,12 +74,13 @@ struct State {
     /// これまでに作った代わりの数。
     perched: u32 = 0
     /// 前に届いた、エージェントの居場所。
-    known: Map<str, Node>
+    known: Map<str, Haunt>
     /// ここで開いている口。
     gates: Vec<Gate> = []
     /// 閉じかけている口。
     shutting: Vec<Gate> = []
     routes: Vec<Route> = []
+    claims: Vec<Claim> = []
     subscriptions: Vec<Subscription> = []
     /// 監視の道具と、それの見ているエージェント。
     gazes: Vec<Gaze> = []

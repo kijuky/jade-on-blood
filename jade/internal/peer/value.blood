@@ -24,6 +24,8 @@ struct Order {
     service: str
     name: str
     params: Vec<Value> = []
+    /// 頼んだ利用者と、その証明。JADE-Sのコンテナーが見る。
+    requester: Option<(Value, Value)> = .None
 }
 
 /// ほかのプラットフォームへ届ける口（MTP）。
@@ -48,7 +50,7 @@ enum Value {
     /// コンテナーの名前と、端末の名前の組。
     Places(Vec<(str, str)>),
     /// 参加するコンテナーの説明。`chief`なら、JADEのメインコンテナーか、その予備。
-    Newcomer { node: Node, host: str, chief: bool },
+    Newcomer { node: Node, host: str, chief: bool, owner: Option<jade.security.Credentials> },
     Service { name: str },
     /// サービスの、あるコンテナーの分。
     Slice { proxy: str, node: Option<Node> },

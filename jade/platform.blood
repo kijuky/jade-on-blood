@@ -23,6 +23,8 @@ pub struct Platform {
     pub response_ms: u64 = 30_000
     /// ほかのコンテナーから頼まれて作れるエージェントの種類。書き方は[[Config]]の`classes`と同じ。
     pub classes: Vec<str> = []
+    /// 参加するコンテナーの利用者と、その権限を確かめるなら、その決まり（JADE-S）。
+    pub realm: Option<jade.security.Realm> = .None
 }
 
 /// メインコンテナーを作る。JADEの通常のコンテナーと、[[Container.full]]のコンテナーが参加できる。
@@ -32,11 +34,11 @@ pub struct Platform {
 /// 動かせる。代わったあとも、コンテナーとエージェントの居場所、口、トピックの購読は続く。DFの登録と購読、AMSに載せた
 /// よそのエージェントは、JADEと同じく、なくなる。
 ///
-/// だれがつないできたかは確かめないので、信用できるネットワークだけで待ち受けること。
+/// `realm`がなければ、だれがつないできたかは確かめない。信用できるネットワークだけで待ち受けること。
 pub fn Container.main(p: Platform) -> Container {
     let host = host_of(p.host, p.listen)
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
     let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
-    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop) }
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop), realm: p.realm.clone() }
     assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }
