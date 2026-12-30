@@ -12,6 +12,8 @@ struct Resident {
     held: std.VecDeque<jade.acl.Message>
     visits: Vec<Visit> = []
     meters: Meters = Meters {}
+    /// モジュールのタイマーが鳴る時刻。単調な時計のナノ秒。移動先には運ばない。
+    alarm: Option<u64> = .None
 }
 
 /// 新しく起動する。
@@ -26,7 +28,8 @@ fn Resident.begin(mut r: Resident, h: Host, arguments: str) -> Vec<Effect> needs
 fn Resident.wake(mut r: Resident, h: Host) -> Vec<Effect> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
     let out: Vec<Effect> = []
     match r.phase.clone() {
-        .Running { .. } | .Packed { .. } | .Landed { .. } => {},
+        .Running { guest } => r.ring(h, guest, mut out),
+        .Packed { .. } | .Landed { .. } => {},
         .Asking { guest, trip } | .Creating { guest, trip } => r.stay(h, guest, trip, TIMEOUT, mut out),
         .Waiting { arrival, .. } => r.announce(h, arrival, mut out),
         .Gone(away) => if away.confirmed { out.push(.Stop) } else { r.transfer(h, away, mut out) },
@@ -122,6 +125,10 @@ fn Resident.stepped(mut r: Resident, h: Host, result: std.Result<Step, jade.wasm
         }
         for line in step.logged { out.push(.Log("${r.own.name}: $line")) }
         for m in step.sent { out.push(.Send(m.clone())) }
+        if step.alarm is .Some(ms) {
+            r.set_alarm(h, ms)
+            r.remind(mut out)
+        }
         if step.quits {
             out.push(.Stop)
             return

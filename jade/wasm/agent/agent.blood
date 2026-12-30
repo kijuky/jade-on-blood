@@ -8,6 +8,8 @@
 ///     @export("receive") pub fn receive(message: [u8]) needs { jade.wasm.agent.Host } { jade.wasm.agent.receive<Count>(message, step) }
 ///     @export("save") pub fn save() needs { jade.wasm.agent.Host } { jade.wasm.agent.save<Count>() }
 ///
+/// 時間が来たら動くものは、[[jade.wasm.agent.timer]]で書く。
+///
 /// 状態は、移動先に見え、書き換えられる。パスワードや鍵を入れないこと。
 namespace jade.wasm.agent
 
@@ -34,6 +36,8 @@ pub enum Event {
     /// 移動できず、元の場所で続ける。`reason`はプロトコルの語で、`timeout`や`not-allowed`など。
     Stayed { reason: str },
     Message(jade.acl.Message),
+    /// タイマーの時刻が来た。[[jade.wasm.agent.timer]]で頼んだときだけ届く。
+    Woke,
     /// 前の`step`で頼んだことを、ホストが断った。
     Declined { want: Want, reason: Declined },
 }
@@ -91,6 +95,9 @@ pub fn receive<S: bind.Pack + std.Storable>(message: [u8], step: (S, Event, Plac
     let stayed = m.performative == .Failure && std.text.eq_ignore_ascii_case(m.protocol ?? "", "wasm-mobility-1")
     turn(if stayed { .Stayed { reason: reason_in(m.text()) } } else { .Message(m) }, step)
 }
+
+/// タイマーで起こされた。[[jade.wasm.agent.timer]]から呼ぶ。
+pub fn wake<S: bind.Pack + std.Storable>(step: (S, Event, Place) -> Next<S> from { step }) needs { Host } { turn(.Woke, step) }
 
 pub fn save<S: bind.Pack + std.Storable>() needs { Host } {
     let state = std.hot.box_take<S>(Host.kept())

@@ -113,7 +113,7 @@ fn World.running(w: World) -> Vec<jade.acl.Aid> {
     out
 }
 
-fn World.advance(mut w: World, h: Hosts, ms: u64) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.test.Asserts } {
+fn World.advance(mut w: World, h: Hosts, ms: u64) needs { jade.wasm.engine.Engine, std.sys.Clock, Hands, std.sys.Random, std.test.Asserts } {
     let end = w.now + ms
     loop {
         let next: Option<u64> = .None
@@ -122,10 +122,12 @@ fn World.advance(mut w: World, h: Hosts, ms: u64) needs { jade.wasm.engine.Engin
         let d = w.due[i].clone()
         let _ = Vec.try_remove(mut w.due, i)
         w.now = std.num.max(w.now, d.at)
+        Hands.turn_to(w.now)
         w.deliver(h, d)
         assert w.running().len() <= 1
     }
     w.now = end
+    Hands.turn_to(w.now)
 }
 
 fn World.tell(mut w: World, to: jade.acl.Aid, content: str) {

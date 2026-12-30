@@ -15,6 +15,8 @@ struct Step {
     quits: bool = false
     logged: Vec<str> = []
     saved: Option<Vec<u8>> = .None
+    /// 次に`wake`を呼ぶまでのミリ秒。0なら取り消し。
+    alarm: Option<u64> = .None
 }
 
 /// [[Guest.close]]するまで、ランタイムの中に残る。
@@ -32,6 +34,8 @@ fn Guest.load(code: Vec<u8>, reach: Reach, limits: Limits) -> Guest needs { jade
     for (name, params, results) in [("alloc", 1u32, 1u32), ("start", 2, 0), ("resume", 2, 0), ("receive", 2, 0), ("save", 0, 0)] {
         if !jade.wasm.engine.Engine.exports(id, name, params, results) { fail jade.wasm.engine.Broken { what: "does not export $name" } }
     }
+    // タイマーを使うモジュールは、起こされる関数もエクスポートする。
+    if jade.wasm.engine.Engine.imports(id, "wake_after") && !jade.wasm.engine.Engine.exports(id, "wake", 0, 0) { fail jade.wasm.engine.Broken { what: "does not export wake" } }
     g
 }
 
@@ -42,6 +46,9 @@ fn Guest.resume(g: Guest, data: Vec<u8>, mut meters: Meters) -> Step needs { jad
 fn Guest.receive(g: Guest, m: jade.acl.Message, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
     g.call("receive", .Some(std.bytes.of_str(jade.acl.text.write(m)).clone()), mut meters)?
 }
+
+/// タイマーの時刻が来た。`wake_after`をインポートしたモジュールだけに呼ぶ。
+fn Guest.wake(g: Guest, mut meters: Meters) -> Step needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } { g.call("wake", .None, mut meters)? }
 
 fn Guest.save(g: Guest) -> Vec<u8> needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
     let idle = Meters {}

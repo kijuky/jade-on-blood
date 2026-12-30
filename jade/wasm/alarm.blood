@@ -1,0 +1,24 @@
+/// モジュールのタイマー。
+///
+/// 移動の手順も同じ[[Effect.WakeAfter]]を使うので、モジュールの時刻を別に覚えておく。
+namespace jade.wasm
+
+/// 起こされた。モジュールの時刻なら`wake`を呼ぶ。
+fn Resident.ring(mut r: Resident, h: Host, guest: Guest, mut out: Vec<Effect>) needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    if r.alarm is .Some(at) && at <= std.sys.Clock.now() {
+        r.alarm = .None
+        r.stepped(h, try guest.wake(mut r.meters), mut out)
+    } else {
+        r.remind(mut out)
+    }
+}
+
+/// 覚えている時刻に、起こしてもらう。
+fn Resident.remind(r: Resident, mut out: Vec<Effect>) needs { std.sys.Clock } {
+    let .Some(at) = r.alarm else { return }
+    let now = std.sys.Clock.now()
+    out.push(.WakeAfter(if at > now { (at - now) / 1_000_000 + 1 } else { 0 }))
+}
+
+/// モジュールが頼んだ時刻を覚える。前のものは取り消す。
+fn Resident.set_alarm(mut r: Resident, h: Host, ms: u64) needs { std.sys.Clock } { r.alarm = if ms == 0 { .None } else { .Some(std.sys.Clock.now() + std.num.max(ms, h.limits.nap_ms) * 1_000_000) } }

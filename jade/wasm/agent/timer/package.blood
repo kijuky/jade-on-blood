@@ -1,0 +1,12 @@
+/// `jade.wasm.agent.timer`: 時間が来たら動くエージェントを書くためのもの。
+///
+/// できたモジュールは、ホストの`wake_after`をインポートするので、タイマーのあるホストだけで動く。使わないなら、`jade.wasm.agent`だけで書く。
+Package {
+    name: "jade.wasm.agent.timer"
+    caps: []
+    deps: [Dep { name: "jade.wasm.agent", caps: [], allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["jade_agent_wake_after"]
+        common: Link { c_sources: ["timer.c"], c_flags: ["-O2"] }
+    }
+}

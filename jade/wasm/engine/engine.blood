@@ -1,9 +1,9 @@
 /// WASMのランタイム。使う人がレイヤーとして渡す。
 namespace jade.wasm.engine
 
-/// ホストがモジュールに渡す関数のうち、ホストに尋ねるもの。残りの`self`には、ランタイムが[[Room]]の`own`で答える。
+/// ホストがモジュールに渡す関数のうち、ホストに尋ねるもの。`WakeAfter`の`data`は、引数の`i32`を、小さいほうの桁から4バイトにしたもの。残りの`self`には、ランタイムが[[Room]]の`own`で答える。
 @derive(Copy, std.Eq, std.Show)
-pub enum Import { Send, Move, Now, Quit, State, Log }
+pub enum Import { Send, Move, Now, Quit, State, Log, WakeAfter }
 
 /// 実体に許す大きさ。
 pub struct Room {
@@ -37,6 +37,8 @@ pub shareable service Engine {
     fn has_memory(id: u64) -> bool
     /// `i32`を`params`個取り、`results`個返す`name`を公開しているか。
     fn exports(id: u64, name: str, params: u32, results: u32) -> bool
+    /// ホストの関数`name`をインポートしているか。
+    fn imports(id: u64, name: str) -> bool
     /// `name`を呼び始める。`data`があれば、`alloc`に用意させた場所に書いて、位置と長さを渡す。
     fn call(id: u64, name: str, data: Option<Vec<u8>>) fails { Broken }
     /// 進める。計算が長くても、短い間に戻る。

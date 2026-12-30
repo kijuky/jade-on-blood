@@ -3,7 +3,7 @@ namespace jade.wasm
 priv fn anyone() -> Vec<Permission> { declared(toy_code().needs) }
 
 test "an agent never runs twice and is never lost, wherever the network breaks" {
-    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+    provide { Toys, std.sys.Random.Live, Ticks } {
         for seed in 1..200u64 {
             let h = Hosts.new(anyone())
             defer Hosts.close(move h)
@@ -30,7 +30,7 @@ test "an agent never runs twice and is never lost, wherever the network breaks" 
 }
 
 /// `a`のエージェントに1つ頼み、聞こえた答えと、その間の頼みごとを確かめる。
-priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { jade.wasm.engine.Broken } {
+priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs { jade.wasm.engine.Engine, std.sys.Clock, Hands, std.sys.Random, std.test.Asserts } fails { jade.wasm.engine.Broken } {
     let h = Hosts.new(permissions)
     defer Hosts.close(move h)
     let w = World.new(1)
@@ -46,7 +46,7 @@ priv fn asked(permissions: Vec<Permission>, orders: Vec<str>) -> Vec<str> needs 
 }
 
 test "an agent moves only where it is admitted" {
-    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
+    provide { Toys, std.sys.Random.Live, Ticks } {
         assert asked(anyone(), ["add", "go to dock@b", "add"])? == ["count 1", "count 2", "counter@b"]
         // 移動先が使わせるものは、元の場所と同じとは限らない。ここでは、送信を許していないので断られる。
         let mover: Vec<Permission> = [Permission { capability: "move" }]
@@ -55,7 +55,7 @@ test "an agent moves only where it is admitted" {
 }
 
 test "an agent stays when its own container is the goal, and its luggage can be read back" {
-    provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } { assert asked(anyone(), ["add", "go to dock@a", "add"])? == ["count 1", "count 2", "counter@a"] }
+    provide { Toys, std.sys.Random.Live, Ticks } { assert asked(anyone(), ["add", "go to dock@a", "add"])? == ["count 1", "count 2", "counter@a"] }
     let code = toy_code()
     let proposal = Proposal { name: "x", identity: "id", kind: code.kind.clone(), needs: code.needs.clone(), abi: ABI.clone(), code_size: 7, data_size: 3 }
     let bytes = Luggage { proposal: proposal.clone(), visits: [Visit { conversation: "c 1", from: "x@a" }], data: [1, 2, 3] }.pack(.Some([9]))
@@ -65,9 +65,48 @@ test "an agent stays when its own container is the goal, and its luggage can be 
     for n in 0..bytes.len() { assert unpack(bytes[..n].to_vec()) is .None }
 }
 
+test "a timer rings once, and stays behind when the agent moves" {
+    provide { Toys, std.sys.Random.Live, Ticks } {
+        let h = Hosts.new(anyone())
+        defer Hosts.close(move h)
+        let w = World.new(1)
+        w.lossy = false
+        w.spawn(h, anyone())?
+        let at_a = jade.acl.Aid.of("counter@a")
+        w.tell(at_a, "after 1000")
+        w.advance(h, 990)
+        assert w.heard.is_empty()
+        w.advance(h, 60_000)
+        assert w.heard == ["woke 1"]
+        // 頼み直すと前のものは消え、0なら取り消すだけになる。短すぎるものは延びる。
+        for ms in ["1000", "5000"] { w.tell(at_a, "after $ms") }
+        w.advance(h, 4_990)
+        assert w.heard.len() == 1
+        w.advance(h, 1_000)
+        assert w.heard.len() == 2
+        for ms in ["1000", "0"] { w.tell(at_a, "after $ms") }
+        w.advance(h, 60_000)
+        assert w.heard.len() == 2
+        w.tell(at_a, "after 1")
+        w.advance(h, 99)
+        assert w.heard.len() == 2
+        w.advance(h, 10)
+        assert w.heard.len() == 3
+        // 移れなければ、返事を待つ間に過ぎた時刻も、戻ってから鳴る。
+        w.tell(at_a, "after 1000")
+        w.tell(at_a, "go to dock@nowhere")
+        w.advance(h, 60_000)
+        assert w.heard.len() == 4
+        w.tell(at_a, "after 1000")
+        w.tell(at_a, "go to dock@b")
+        w.advance(h, 60_000)
+        assert w.heard.len() == 4 && w.running()[0].name == "counter@b"
+    }
+}
+
 test "a flood is cut at the limit, and a runaway call ends the agent" {
+    provide { Toys, std.sys.Random.Live, Ticks } { assert asked(anyone(), ["flood"])?.len() == 101 }
     provide { Toys, std.sys.Random.Live, std.sys.Clock.Live } {
-        assert asked(anyone(), ["flood"])?.len() == 101
         let quick = Guest.load(toy_code().bytes, Reach { own: jade.acl.Aid.of("q@a"), permissions: anyone() }, Limits { step_ms: 0 })?
         let meters = Meters {}
         let spun = try quick.receive(jade.acl.Message { performative: .Request, content: .Text("spin") }, mut meters)

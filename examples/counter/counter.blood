@@ -39,6 +39,7 @@ fn step(was: Count, event: jade.wasm.agent.Event, place: jade.wasm.agent.Place) 
         .Stayed { reason } => c.tell_asker("stayed ${c.n} (reason $reason)"),
         .Declined { want, reason } => if want is .Move(_) { c.tell_asker("${refusal(reason)} ${c.n}") } else { [] },
         .Message(m) => c.serve(m, place),
+        .Woke => [],
     }
     jade.wasm.agent.Next { state: c, wants }
 }

@@ -1,0 +1,12 @@
+/// 時間が来たら知らせる、WebAssemblyのエージェント。
+Package {
+    name: "alarm"
+    caps: []
+    deps: [
+        Dep { name: "jade.acl", caps: [] }
+        Dep { name: "jade.acl.text", caps: [] }
+        Dep { name: "jade.wasm.agent", caps: [], allow_ffi: true }
+        Dep { name: "jade.wasm.agent.timer", caps: [], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["start", "resume", "receive", "save", "wake"] }
+}

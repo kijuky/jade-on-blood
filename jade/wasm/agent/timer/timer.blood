@@ -1,0 +1,45 @@
+/// 時間が来たら動くエージェント。
+///
+/// 書き方は[[jade.wasm.agent]]と同じで、`step`の返すものに`wake_ms`が増える。使う側のモジュールは、`start`、`resume`、`receive`、`save`に
+/// 加えて、次のものも公開する。
+///
+///     @export("wake") pub fn wake() needs { jade.wasm.agent.Host, jade.wasm.agent.timer.Timer } { jade.wasm.agent.timer.wake<Count>(step) }
+///
+/// タイマーは1つだけで、移動先には運ばれない。続けるなら、`Arrived`を受けたときに設定し直す。移動できなかったときは、そのまま続く。
+namespace jade.wasm.agent.timer
+
+/// ホストの機能。使う側が直に呼ぶことはない。
+pub extern service Timer {
+    fn wake_after(ms: u32) = "jade_agent_wake_after"
+}
+
+/// 1つ片づけた結果。
+pub struct Next<S> {
+    pub state: S
+    pub wants: Vec<jade.wasm.agent.Want> = []
+    /// このミリ秒のあとに、`Woke`を受け取る。前に頼んだものは取り消す。`.Some(0)`なら、取り消すだけ。`.None`なら、変えない。
+    pub wake_ms: Option<u32> = .None
+}
+
+pub fn start<S: bind.Pack + std.Storable>(arguments: [u8], move first: S, step: (S, jade.wasm.agent.Event, jade.wasm.agent.Place) -> Next<S> from { step }) needs { jade.wasm.agent.Host, Timer } {
+    jade.wasm.agent.start(arguments, move first) { s, e, p => plain(step(s, e, p)) }
+}
+
+pub fn resume<S: bind.Pack + std.Storable>(data: [u8], step: (S, jade.wasm.agent.Event, jade.wasm.agent.Place) -> Next<S> from { step }) needs { jade.wasm.agent.Host, Timer } {
+    jade.wasm.agent.resume<S>(data) { s, e, p => plain(step(s, e, p)) }
+}
+
+pub fn receive<S: bind.Pack + std.Storable>(message: [u8], step: (S, jade.wasm.agent.Event, jade.wasm.agent.Place) -> Next<S> from { step }) needs { jade.wasm.agent.Host, Timer } {
+    jade.wasm.agent.receive<S>(message) { s, e, p => plain(step(s, e, p)) }
+}
+
+pub fn wake<S: bind.Pack + std.Storable>(step: (S, jade.wasm.agent.Event, jade.wasm.agent.Place) -> Next<S> from { step }) needs { jade.wasm.agent.Host, Timer } {
+    jade.wasm.agent.wake<S>() { s, e, p => plain(step(s, e, p)) }
+}
+
+/// タイマーは、ここでホストに頼む。
+priv fn plain<S>(move next: Next<S>) -> jade.wasm.agent.Next<S> needs { Timer } {
+    let Next { state, wants, wake_ms } = move next
+    if wake_ms is .Some(ms) { Timer.wake_after(ms) }
+    jade.wasm.agent.Next { state, wants }
+}

@@ -1,0 +1,62 @@
+/// 決まった間隔で、数を知らせるエージェント。
+///
+///     every <ミリ秒>  この間隔で数え、頼んだ相手に知らせる。0なら止める
+///     go <行き先>     行き先の受け入れエージェントに移り、着いた先で続ける
+namespace alarm
+
+/// 移動で運ぶもの。
+@derive(bind.Pack)
+struct Beat {
+    n: u64
+    every: u32
+    /// 知らせる相手の、agent-identifier。
+    asker: str
+}
+
+@export("start")
+pub fn start(arguments: [u8]) needs { jade.wasm.agent.Host, jade.wasm.agent.timer.Timer } { jade.wasm.agent.timer.start(arguments, Beat { n: 0, every: 0, asker: "" }, step) }
+
+@export("resume")
+pub fn resume(data: [u8]) needs { jade.wasm.agent.Host, jade.wasm.agent.timer.Timer } { jade.wasm.agent.timer.resume<Beat>(data, step) }
+
+@export("receive")
+pub fn receive(message: [u8]) needs { jade.wasm.agent.Host, jade.wasm.agent.timer.Timer } { jade.wasm.agent.timer.receive<Beat>(message, step) }
+
+@export("wake")
+pub fn wake() needs { jade.wasm.agent.Host, jade.wasm.agent.timer.Timer } { jade.wasm.agent.timer.wake<Beat>(step) }
+
+@export("save")
+pub fn save() needs { jade.wasm.agent.Host } { jade.wasm.agent.save<Beat>() }
+
+fn step(was: Beat, event: jade.wasm.agent.Event, _place: jade.wasm.agent.Place) -> jade.wasm.agent.timer.Next<Beat> {
+    let b = was.clone()
+    match event {
+        .Woke => {
+            b.n += 1
+            jade.wasm.agent.timer.Next { state: b, wants: b.tell("beat ${b.n}"), wake_ms: .Some(b.every) }
+        },
+        // タイマーは運ばれないので、着いた先で設定し直す。
+        .Arrived => jade.wasm.agent.timer.Next { state: b, wants: b.tell("arrived"), wake_ms: .Some(b.every) },
+        .Stayed { reason } => jade.wasm.agent.timer.Next { state: b, wants: b.tell("stayed ($reason)") },
+        .Message(m) => b.serve(m),
+        .Started { .. } | .Declined { .. } => jade.wasm.agent.timer.Next { state: b },
+    }
+}
+
+priv fn Beat.serve(was: Beat, m: jade.acl.Message) -> jade.wasm.agent.timer.Next<Beat> {
+    let b = was.clone()
+    let asked = m.text()
+    if std.text.starts_with(asked, "every ") && m.sender is .Some(asker) {
+        b.asker = jade.acl.text.write_aid(asker)
+        b.every = (std.text.parse_u64(asked[6..asked.len()]) ?? 0).to_u32()
+        return jade.wasm.agent.timer.Next { state: b, wake_ms: .Some(b.every) }
+    }
+    if !std.text.starts_with(asked, "go ") { return jade.wasm.agent.timer.Next { state: b } }
+    let dock = jade.acl.text.read_aid(asked[3..asked.len()]) catch { jade.acl.Bad { .. } => return jade.wasm.agent.timer.Next { state: b } }
+    jade.wasm.agent.timer.Next { state: b, wants: [.Move(dock)] }
+}
+
+priv fn Beat.tell(b: Beat, content: str) -> Vec<jade.wasm.agent.Want> {
+    let .Ok(asker) = try jade.acl.text.read_aid(b.asker) else { return [] }
+    [.Send(jade.acl.Message { performative: .Inform, receivers: [asker], content: .Text(content.clone()) })]
+}

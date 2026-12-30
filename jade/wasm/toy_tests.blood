@@ -19,6 +19,8 @@ layer Toys: jade.wasm.engine.Engine {
     fn has_memory(_id: u64) -> bool { true }
     fn exports(_id: u64, _name: str, _params: u32, _results: u32) -> bool { true }
 
+    fn imports(_id: u64, _name: str) -> bool { true }
+
     fn call(id: u64, name: str, data: Option<Vec<u8>>) fails { jade.wasm.engine.Broken } {
         toys.with { mut all => for t in mut all { if t.id == id { t.begin(name, std.text.from_utf8_lossy(data ?? [])) } } }
     }
@@ -45,11 +47,15 @@ priv fn Toy.begin(mut t: Toy, name: str, data: str) {
     match name {
         "start" | "resume" => t.count = std.text.parse_u64(data) ?? 0,
         "save" => t.turns.push(.Asked { what: .State, data: std.bytes.of_str("${t.count}").clone() }),
+        "wake" => {
+            t.count += 1
+            t.send("tester@out", "woke ${t.count}")
+        },
         _ => t.receive(jade.acl.text.read(data) catch { jade.acl.Bad { .. } => return }),
     }
 }
 
-/// `add`は1つ数えて答える。`go`と`tell`は、続きの宛先に移動と送信を頼む。`flood`は200通送ろうとし、`spin`は終わらない。
+/// `add`は1つ数えて答える。`go`と`tell`は、続きの宛先に移動と送信を頼む。`after`は、続きのミリ秒のあとに起こしてもらう。`flood`は200通送ろうとし、`spin`は終わらない。
 priv fn Toy.receive(mut t: Toy, m: jade.acl.Message) {
     let asked = m.text()
     let rest = asked[std.num.min(5, asked.len())..asked.len()]
@@ -59,6 +65,11 @@ priv fn Toy.receive(mut t: Toy, m: jade.acl.Message) {
             t.send("tester@out", "count ${t.count}")
         },
         "go to" => t.turns.push(.Asked { what: .Move, data: std.bytes.of_str(jade.acl.text.write_aid(jade.acl.Aid.of(std.text.trim(rest)))).clone() }),
+        "after" => {
+            let ms = std.text.parse_u64(std.text.trim(rest)) ?? 0
+            let digits: Vec<u8> = [(ms % 256).to_u8(), (ms / 256 % 256).to_u8(), (ms / 65536 % 256).to_u8(), 0u8]
+            t.turns.push(.Asked { what: .WakeAfter, data: digits })
+        },
         "tell " => t.send(rest, "hello"),
         "flood" => for _ in 0..200u64 { t.send("tester@out", "flood") },
         "spin" => for _ in 0..100u64 { t.turns.push(.Busy) },

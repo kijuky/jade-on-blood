@@ -10,7 +10,7 @@ static const struct import {
   int result; // 結果の型。無ければ-1。
 } IMPORTS[] = {
     {"send", 2, WASM_I32}, {"move", 2, WASM_I32}, {"now", 0, WASM_I64},  {"quit", 0, -1},
-    {"state", 2, -1},      {"log", 2, -1},        {"self", 2, WASM_I32},
+    {"state", 2, -1},      {"log", 2, -1},        {"wake_after", 1, -1}, {"self", 2, WASM_I32},
 };
 enum { IMPORT_COUNT = sizeof IMPORTS / sizeof *IMPORTS, SELF = IMPORT_COUNT - 1 };
 
@@ -27,7 +27,12 @@ static const char *own(guest *g, uint8_t *memory, uint64_t size, uint64_t at, ui
 // 尋ねられたことを写し取り、答えを待たせる。`self`だけは、ここで答える。止めるときは、わけを返す。
 static const char *ask(guest *g, int which, wasmtime_caller_t *caller, const wasmtime_val_t *args, wasmtime_val_t *results) {
   g->question.length = 0;
-  if (IMPORTS[which].params) {
+  if (IMPORTS[which].params == 1) {
+    uint32_t value = (uint32_t)args[0].of.i32;
+    uint8_t digits[4] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
+    if (!shim_set(&g->question, digits, sizeof digits)) return "out of memory";
+  }
+  if (IMPORTS[which].params == 2) {
     wasmtime_extern_t memory;
     if (!wasmtime_caller_export_get(caller, "memory", 6, &memory) || memory.kind != WASMTIME_EXTERN_MEMORY) return "no memory";
     wasmtime_context_t *context = wasmtime_caller_context(caller);
@@ -73,6 +78,19 @@ wasmtime_error_t *shim_link(wasmtime_linker_t *linker) {
     wasm_functype_delete(type);
   }
   return error;
+}
+
+// ホストの関数`name`をインポートしているか。リンクできたので、モジュール名は確かめてある。
+int jade_wasmtime_imports(guest *g, const char *name, size_t length) {
+  wasm_importtype_vec_t all;
+  wasmtime_module_imports(g->module, &all);
+  int found = 0;
+  for (size_t i = 0; i < all.size; i++) {
+    const wasm_name_t *it = wasm_importtype_name(all.data[i]);
+    if (it->size == length && memcmp(it->data, name, length) == 0) found = 1;
+  }
+  wasm_importtype_vec_delete(&all);
+  return found;
 }
 
 int jade_wasmtime_asked(guest *g) { return g->asked; }

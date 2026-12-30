@@ -52,6 +52,7 @@ jobs:
           blood build probe_https.main -o build/probe_https
           blood build wasm_host.main -o build/wasm_host
           blood build counter --target wasm32-unknown-unknown --emit cdylib -o build/counter.wasm
+          blood build alarm --target wasm32-unknown-unknown --emit cdylib -o build/alarm.wasm
       # Java と sbt の版は .tool-versions にある
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: 本物の JADE につないで確かめる

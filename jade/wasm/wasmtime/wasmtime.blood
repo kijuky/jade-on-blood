@@ -6,6 +6,7 @@ shareable extern service Shim {
     fn load(g: u64, code: [u8], memory: u32, table: u32) -> i32 = "jade_wasmtime_load"
     fn exports(g: u64, name: [u8], params: u32, results: u32) -> i32 = "jade_wasmtime_exports"
     fn has_memory(g: u64) -> i32 = "jade_wasmtime_has_memory"
+    fn imports(g: u64, name: [u8]) -> i32 = "jade_wasmtime_imports"
     fn call(g: u64, name: [u8], passing: u32, data: [u8]) -> i32 = "jade_wasmtime_call"
     fn poll(g: u64) -> i32 = "jade_wasmtime_poll"
     fn asked(g: u64) -> i32 = "jade_wasmtime_asked"
@@ -17,7 +18,7 @@ shareable extern service Shim {
 }
 
 /// `imports.c`の番号の順。
-priv const IMPORTS: [jade.wasm.engine.Import; 6] = [.Send, .Move, .Now, .Quit, .State, .Log]
+priv const IMPORTS: [jade.wasm.engine.Import; 7] = [.Send, .Move, .Now, .Quit, .State, .Log, .WakeAfter]
 
 pub layer Wasmtime: jade.wasm.engine.Engine needs { Shim } {
     fn open(code: [u8], room: jade.wasm.engine.Room) -> u64 fails { jade.wasm.engine.Broken } {
@@ -30,6 +31,8 @@ pub layer Wasmtime: jade.wasm.engine.Engine needs { Shim } {
     fn has_memory(id: u64) -> bool { Shim.has_memory(id) != 0 }
 
     fn exports(id: u64, name: str, params: u32, results: u32) -> bool { Shim.exports(id, std.bytes.of_str(name), params, results) != 0 }
+
+    fn imports(id: u64, name: str) -> bool { Shim.imports(id, std.bytes.of_str(name)) != 0 }
 
     fn call(id: u64, name: str, data: Option<Vec<u8>>) fails { jade.wasm.engine.Broken } {
         let passing: u32 = if data is .Some(_) { 1 } else { 0 }
