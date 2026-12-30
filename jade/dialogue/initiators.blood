@@ -1,0 +1,95 @@
+/// プロトコルの、始める側。
+///
+/// Written with reference to JADE 4.6.0 (jade.proto.AchieveREInitiator, ContractNetInitiator, ProposeInitiator, TwoPhInitiator).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.dialogue
+
+/// 依頼（[[REQUEST]]、[[QUERY]]など）を、宛先の全員に送り、全員の結果を待つ。
+///
+/// `wait_ms`は、最初の返事を待つ長さで、`.None`なら期限はない。`AGREE`を返した相手の結果は、期限なしで待つ。`AGREE`も、返事に並ぶ。
+/// 宛先がいなければ、AMSからの`FAILURE`が返事になる。
+pub fn request(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, wait_ms: Option<u64> = .None) -> Replies needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } { request_watching(c, mut me, m, wait_ms, { _ => () })? }
+
+/// [[request]]と同じだが、返事が届くたびに`watch`を呼ぶ。
+pub fn request_watching(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, wait_ms: Option<u64>, watch: jade.acl.Message -> () from { watch }) -> Replies needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let e = talk(c, mut me, .Achieve, [protocol_of(m, REQUEST)], wait_ms, { m => watch(m) })?
+    e.replies({ _ => true })
+}
+
+/// 自分がすることを提案し、受け入れるかを尋ねる（[[PROPOSE]]）。
+pub fn offer(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, wait_ms: Option<u64> = .None) -> Replies needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let e = talk(c, mut me, .Offer, [protocol_of(m, PROPOSE)], wait_ms, { _ => () })?
+    e.replies({ _ => true })
+}
+
+/// `CFP`を宛先の全員に送って提案を募り、`choose`で選ぶ（[[CONTRACT_NET]]、[[ITERATED_CONTRACT_NET]]）。返すのは、受け入れた相手の結果。
+///
+/// `choose`は、提案への返事を返す。`ACCEPT_PROPOSAL`を返した相手の結果を待つ。`CFP`を返すと、もう1度募り、また`choose`を呼ぶ。返事を決めな
+/// かった提案は、`REJECT_PROPOSAL`で断る。
+pub fn call_for_proposals(c: jade.Container, mut me: jade.Agent, cfp: jade.acl.Message, wait_ms: Option<u64>, choose: Replies -> Vec<jade.acl.Message> from { choose }) -> Replies needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let messages: Vec<jade.acl.Message> = [protocol_of(cfp, CONTRACT_NET)]
+    let results = Replies {}
+    loop {
+        let hiring = messages.any({ m => m.performative == .Cfp })
+        // 期限は、提案を募るときだけ。仕事の結果は、期限なしで待つ。
+        let e = talk(c, mut me, .Bargain, messages, if hiring { wait_ms } else { .None }, { _ => () })?
+        let done = e.replies({ p => p != .Cfp })
+        for m in done.replies { results.replies.push(m.clone()) }
+        for a in done.silent { results.silent.push(a.clone()) }
+        if !hiring { return results }
+        let offers = e.replies({ p => p == .Cfp })
+        messages = decided(offers, choose(offers))
+    }
+}
+
+/// 返事を決めなかった提案を断るものを足す。
+fn decided(offers: Replies, chosen: Vec<jade.acl.Message>) -> Vec<jade.acl.Message> {
+    let out = chosen.clone()
+    for p in offers.of(.Propose) {
+        let no = p.reply(.RejectProposal)
+        if !chosen.any({ m => m.receivers.any({ a => no.receivers.any({ b => std.text.eq_ignore_ascii_case(a.name, b.name) }) }) }) { out.push(no) }
+    }
+    out
+}
+
+/// [[commit]]の結果。
+pub enum Outcome {
+    /// 全員が準備できたので、することを伝えた。中身は、その結果。
+    Committed(Replies),
+    /// そろわなかったので、準備した相手に、やめることを伝えた。中身は、そろわなかったときの返事。
+    Aborted(Replies),
+}
+
+/// 全員がそろってするか、だれもしないかを決める（[[TWO_PHASE_COMMIT]]）。`CFP`で始め、提案、準備、実行の順に進める。
+///
+/// `each_ms`は、それぞれの段階で返事を待つ長さ。過ぎた相手は、準備できなかったものとする。
+pub fn commit(c: jade.Container, mut me: jade.Agent, cfp: jade.acl.Message, each_ms: u64) -> Outcome needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let offered = phase(c, mut me, [protocol_of(cfp, TWO_PHASE_COMMIT)], each_ms)?
+    let proposals = offered.of(.Propose)
+    if !offered.all([.Propose]) {
+        abort(c, mut me, proposals, each_ms)?
+        return .Aborted(offered)
+    }
+    let votes = phase(c, mut me, proposals.map({ m => m.reply(.QueryIf) }), each_ms)?
+    let ready = votes.of(.Confirm)
+    if votes.all([.Confirm, .Inform]) { return .Committed(phase(c, mut me, ready.map({ m => m.reply(.AcceptProposal) }), each_ms)?) }
+    // 返事のない相手も、準備はできているかもしれないので、やめることを伝える。
+    for m in proposals { if m.sender is .Some(a) && votes.silent.any({ x => std.text.eq_ignore_ascii_case(x.name, a.name) }) { ready.push(m.clone()) } }
+    abort(c, mut me, ready, each_ms)?
+    .Aborted(votes)
+}
+
+priv fn phase(c: jade.Container, mut me: jade.Agent, messages: Vec<jade.acl.Message>, each_ms: u64) -> Replies needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let e = talk(c, mut me, .Commit, messages, .Some(each_ms), { _ => () })?
+    e.replies({ _ => true })
+}
+
+priv fn abort(c: jade.Container, mut me: jade.Agent, prepared: Vec<jade.acl.Message>, each_ms: u64) needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } { let _ = phase(c, mut me, prepared.map({ m => m.reply(.RejectProposal) }), each_ms)? }
+
+/// 書いていなければ、いつもの名前にする。
+fn protocol_of(m: jade.acl.Message, usual: str) -> jade.acl.Message {
+    let out = m.clone()
+    if (out.protocol ?? "") == "" { out.protocol = .Some(usual.clone()) }
+    out
+}

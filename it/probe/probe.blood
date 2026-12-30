@@ -9,6 +9,7 @@
 ///     df register KIND NAME / df modify KIND NAME / df deregister / df search KIND
 ///     wait MS / nap MS / kanji / reach NAME TEXT
 ///     df subscribe KIND / df unsubscribe
+///     duet NAME
 ///     topic subscribe NAME / topic unsubscribe NAME / topic publish NAME TEXT
 namespace probe
 
@@ -44,10 +45,12 @@ priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Di
 }
 
 /// 購読をやめたあとの通知は、`tester`に`late`と伝える。
-priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let floor = jade.dialogue.Floor.new()
     loop {
         let m = me.receive()?
         if m.text() == "stop" { return }
+        if respond(c, mut me, mut floor, m)? { continue }
         if std.text.starts_with(m.text(), "df subscribe ") {
             // 取り消しを送り終えてから答える。先に答えると、次の登録が取り消しを追い越すことがある。
             let last = watch(c, mut me, m)?
@@ -172,6 +175,7 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
             c.send(me, jade.acl.Message { performative: .Request, receivers: [jade.acl.Aid.of(word(words, 1))], content: .Text(word(words, 2)) })?
             me.receive()?.text()
         },
+        "duet" => initiate(c, mut me, word(words, 1))?,
         "wait" => {
             pause(word(words, 1))
             "done"

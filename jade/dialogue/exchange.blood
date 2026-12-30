@@ -1,0 +1,150 @@
+/// 何人かに送り、全員の返事を待つやり取り。どのプロトコルの、始める側にも使う。
+///
+/// Written with reference to JADE 4.6.0 (jade.proto.Initiator, AchieveREInitiator, ContractNetInitiator).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.dialogue
+
+pub const REQUEST: str = "fipa-request"
+pub const QUERY: str = "fipa-query"
+pub const PROPOSE: str = "fipa-propose"
+pub const SUBSCRIBE: str = "fipa-subscribe"
+pub const CONTRACT_NET: str = "fipa-contract-net"
+pub const ITERATED_CONTRACT_NET: str = "fipa-iterated-contract-net"
+/// FIPAではなく、JADEのもの。
+pub const TWO_PHASE_COMMIT: str = "Jade-Two-Phase-Commit"
+
+/// 期限のないときに、1度に待つ長さ。
+priv const LONG_MS: u64 = 3_600_000
+
+/// 何人かに送ったものへの返事。
+pub struct Replies {
+    /// 順番に合う返事を、届いた順に並べたもの。
+    pub replies: Vec<jade.acl.Message> = []
+    /// 期限までに返事のなかった相手。
+    pub silent: Vec<jade.acl.Aid> = []
+}
+
+pub fn Replies.of(r: Replies, performative: jade.acl.Performative) -> Vec<jade.acl.Message> { r.replies.filter({ m => m.performative == performative }) }
+
+/// 全員が返事をし、どれも`performatives`のどれかか。
+pub fn Replies.all(r: Replies, performatives: Vec<jade.acl.Performative>) -> bool { r.silent.is_empty() && r.replies.all({ m => performatives.contains(m.performative) }) }
+
+/// プロトコルごとの、返事の決まり。
+@derive(Copy, std.Eq)
+enum Manner { Achieve, Bargain, Offer, Commit }
+
+/// `sent`への返事として、やり取りを終えるものか。
+priv fn Manner.closes(k: Manner, sent: jade.acl.Performative, reply: jade.acl.Performative) -> bool {
+    if reply is .NotUnderstood | .Failure { return true }
+    match k {
+        .Achieve => reply is .Inform | .Refuse,
+        .Offer => reply is .AcceptProposal | .RejectProposal,
+        .Bargain => match sent { .Cfp => reply is .Propose | .Refuse, .AcceptProposal => reply == .Inform, _ => false },
+        .Commit => match sent { .Cfp => reply == .Propose, .QueryIf => reply is .Confirm | .Disconfirm | .Inform, _ => reply == .Inform },
+    }
+}
+
+/// 断る返事のように、答えの要らないものか。
+priv fn Manner.expects(k: Manner, sent: jade.acl.Performative) -> bool { k != .Bargain || sent is .Cfp | .AcceptProposal }
+
+/// 相手1人とのやり取り。`held`なら、引き受けたという返事があったので、期限なしで結果を待つ。
+priv struct Session { sent: jade.acl.Message, held: bool }
+
+/// 届いた返事と、それがどれへの返事か。
+struct Heard { asked: jade.acl.Performative, reply: jade.acl.Message }
+
+struct Exchange {
+    manner: Manner
+    conversation: str
+    until: Option<u64>
+    open: Vec<Session> = []
+    heard: Vec<Heard> = []
+    silent: Vec<jade.acl.Message> = []
+}
+
+/// 相手ごとに1通ずつに分け、返事を見分ける名前を付ける。返すのは、送るもの。`tag`は、ほかと重ならない名前。
+fn Exchange.open(manner: Manner, messages: Vec<jade.acl.Message>, tag: str) -> (Exchange, Vec<jade.acl.Message>) {
+    let e = Exchange { manner, conversation: "C-$tag", until: .None }
+    for m in messages { if m.conversation_id is .Some(x) && x != "" {
+        e.conversation = x.clone()
+        break
+    } }
+    let out: Vec<jade.acl.Message> = []
+    for m in messages {
+        if m.reply_by is .Some(at) && (e.until is .None || e.until is .Some(t) && at < t) { e.until = .Some(at) }
+        for to in m.receivers {
+            let one = m.clone()
+            one.receivers = [to.clone()]
+            one.conversation_id = .Some(e.conversation.clone())
+            one.reply_with = .Some("R-$tag-${out.len()}")
+            if manner.expects(m.performative) { e.open.push(Session { sent: one.clone(), held: false }) }
+            out.push(one)
+        }
+    }
+    (e, out)
+}
+
+/// 順番に合う返事か。
+fn Exchange.wants(e: Exchange, m: jade.acl.Message) -> bool { e.place(m) is .Some(_) }
+
+priv fn Exchange.place(e: Exchange, m: jade.acl.Message) -> Option<u64> {
+    if m.in_reply_to is .None || m.conversation_id != .Some(e.conversation.clone()) { return .None }
+    let .Some(i) = e.open.find_index({ s => s.sent.reply_with == m.in_reply_to }) else { return .None }
+    let agreed = e.manner == .Achieve && m.performative == .Agree && !e.open[i].held
+    if agreed || e.manner.closes(e.open[i].sent.performative, m.performative) { .Some(i) } else { .None }
+}
+
+/// 順番に合う返事だけを、受け取る。
+fn Exchange.hear(mut e: Exchange, m: jade.acl.Message) {
+    let .Some(i) = e.place(m) else { return }
+    e.heard.push(Heard { asked: e.open[i].sent.performative, reply: m.clone() })
+    if m.performative == .Agree { e.open[i].held = true } else { let _ = Vec.try_remove(mut e.open, i) }
+}
+
+/// 期限が来たので、返事のない相手を待つのをやめる。引き受けた相手は、JADEと同じく、待ち続ける。
+fn Exchange.give_up(mut e: Exchange) {
+    for s in e.open { if !s.held { e.silent.push(s.sent.clone()) } }
+    e.open.retain({ s => s.held })
+}
+
+/// 期限が来るまでの長さ。引き受けた相手だけを待っているなら、期限はない。
+fn Exchange.patience(e: Exchange, now_ms: u64) -> Option<u64> {
+    if e.open.all({ s => s.held }) { return .None }
+    let .Some(at) = e.until else { return .None }
+    .Some(if at > now_ms { at - now_ms } else { 0 })
+}
+
+/// `asked`への返事だけにする。
+fn Exchange.replies(e: Exchange, asked: jade.acl.Performative -> bool) -> Replies {
+    let out = Replies {}
+    for h in e.heard { if asked(h.asked) { out.replies.push(h.reply.clone()) } }
+    for m in e.silent { if asked(m.performative) { for to in m.receivers { out.silent.push(to.clone()) } } }
+    out
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// ほかと重ならない名前。起動し直しても重ならない。
+fn tag(me: jade.Agent) -> str needs { std.sys.Clock } { "${me.aid.local_name()}-${std.sys.Clock.wall().ns}-${std.sync.next_unique_id()}" }
+
+/// 送って、全員の返事を待つ。`wait_ms`が`.Some`で、`reply_by`のないものには、期限を付ける。待つ間に届いたほかのものは、取り置かれる。
+fn talk(c: jade.Container, mut me: jade.Agent, manner: Manner, messages: Vec<jade.acl.Message>, wait_ms: Option<u64>, watch: jade.acl.Message -> () from { watch }) -> Exchange needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let asked = messages.clone()
+    if wait_ms is .Some(ms) { for m in mut asked { if m.reply_by is .None { m.reply_by = .Some(now_ms() + ms) } } }
+    let (e, out) = Exchange.open(manner, asked, tag(me))
+    for m in out { c.send(me, m)? }
+    while !e.open.is_empty() {
+        let left = e.patience(now_ms())
+        let m = me.receive_where(left ?? LONG_MS, { m => e.wants(m) }) catch {
+            jade.NoMessage {} => {
+                if left is .Some(_) { e.give_up() }
+                continue
+            },
+            jade.Disconnected {} => fail jade.Disconnected {},
+        }
+        e.hear(m)
+        watch(m)
+    }
+    e
+}

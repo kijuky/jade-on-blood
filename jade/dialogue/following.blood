@@ -1,0 +1,56 @@
+/// 購読して、通知を受け取り続ける（[[SUBSCRIBE]]）。
+///
+/// Written with reference to JADE 4.6.0 (jade.proto.SubscriptionInitiator).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.dialogue
+
+/// 続いている購読。[[Following.cancel]]を忘れると検査で止まる。DFの購読には、[[jade.df.subscribe]]がある。
+pub linear struct Following { priv asked: jade.acl.Message }
+
+/// 購読の相手から届いたもの。
+pub enum News {
+    /// 引き受けた。通知は、このあとに届く。
+    Agreed,
+    Notice(jade.acl.Message),
+    /// 断られたか、相手がいない。もう通知は届かない。
+    Ended(jade.acl.Message),
+}
+
+/// 宛先の1人に、購読を頼む。
+pub fn follow(c: jade.Container, me: jade.Agent, subscription: jade.acl.Message) -> Following needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let name = tag(me)
+    let asked = protocol_of(subscription, SUBSCRIBE)
+    if (asked.conversation_id ?? "") == "" { asked.conversation_id = .Some("C-$name") }
+    asked.reply_with = .Some("R-$name")
+    c.send(me, asked)?
+    Following { asked }
+}
+
+/// `m`がこの購読のものなら、その中身。
+pub fn Following.read(f: Following, m: jade.acl.Message) -> Option<News> {
+    if m.conversation_id != f.asked.conversation_id || m.in_reply_to != f.asked.reply_with { return .None }
+    .Some(match m.performative {
+        .Agree => .Agreed,
+        .Refuse | .NotUnderstood | .Failure => .Ended(m.clone()),
+        _ => .Notice(m.clone()),
+    })
+}
+
+/// 次に届くものを、長くても`wait_ms`だけ待つ。待つ間に届いたほかのメッセージは取り置かれる。
+pub fn Following.next(f: Following, mut me: jade.Agent, wait_ms: u64) -> News needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage } {
+    let m = me.receive_where(wait_ms, { m => f.read(m) is .Some(_) })?
+    f.read(m) ?? .Agreed
+}
+
+/// 購読をやめる。入れ違いで、通知がまだ届くことがある。もう[[News.Ended]]が届いていても、呼んでよい。
+pub fn Following.cancel(move f: Following, c: jade.Container, me: jade.Agent) {
+    let Following { asked } = move f
+    let no = asked.clone()
+    no.performative = .Cancel
+    no.content = .Empty
+    no.reply_with = .None
+    no.reply_by = .None
+    let sent: Option<()> = try c.send(me, no)
+    sent ?? ()
+}

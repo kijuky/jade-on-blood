@@ -1,0 +1,64 @@
+namespace jade.dialogue
+
+priv fn agent(name: str) -> jade.acl.Aid { jade.acl.Aid.of("$name@p") }
+
+priv fn said(who: str, m: jade.acl.Message) -> jade.acl.Message {
+    let out = m.clone()
+    out.sender = .Some(agent(who))
+    out
+}
+
+priv fn to_both(performative: jade.acl.Performative) -> jade.acl.Message { jade.acl.Message { performative, sender: .Some(agent("me")), receivers: [agent("a"), agent("b")], reply_by: .Some(100) } }
+
+test "a request waits for everyone, and without a limit for who agreed" {
+    let (e, out) = Exchange.open(.Achieve, [to_both(.Request)], "t")
+    assert out.len() == 2 && out[0].reply_with != out[1].reply_with && out[0].conversation_id == out[1].conversation_id
+    let agree = said("a", out[0].reply(.Agree))
+    // 自分あてに送った依頼や、知らない返事は、受け取らない。
+    assert e.wants(agree) && !e.wants(out[0]) && !e.wants(out[0].reply(.Propose))
+    e.hear(agree)
+    assert !e.wants(agree) && e.patience(40) == .Some(60)
+    e.give_up()
+    assert e.replies({ _ => true }).silent == [agent("b")] && e.patience(40) is .None
+    assert !e.wants(said("b", out[1].reply(.Inform)))
+    e.hear(said("a", out[0].reply(.Inform)))
+    let all = e.replies({ _ => true })
+    assert e.open.is_empty() && all.replies.len() == 2 && all.of(.Inform).len() == 1 && !all.all([.Agree, .Inform])
+}
+
+test "a proposal is refused unless something else was decided" {
+    let (e, out) = Exchange.open(.Bargain, [to_both(.Cfp)], "t")
+    for (who, m) in [("a", out[0].clone()), ("b", out[1].clone())] { e.hear(said(who, m.reply(.Propose))) }
+    let offers = e.replies({ p => p == .Cfp })
+    let next = decided(offers, [offers.replies[1].reply(.AcceptProposal)])
+    assert next.len() == 2 && next[1].performative == .RejectProposal && next[1].receivers == [agent("a")]
+    // 断った相手の返事は、待たない。
+    let (last, _) = Exchange.open(.Bargain, next, "u")
+    assert last.open.len() == 1 && last.conversation == e.conversation
+}
+
+test "a floor tells what goes on from what is new" {
+    let f = Floor {}
+    let cfp = said("you", jade.acl.Message { performative: .Cfp, conversation_id: .Some("c"), reply_with: .Some("r") })
+    assert f.hear(cfp) is .None
+    let bid = cfp.reply(.Propose)
+    bid.reply_by = .Some(50)
+    let sent = f.fit(cfp, bid, "x")
+    assert sent.reply_with == .Some("x") && sent.in_reply_to == .Some("r") && f.deadline() == .Some(50)
+    let yes = said("you", sent.reply(.AcceptProposal))
+    assert f.hear(said("other", yes)) is .None && f.expire(49).is_empty()
+    assert f.hear(yes) is .Some(.Accepted { .. })
+    assert f.hear(yes) is .None && f.deadline() is .None
+    let _ = f.fit(cfp, bid, "x")
+    assert f.expire(50).len() == 1 && f.hear(yes) is .None
+}
+
+test "a subscription goes on through its notices until it is cancelled" {
+    let f = Floor {}
+    let asked = said("you", jade.acl.Message { performative: .Subscribe, conversation_id: .Some("c"), reply_with: .Some("r") })
+    for p in [jade.acl.Performative.Agree, .Inform, .Inform] { let _ = f.fit(asked, asked.reply(p), "x") }
+    let no = said("you", jade.acl.Message { performative: .Cancel, conversation_id: .Some("c") })
+    assert f.hear(no) is .Some(.Cancelled { .. }) && f.hear(no) is .None
+    let _ = f.fit(asked, asked.reply(.Refuse), "x")
+    assert f.hear(no) is .None
+}

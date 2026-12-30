@@ -1,0 +1,59 @@
+/// `kijuky/jade`の`JadeDuetAgent`と、5つのプロトコルで話す。
+namespace probe
+
+/// 始める側。`duet NAME`で、`NAME`に順に話しかけ、結果を1行にする。
+priv fn initiate(c: jade.Container, mut me: jade.Agent, peer: str) -> str needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
+    let requested = jade.dialogue.request(c, mut me, opening(peer, .Request, "it"), .Some(10_000))?
+    let built = jade.dialogue.call_for_proposals(c, mut me, opening(peer, .Cfp, "job"), .Some(10_000), { offers => offers.of(.Propose).map({ p => p.reply(.AcceptProposal) }) })?
+    let proposed = jade.dialogue.offer(c, mut me, opening(peer, .Propose, "a"), .Some(10_000))?
+    let heard: Vec<str> = []
+    let news = jade.dialogue.follow(c, me, opening(peer, .Subscribe, "news"))?
+    defer jade.dialogue.Following.cancel(move news, c, me)
+    while heard.len() < 2 {
+        match news.next(mut me, 10_000)? {
+            .Notice(m) => heard.push(m.text()),
+            .Agreed => {},
+            .Ended(_) => break,
+        }
+    }
+    let settled = match jade.dialogue.commit(c, mut me, opening(peer, .Cfp, "tx"), 10_000)? {
+        .Committed(r) => told(r),
+        .Aborted(r) => "aborted ${told(r)}",
+    }
+    "${told(requested)}; ${told(built)}; ${told(proposed)}; ${std.text.join(heard, ", ")}; $settled"
+}
+
+priv fn opening(peer: str, performative: jade.acl.Performative, text: str) -> jade.acl.Message { jade.acl.Message { performative, receivers: [jade.acl.Aid.of(peer)], content: .Text(text.clone()) } }
+
+priv fn told(r: jade.dialogue.Replies) -> str { std.text.join(r.replies.map({ m => if m.text() == "" { "${m.performative}" } else { "${m.performative} ${m.text()}" } }), ", ") }
+
+/// 応じる側。対話のメッセージなら`true`。
+priv fn respond(c: jade.Container, mut me: jade.Agent, mut floor: jade.dialogue.Floor, m: jade.acl.Message) -> bool needs { std.sys.Clock, std.Log } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    match floor.hear(m) {
+        .Some(.Accepted { proposal, message }) => {
+            let done = message.reply(.Inform)
+            done.content = .Text(if message.protocol == .Some(jade.dialogue.CONTRACT_NET) { "built for ${proposal.text()}" } else { "committed" })
+            let _ = floor.answer(c, me, message, done)?
+        },
+        .Some(.Asked { message, .. }) => {
+            let _ = floor.answer(c, me, message, message.reply(.Confirm))?
+        },
+        .Some(.Cancelled { subscription }) => std.Log.info("${subscription.text()} was cancelled"),
+        .Some(_) => {},
+        .None => {
+            let (performative, text) = match (m.protocol ?? "", m.performative) {
+                ("fipa-request", .Request) if m.text() == "it" => (jade.acl.Performative.Inform, "did ${m.text()}"),
+                ("fipa-contract-net", .Cfp) => (jade.acl.Performative.Propose, "10"),
+                ("Jade-Two-Phase-Commit", .Cfp) => (jade.acl.Performative.Propose, ""),
+                ("fipa-propose", .Propose) => (jade.acl.Performative.AcceptProposal, "ok"),
+                ("fipa-subscribe", .Subscribe) => (jade.acl.Performative.Inform, "news"),
+                _ => return false,
+            }
+            if performative == .Inform && m.performative == .Request { let _ = floor.answer(c, me, m, m.reply(.Agree))? }
+            let reply = m.reply(performative)
+            reply.content = .Text(text)
+            let _ = floor.answer(c, me, m, reply)?
+        },
+    }
+    true
+}

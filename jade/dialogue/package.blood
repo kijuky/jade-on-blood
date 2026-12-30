@@ -1,0 +1,12 @@
+/// `jade.dialogue`: FIPAの対話のプロトコルの部品。
+///
+/// 始める側は、頼んで返事がそろうまで待つ関数。応じる側は、届いたメッセージを渡すと、続きかどうかを見分ける[[jade.dialogue.Floor]]。
+/// JADEの`jade.proto`のBehaviourと、互いに話せる。
+Package {
+    name: "jade.dialogue"
+    caps: [.Net, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "jade", caps: [.Net, .Clock, .Scheduler] }
+        Dep { name: "jade.acl", caps: [] }
+    ]
+}

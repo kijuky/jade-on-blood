@@ -1,0 +1,106 @@
+/// プロトコルの、応じる側。
+///
+/// Written with reference to JADE 4.6.0 (jade.proto.Responder, SSResponderDispatcher, ContractNetResponder, SubscriptionResponder, TwoPhResponder).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.dialogue
+
+/// 続きを待っている対話を覚えておくもの。エージェントごとに1つ持つ。
+///
+/// 届いたメッセージを[[Floor.hear]]に渡し、`.None`なら新しい頼みとして扱う。返事は[[Floor.answer]]で送る。`PROPOSE`、`CONFIRM`と、購読への
+/// 返事を送ると、続きが届くまで覚えておく。いくつもの対話が、同時に続いてよい。
+///
+///     let m = me.receive()?
+///     match floor.hear(m) {
+///         .Some(.Accepted { proposal, message }) => floor.answer(c, me, message, done(proposal, message))?,
+///         .Some(_) => {},
+///         .None => if m.performative == .Cfp { floor.answer(c, me, m, bid(m))? },
+///     }
+pub struct Floor { priv waiting: Vec<Pending> = [] }
+
+pub fn Floor.new() -> Floor { Floor {} }
+
+/// `first`は対話の始まり、`sent`は最後に送った返事。
+priv struct Pending { first: jade.acl.Message, sent: jade.acl.Message }
+
+/// 待っていた続き。`message`は届いたもので、これに返事をする。
+pub enum Turn {
+    /// 提案か準備したことが、受け入れられた。[[CONTRACT_NET]]でも[[TWO_PHASE_COMMIT]]でも、することをして、`INFORM`か`FAILURE`で答える。
+    Accepted { proposal: jade.acl.Message, message: jade.acl.Message },
+    /// 選ばれなかった。[[TWO_PHASE_COMMIT]]では、準備したことを取り消して、`INFORM`で答える。
+    Rejected { proposal: jade.acl.Message, message: jade.acl.Message },
+    /// 準備できるかを尋ねられた。できれば`CONFIRM`、できなければ`DISCONFIRM`、することがなければ`INFORM`で答える。
+    Asked { proposal: jade.acl.Message, message: jade.acl.Message },
+    /// もう1度、提案を求められた。
+    Again { proposal: jade.acl.Message, message: jade.acl.Message },
+    /// 購読が取り消された。`subscription`への通知をやめる。
+    Cancelled { subscription: jade.acl.Message },
+    /// 提案に付けた期限までに、返事がなかった。
+    Expired { proposal: jade.acl.Message },
+}
+
+/// 続きなら、その中身。新しいメッセージなら`.None`。
+pub fn Floor.hear(mut f: Floor, m: jade.acl.Message) -> Option<Turn> {
+    let .Some(i) = f.waiting.find_index({ p => p.continues(m) }) else { return .None }
+    let p = f.waiting[i].clone()
+    let _ = Vec.try_remove(mut f.waiting, i)
+    let (proposal, message) = (p.sent.clone(), m.clone())
+    .Some(match m.performative {
+        .AcceptProposal => .Accepted { proposal, message },
+        .RejectProposal => .Rejected { proposal, message },
+        .QueryIf => .Asked { proposal, message },
+        .Cfp => .Again { proposal, message },
+        _ => .Cancelled { subscription: p.first.clone() },
+    })
+}
+
+/// 自分の送ったものを、続きと取り違えないようにする。
+priv fn Pending.continues(p: Pending, m: jade.acl.Message) -> bool {
+    let same = if m.sender is .Some(a) && p.first.sender is .Some(b) { std.text.eq_ignore_ascii_case(a.name, b.name) } else { false }
+    if !same || m.conversation_id != p.first.conversation_id || m.reply_with is .Some(_) && m.reply_with == p.sent.reply_with { return false }
+    if p.first.performative == .Subscribe { return m.performative == .Cancel }
+    m.performative is .AcceptProposal | .RejectProposal | .QueryIf | .Cfp
+}
+
+/// 期限の過ぎた提案。長くても[[Floor.deadline]]までに呼ぶ。
+pub fn Floor.expire(mut f: Floor, now_ms: u64) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for p in f.waiting { if p.is_over(now_ms) { out.push(.Expired { proposal: p.sent.clone() }) } }
+    f.waiting.retain({ p => !p.is_over(now_ms) })
+    out
+}
+
+priv fn Pending.is_over(p: Pending, now_ms: u64) -> bool { if p.sent.performative == .Propose && p.sent.reply_by is .Some(at) { at <= now_ms } else { false } }
+
+/// いちばん早い、提案の期限。1970年からのミリ秒。
+pub fn Floor.deadline(f: Floor) -> Option<u64> {
+    let first: Option<u64> = .None
+    for p in f.waiting { if p.sent.performative == .Propose && p.sent.reply_by is .Some(at) && (first is .None || first is .Some(t) && at < t) { first = .Some(at) } }
+    first
+}
+
+/// `to`への返事を、対話の項目をそろえて送り、送ったものを返す。`answer`は、`to.reply(...)`から作る。
+///
+/// 依頼（[[REQUEST]]）には、`AGREE`を送ってから、もう1度`INFORM`か`FAILURE`を送ってもよい。通知を送るときも、`to`は`SUBSCRIBE`のまま。
+pub fn Floor.answer(mut f: Floor, c: jade.Container, me: jade.Agent, to: jade.acl.Message, answer: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
+    let out = f.fit(to, answer, "A-${tag(me)}")
+    c.send(me, out)?
+    out
+}
+
+fn Floor.fit(mut f: Floor, to: jade.acl.Message, answer: jade.acl.Message, fresh: str) -> jade.acl.Message {
+    let out = answer.clone()
+    out.conversation_id = to.conversation_id.clone()
+    out.in_reply_to = to.reply_with.clone()
+    out.protocol = to.protocol.clone()
+    if (out.reply_with ?? "") == "" { out.reply_with = .Some(fresh.clone()) }
+    if out.receivers.is_empty() { out.receivers = to.reply(answer.performative).receivers }
+    let on = match to.performative {
+        .Subscribe => !(out.performative is .Refuse | .NotUnderstood | .Failure),
+        _ => out.performative is .Propose | .Confirm,
+    }
+    // 通知のたびには、増やさない。
+    f.waiting.retain({ p => !(p.first.conversation_id == to.conversation_id && p.first.sender == to.sender && p.first.performative == to.performative) })
+    if on { f.waiting.push(Pending { first: to.clone(), sent: out.clone() }) }
+    out
+}

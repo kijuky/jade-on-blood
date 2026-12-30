@@ -34,6 +34,12 @@ lazy val it =
         jade % Test,
         "org.scalameta" %% "munit" % "1.3.7" % Test
       ),
+      // jade.proto で書いた、対話の相手です
+      Test / unmanagedSources ++= Seq("JadeDuetAgent", "JadeResponders").map(
+        name => {
+          baseDirectory.value / "jade/it/src/test/scala/io/github/kijuky/jade/dialogue" / s"$name.scala"
+        }
+      ),
       // JADE は JVM ごとの状態を持つので、スイートごとに別の JVM で動かす。同時に動かす数は、下の concurrentRestrictions
       Test / fork := true,
       Test / testForkedParallel := false,
