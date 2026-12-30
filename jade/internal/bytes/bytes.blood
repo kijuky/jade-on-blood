@@ -1,4 +1,4 @@
-/// Javaの`DataOutputStream`の形のバイト列を組み立て、読み取る部品。LEAPとJavaの直列化の両方で使う。
+/// Javaの`DataOutputStream`の形のバイト列を組み立て、読み取る部品。LEAPとJavaのシリアライズの両方で使う。
 ///
 /// 文字列はJavaの`DataOutputStream.writeUTF`の形で、長さ2バイトのあとに修正UTF-8が続く。
 /// 修正UTF-8は、U+0000を2バイトで、U+10000以上をサロゲートごとに3バイトで書く。

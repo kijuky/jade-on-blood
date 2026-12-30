@@ -1,9 +1,9 @@
-/// 代表、控え、空き、の決まり。
+/// リーダー、レプリカ、空き、の決まり。
 ///
-/// 番号の小さい代表の言うことは、いつも断る。代表は、控えが受け取ったと答えるまで、状態を変えたことにしない。
-/// だから、控えが代表になったあとは、前の代表が何をしても、状態は2つに分かれない。どちらも時計に頼らない。
+/// 番号の小さいリーダーの言うことは、いつも断る。リーダーは、レプリカが受け取ったと答えるまで、状態を変えたことにしない。
+/// だから、レプリカがリーダーになったあとは、前のリーダーが何をしても、状態は2つに分かれない。どちらも時計に頼らない。
 ///
-/// 控えが1つなら、受け取った控えは、ひとりで代わりを務めてよい。2つ以上なら、代表も控えの代わりも、自分を入れて
+/// レプリカが1つなら、受け取ったレプリカは、ひとりで代わりを務めてよい。2つ以上なら、リーダーもレプリカの代わりも、自分を入れて
 /// 半分より多くの同意で決める。どちらの場合も、確かに受け取った者が、必ず次を決める側にいる。
 namespace jade.replica
 
@@ -11,19 +11,19 @@ namespace jade.replica
 struct Place {
     role: Role = .Blank
     epoch: u64 = 0
-    /// 控えなら、預かっている写し。代表なら、控えに預けるもの。
+    /// レプリカなら、預かっている写し。リーダーなら、レプリカに預けるもの。
     held: Option<Held> = .None
     /// `held`を受け取った、または書いた時刻。
     held_at: u64 = 0
-    /// 控えのとき、代表から最後に聞いた時刻。
+    /// レプリカのとき、リーダーから最後に聞いた時刻。
     heard_at: u64 = 0
     over: bool = false
     /// 便りがないのを待つ長さ。
     patience: u64 = 0
-    /// 代表のとき、控えの受け取りを要るとするか。控えから代表になった直後だけは、相手がいないので要らない。
-    /// 控えが2つ以上なら、いつも要る。
+    /// リーダーのとき、レプリカの受け取りを要るとするか。レプリカからリーダーになった直後だけは、相手がいないので要らない。
+    /// レプリカが2つ以上なら、いつも要る。
     paired: bool = false
-    /// 代表のとき、写しを丸ごと作り直して預けるか。
+    /// リーダーのとき、写しを丸ごと作り直して預けるか。
     wanted: bool = false
     /// `held`の1つ前から`held`までの出来事。
     entry: Option<Entry> = .None
@@ -43,7 +43,7 @@ fn Place.answer(mut p: Place, ask: Ask, now: u64) -> Answer {
         .Beat { epoch } | .Add { epoch, .. } | .Sent { epoch, .. } | .Admit { epoch } | .Over { epoch } => epoch,
     }
     if epoch < p.epoch || (epoch == p.epoch && p.role == .Leading) { return .Stale { epoch: p.epoch } }
-    // 自分より新しい代表がいれば、代表を降りる。
+    // 自分より新しいリーダーがいれば、リーダーを降りる。
     if epoch > p.epoch { p.fall(epoch, now) }
     p.heard_at = now
     match ask {
@@ -86,10 +86,10 @@ priv fn Place.store(mut p: Place, h: Held, now: u64) {
     if p.role == .Blank { p.role = if p.votes() { .Learning } else { .Standby } }
 }
 
-/// 代表を降りる。または、新しい番号に従う。
+/// リーダーを降りる。または、新しい番号に従う。
 ///
-/// 控えが1つのときは、代わった控えがひとりで進んでいるかもしれないので、写しは捨てる。2つ以上のときは、写しがまだ
-/// いちばん新しいかもしれないので、控えとして持ち続ける。
+/// レプリカが1つのときは、代わったレプリカがひとりで進んでいるかもしれないので、写しは捨てる。2つ以上のときは、写しがまだ
+/// いちばん新しいかもしれないので、レプリカとして持ち続ける。
 fn Place.fall(mut p: Place, epoch: u64, now: u64) {
     if epoch > p.epoch { p.epoch = epoch }
     if p.votes() && p.held is .Some(_) {
@@ -101,7 +101,7 @@ fn Place.fall(mut p: Place, epoch: u64, now: u64) {
     p.held = .None
 }
 
-/// 代表になる。`paired`は、相手が生きていることを、ついさっき確かめたか。
+/// リーダーになる。`paired`は、相手が生きていることを、ついさっき確かめたか。
 fn Place.lead(mut p: Place, epoch: u64, paired: bool) {
     p.role = .Leading
     p.epoch = epoch
@@ -113,12 +113,12 @@ fn Place.lead(mut p: Place, epoch: u64, paired: bool) {
 
 fn Place.leads(p: Place, epoch: u64) -> bool { p.role == .Leading && p.epoch == epoch }
 
-/// 代表に選ぶか。1つの番号では、1人しか選ばない。自分より古いことしか知らない者は選ばない。
+/// リーダーに選ぶか。1つの番号では、1人しか選ばない。自分より古いことしか知らない者は選ばない。
 priv fn Place.vote(mut p: Place, epoch: u64, have: Have, trial: bool, now: u64) -> Answer {
     let against = Answer.Against { epoch: p.epoch }
     let .Some(mine) = p.held else { return against }
     if p.role is .Blank | .Learning || epoch <= p.epoch || !have.reaches(mine.have()) { return against }
-    // 代表の便りが届いているうちは、替えない。
+    // リーダーの便りが届いているうちは、替えない。
     if trial { return if p.role == .Standby && p.is_silent(now) { .For } else { against } }
     p.fall(epoch, now)
     .For

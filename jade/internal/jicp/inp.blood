@@ -14,7 +14,7 @@ fn run_inp(l: Link) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.
     // 終わりかけのBackEndが終われなくなる。
     while !l.orders.is_closed() {
         if l.resting() || l.waiting() { let _ = l.refresh.recv() catch { std.sync.ChannelClosed {} => return } }
-        // ここまでの知らせは、これからのつなぎ直しで満たされる。
+        // ここまでの通知は、これからのつなぎ直しで満たされる。
         while l.refresh.try_recv() is .Ok(_) { continue }
         try {
             let (fd, rest) = l.join_back_end(INP)?

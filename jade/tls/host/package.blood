@@ -1,6 +1,6 @@
-/// `jade.tls.host`: TLSで待ち受ける側の約束。
+/// `jade.tls.host`: TLSで待ち受ける側のインターフェース。
 ///
-/// `tls`の約束には、つなぐ側しかない。[[jade.tls.Https]]の求めるものを、[[jade.tls.mutual]]が備える。
+/// `tls`のサービスには、つなぐ側しかない。[[jade.tls.Https]]の求めるものを、[[jade.tls.mutual]]が備える。
 Package {
     name: "jade.tls.host"
     caps: [.Fs]

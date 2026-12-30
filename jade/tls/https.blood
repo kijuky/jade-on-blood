@@ -1,9 +1,9 @@
 /// ほかのプラットフォームとの口だけを、TLSで包む（HTTPS）。
 ///
-/// JADEの側は、HTTPのMTPの住所を`https://`で始め、鍵を`-jade_mtp_http_https_keyStoreFile`などで渡す。
+/// JADEの側は、HTTPのMTPのアドレスを`https://`で始め、鍵を`-jade_mtp_http_https_keyStoreFile`などで渡す。
 namespace jade.tls
 
-/// コンテナーどうしの接続は、[[jade.wire.Tcp]]と同じ平文にする。`https`の住所へは、`trusted`の証明書と、住所に書かれた名前で、
+/// コンテナーどうしの接続は、[[jade.wire.Tcp]]と同じ平文にする。`https`のアドレスへは、`trusted`の証明書と、アドレスに書かれた名前で、
 /// 相手を確かめてからつなぐ。`https`で待ち受けるには、[[jade.tls.host.Host]]が要る。
 pub layer Https(move trusted: tls.TrustStore): jade.wire.Wire needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, tls.Tls, jade.tls.host.Host } {
     let sessions: Mutex<Vec<Session>> = no_sessions()

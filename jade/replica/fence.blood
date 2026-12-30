@@ -1,9 +1,9 @@
-/// 代表でなくなったプロセスを、JADEへつながせない柵。
+/// リーダーでなくなったプロセスを、JADEへつながせない柵。
 namespace jade.replica
 
-/// つなぐ直前に、まだ代表かを相手に確かめる。
+/// つなぐ直前に、まだリーダーかを相手に確かめる。
 ///
-/// BackEndは、あとからつないだほうを選んで、前の接続を切る。前の代表がつなぎ直すと、今の代表の接続が切れるので、
+/// BackEndは、あとからつないだほうを選んで、前の接続を切る。前のリーダーがつなぎ直すと、今のリーダーの接続が切れるので、
 /// 確かめられない間はつながない。
 layer Fence(move node: Node): jade.wire.Wire needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let n: Node = keep_node(move node)
@@ -20,7 +20,7 @@ layer Fence(move node: Node): jade.wire.Wire needs { jade.wire.Wire, std.sys.Net
 
 priv fn keep_node(move n: Node) -> Node { n }
 
-/// 代表のままか。降りていたら、または相手に確かめられなければ失敗する。
+/// リーダーのままか。降りていたら、または相手に確かめられなければ失敗する。
 priv fn Node.confirm(n: Node) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.wire.Broken } {
     let (role, epoch) = n.see { mut p => (p.role, p.epoch) }
     if role != .Leading { fail jade.wire.Broken { what: "no longer the leader" } }

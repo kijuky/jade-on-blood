@@ -10,7 +10,7 @@ class MutualTlsSuite extends FunSuite with TlsTests {
 
   override protected def visitor: Option[KeyStore] = Some(me)
 
-  /** `shown` を見せてつなぎ、見本が `reason` を出して終わることを確かめます。 */
+  /** `shown` を見せてつなぎ、サンプルが `reason` を出して終わることを確かめます。 */
   private def assertRefused(
       shown: Seq[String],
       reason: String,

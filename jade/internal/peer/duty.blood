@@ -1,4 +1,4 @@
-/// ほかのコンテナーからの、サービスへの命令に応える。
+/// ほかのコンテナーからの、サービスへのコマンドに応える。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.management.AgentManagementSlice, jade.core.messaging.MessagingSlice,
 /// TopicManagementSlice).
@@ -10,7 +10,7 @@ namespace jade.internal.peer
 const ACTIVE: u32 = 2
 const SUSPENDED: u32 = 4
 
-/// `seat`は、命令を受けた、分割コンテナーの代わりの番号。自分のコンテナーなら0。
+/// `seat`は、コマンドを受けた、分割コンテナーの代わりの番号。自分のコンテナーなら0。
 fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.service {
         s if s == MANAGEMENT => m.manage_agent(o, seat)?,
@@ -113,7 +113,7 @@ priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wir
             }
             .Null
         },
-        // 別名の知らせ。居場所はメインコンテナーに尋ねるので、覚えなくてよい。
+        // 別名の通知。居場所はメインコンテナーに尋ねるので、覚えなくてよい。
         "10" | "11" | "12" | "13" => .Null,
         _ => unable(o)?,
     }

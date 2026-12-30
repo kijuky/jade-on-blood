@@ -27,7 +27,7 @@ fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jad
             .Some(.Flag(moved))
         },
         "8" => .Some(m.house(name, place)?),
-        // JARで配ったクラスの置き場所の知らせ。
+        // JARで配ったクラスの置き場所の通知。
         "9" | "10" => .Some(.Null),
         _ => .None,
     }

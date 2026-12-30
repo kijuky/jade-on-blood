@@ -24,7 +24,7 @@ class Doors(desk: JadeDesk, container: String) {
     )
   }
 
-  /** 開いた口の住所か、断られたわけです。`address` を省くと、相手に任せます。 */
+  /** 開いた口のアドレスか、断られたわけです。`address` を省くと、相手に任せます。 */
   def open(
       address: Option[String],
       className: String = Http

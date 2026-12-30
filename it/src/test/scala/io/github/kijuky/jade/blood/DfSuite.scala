@@ -7,7 +7,7 @@ import scala.util.Using
 /** Blood で書いたエージェントが、本物の JADE の DF を使います。 */
 class DfSuite extends DfTests(JadePlatform(), Joining.Split) {
 
-  test("接続が切れている間の知らせも、つなぎ直して届く") {
+  test("接続が切れている間の通知も、つなぎ直して届く") {
     Using.resource(JadePlatform())(platform => {
       Using.resource(Relay(platform.port))(relay => {
         Using.resource(Program.probe(relay.port, "buyer"))(_ => {
@@ -89,7 +89,7 @@ abstract class DfTests(start: => JadeDesk, joining: Joining) extends FunSuite {
     })
   }
 
-  test("購読すると、合うものの登録、変更、取り消しの知らせが届く") {
+  test("購読すると、合うものの登録、変更、取り消しの通知が届く") {
     Using.resource(start)(platform => {
       Using.resource(joining.probe(platform.port, "seller"))(_ => {
         Using.resource(joining.probe(platform.port, "buyer"))(_ => {

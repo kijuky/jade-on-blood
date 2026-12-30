@@ -20,7 +20,7 @@ final case class Outside(
       s"jade.mtp.http.MessageTransportProtocol($address)"
     ) ++ keys.fold(Nil)(_.door)
 
-  /** このプラットフォームの `name` の、住所付きの ID です。 */
+  /** このプラットフォームの `name` の、アドレス付きの ID です。 */
   def agent(name: String): AID = {
     val id = AID(s"$name@$platform", AID.ISGUID)
     id.addAddresses(address)

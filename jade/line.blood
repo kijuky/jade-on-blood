@@ -26,7 +26,7 @@ fn Line.close(move l: Line) {
 
 fn Line.is_full(l: Line) -> bool { l.full.len() > 0 }
 
-/// メインコンテナーか、その予備か。
+/// メインコンテナーか、そのバックアップか。
 fn Line.is_office(l: Line) -> bool { l.is_full() && l.full[0].is_office() }
 
 fn Line.stop(l: Line) { if l.is_full() { l.full[0].stop() } else { l.split[0].stop() } }
@@ -51,20 +51,20 @@ fn Line.run(l: Line) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std
 ///
 /// `secure`でなければ、暗号化はしない。だれがつないできたかも確かめないので、信用できるネットワークだけで待ち受けること。
 pub struct Http {
-    /// 待ち受ける住所。ポートに0は使えない。JADEの既定のポートは7778。
+    /// 待ち受けるアドレス。ポートに0は使えない。JADEの既定のポートは7778。
     pub listen: std.sys.SocketAddr
-    /// ほかのプラットフォームから届く、この端末の名前か住所。省くと`listen`の住所。
+    /// ほかのプラットフォームから届く、この端末の名前かアドレス。省くと`listen`のアドレス。
     pub host: str = ""
     /// 受け取る1通の長さの上限。超えたら断る。
     pub max_bytes: u64 = 10_485_760
-    /// TLSで包むか（HTTPS）。[[jade.wire.Wire]]に、証明書を持つ層（`jade.tls.mutual.Https`）を使うこと。
+    /// TLSで包むか（HTTPS）。[[jade.wire.Wire]]に、証明書を持つレイヤー（`jade.tls.mutual.Https`）を使うこと。
     pub secure: bool = false
 }
 
 /// ほかのプラットフォームとの、IIOPの口（MTP）。JADEの`jade.mtp.iiop.MessageTransportProtocol`とやり取りできる。
 ///
-/// 住所は`IOR:`の長い文字列で、`listen`と`host`から決まる。相手には`corbaloc::ホスト:ポート/jade-on-blood`とも書ける。
-/// エージェントの名前と住所には、ISO-8859-1の文字だけが使える。暗号化はしないことも、[[Http]]と同じ。
+/// アドレスは`IOR:`の長い文字列で、`listen`と`host`から決まる。相手には`corbaloc::ホスト:ポート/jade-on-blood`とも書ける。
+/// エージェントの名前とアドレスには、ISO-8859-1の文字だけが使える。暗号化はしないことも、[[Http]]と同じ。
 pub struct Iiop {
     pub listen: std.sys.SocketAddr
     pub host: str = ""
@@ -78,21 +78,21 @@ fn gates(http: Option<Http>, iiop: Option<Iiop>) -> Vec<jade.internal.peer.Gate>
     out
 }
 
-/// 省かれていれば、待ち受ける住所。
+/// 省かれていれば、待ち受けるアドレス。
 fn host_of(host: str, listen: std.sys.SocketAddr) -> str { if host.len() > 0 { host.clone() } else { "${listen.ip()}" } }
 
 /// 通常のコンテナーの、待ち受ける口。
 pub struct Door {
-    /// 待ち受ける住所。ポートに0は使えない。ほかのコンテナーに教えるため。
+    /// 待ち受けるアドレス。ポートに0は使えない。ほかのコンテナーに教えるため。
     pub listen: std.sys.SocketAddr
-    /// ほかのコンテナーから届く、この端末の名前か住所。省くと`listen`の住所。
+    /// ほかのコンテナーから届く、この端末の名前かアドレス。省くと`listen`のアドレス。
     pub host: str = ""
     /// コンテナーの名前。省くか、もう使われていると、メインコンテナーが決める。
     pub name: str = ""
     /// ほかのプラットフォームとの口。省くと、口のあるコンテナーに任せる。
     pub http: Option<Http> = .None
     pub iiop: Option<Iiop> = .None
-    /// ほかのコンテナーへの命令を、縮むなら圧縮する。JADEは圧縮を読めないので、参加するコンテナーがどれも、この
+    /// ほかのコンテナーへのコマンドを、縮むなら圧縮する。JADEは圧縮を読めないので、参加するコンテナーがどれも、この
     /// パッケージのものであること。圧縮されて届いたものは、設定によらず読む。
     pub compress: bool = false
 }
@@ -100,7 +100,7 @@ pub struct Door {
 /// 通常のコンテナーを作る。BackEndを挟まず、ほかのコンテナーと直接やり取りする。
 ///
 /// メインコンテナーとほかのコンテナーのすべてから、`at`に届くこと。だれがつないできたかは確かめないので、信用できる
-/// ネットワークだけで待ち受けること。[[Config]]の`addr`と`others`は、メインコンテナーと、その予備にする。
+/// ネットワークだけで待ち受けること。[[Config]]の`addr`と`others`は、メインコンテナーと、そのバックアップにする。
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
     let host = host_of(at.host, at.listen)

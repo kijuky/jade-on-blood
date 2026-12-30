@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets
 import scala.io.Source
 import scala.util.Using
 
-/** JADE を通さずに HTTP の MTP へ送る、封筒とメッセージです。JADE からは送れない形を試すためのものです。 */
+/** JADE を通さずに HTTP の MTP へ送る、エンベロープとメッセージです。JADE からは送れない形を試すためのものです。 */
 final case class Letter(envelope: String, payload: String) {
 
   /** `to` へ送り、応答の番号を返します。JADE の応答は本文の長さを言わないので、`HttpClient` では終わりまで読めません。 */

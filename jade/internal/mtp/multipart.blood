@@ -1,4 +1,4 @@
-/// 封筒とメッセージの、2つの部分に分かれた本文（`multipart/mixed`）。
+/// エンベロープとメッセージの、2つの部分に分かれた本文（`multipart/mixed`）。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.http.HTTPIO).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -26,7 +26,7 @@ pub fn join_parts(boundary: str, envelope: str, payload: Vec<u8>) -> std.bytes.B
     out
 }
 
-/// 封筒とメッセージ。
+/// エンベロープとメッセージ。
 pub fn split_parts(boundary: str, body: [u8]) -> (Vec<u8>, Vec<u8>) fails { jade.acl.Bad } {
     let mark = std.bytes.of_str("\r\n--$boundary")
     let first = if std.bytes.starts_with(body, mark.view_of()[2..]) { mark.len() - 2 } else { after(body, 0, mark)? }

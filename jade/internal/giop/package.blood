@@ -1,6 +1,6 @@
 /// `jade.internal.giop`: ほかのプラットフォームとやり取りする、IIOPのMTPの形。
 ///
-/// CORBAのGIOP 1.0の要求と応答、オブジェクトの住所（IOR、corbaloc）、FIPAの封筒を、バイト列との間で読み書きする。
+/// CORBAのGIOP 1.0の要求と応答、オブジェクトのアドレス（IOR、corbaloc）、FIPAのエンベロープを、バイト列との間で読み書きする。
 /// 通信はしない。
 Package {
     name: "jade.internal.giop"

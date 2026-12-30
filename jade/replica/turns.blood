@@ -3,7 +3,7 @@ namespace jade.replica
 
 /// 次にすること。
 enum Duty {
-    /// 代表になって、`held`の続きをする。
+    /// リーダーになって、`held`の続きをする。
     Lead(Held),
     /// 相手が役目を終えた。
     Over(Held),
@@ -14,7 +14,7 @@ const TICK_MS: u64 = 50
 
 fn pause(ms: u64) -> bool needs { std.tasks.Tasks } { (try std.tasks.sleep(std.time.millis(ms.to_i64()))) is .Ok(_) }
 
-/// 控えと代表を行き来しながら、エージェントが終わるまで動かし、最後の状態を返す。
+/// レプリカとリーダーを行き来しながら、エージェントが終わるまで動かし、最後の状態を返す。
 fn Node.serve(n: Node, settings: jade.internal.jicp.Settings, start: Vec<u8>, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Vec<u8> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     loop {
         let duty = n.await_duty(start)
@@ -46,7 +46,7 @@ priv fn Node.await_duty(n: Node, start: Vec<u8>) -> Duty needs { std.sys.Net, st
 
 priv fn Node.is_blank(n: Node) -> bool { n.see { mut p => p.role == .Blank } }
 
-/// だれも状態を持っていなければ、始めの状態で代表になる。1人でも答えないうちは、持っているかもしれないので待つ。
+/// だれも状態を持っていなければ、始めの状態でリーダーになる。1人でも答えないうちは、持っているかもしれないので待つ。
 priv fn Node.found(n: Node, start: Vec<u8>) -> Option<Held> needs { std.sys.Net, std.sys.Random, std.tasks.Tasks, std.Log } {
     let answers = n.canvass(.Status, n.pair.beat_ms)
     if answers.len() < n.mates() { return .None }
@@ -68,7 +68,7 @@ fn unborn(epoch: u64, start: Vec<u8>) -> Held {
     Held { epoch, seq: 0, core: Core { state: start.clone() }, seat }
 }
 
-/// 相手が役目を終えていたら、一緒に終わる。控えが1つで、便りが途絶えていたら、代表になる。
+/// 相手が役目を終えていたら、一緒に終わる。レプリカが1つで、便りが途絶えていたら、リーダーになる。
 fn Place.promote(mut p: Place, now: u64, asleep: bool) -> Option<Duty> {
     if p.role is .Blank | .Leading { return .None }
     let .Some(h) = p.held else { return .None }
@@ -81,12 +81,12 @@ fn Place.promote(mut p: Place, now: u64, asleep: bool) -> Option<Duty> {
     .Some(.Lead(held))
 }
 
-/// 控えが2つ以上のとき、代表に立ってみるか。
+/// レプリカが2つ以上のとき、リーダーに立ってみるか。
 fn Place.may_stand(p: Place, now: u64) -> bool { p.votes() && p.role == .Standby && p.is_silent(now) }
 
-/// ほかの控えに選んでもらって、代表になる。
+/// ほかのレプリカに選んでもらって、リーダーになる。
 ///
-/// 先に選ぶかどうかだけを尋ねる。切り離されただけの控えが番号を進めて、動いている代表を降ろさないように。
+/// 先に選ぶかどうかだけを尋ねる。切り離されただけのレプリカが番号を進めて、動いているリーダーを降ろさないように。
 priv fn Node.campaign(n: Node) -> Option<Held> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } {
     let (have, epoch, needed) = n.see { mut p => (if p.held is .Some(h) { h.have() } else { Have { epoch: 0, seq: 0, sent: 0 } }, p.epoch, p.needed()) }
     let (willing, top) = n.count_votes(.Vote { epoch: epoch + 1, have, trial: true })
@@ -96,7 +96,7 @@ priv fn Node.campaign(n: Node) -> Option<Held> needs { std.sys.Net, std.sys.Cloc
         let (votes, _) = n.count_votes(.Vote { epoch: next, have, trial: false })
         if votes >= needed && n.see({ mut p => p.win(next) }) is .Some(held) { return .Some(held) }
     }
-    // 控えどうしが同時に立って票が割れたとき、次は重ならないように、待つ長さを変える。
+    // レプリカどうしが同時に立って票が割れたとき、次は重ならないように、待つ長さを変える。
     let wait = n.jitter()
     n.see { mut p => p.wait_again(std.sys.Clock.now(), wait) }
     .None

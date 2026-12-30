@@ -40,7 +40,7 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
 
   override protected def identify(front: Socket, back: Socket): Side = {
     val first = JICPPacket.readFrom(front.getInputStream)
-    // 通常のコンテナーは、1 つの命令ごとにつなぐ
+    // 通常のコンテナーは、1 つのコマンドごとにつなぐ
     if (first.getType == JICPProtocol.COMMAND_TYPE) record(Side.Out, first)
     send(first, back)
     if (

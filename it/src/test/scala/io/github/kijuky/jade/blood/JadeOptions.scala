@@ -46,7 +46,7 @@ object JadeOptions {
       s"${Files.createTempDirectory("jade")}/"
     ) ++ outside.fold(Seq("-nomtp"))(_.options)
 
-  /** `port` のメインコンテナーに参加する、通常のコンテナーの起動の引数です。`badge` は、`利用者名:パスワード` の形の、名乗る利用者です。 */
+  /** `port` のメインコンテナーに参加する、通常のコンテナーの起動の引数です。`badge` は、`ユーザー名:パスワード` の形の、名乗るユーザーです。 */
   def guest(port: Int, badge: Option[String] = None): Seq[String] =
     Seq("-container", "-host", "127.0.0.1", "-port", port.toString) ++
       Seq("-local-host", "127.0.0.1", "-services") ++

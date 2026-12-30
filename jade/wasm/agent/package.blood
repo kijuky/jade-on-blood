@@ -1,6 +1,6 @@
 /// `jade.wasm.agent`: エージェントをWebAssemblyのモジュールとして書くためのもの。
 ///
-/// できたモジュールは、`kijuky/jade`の`jade-wasm-common/PROTOCOL.md`（第1版）を守るホストなら、どこでも動く。
+/// できたモジュールは、`kijuky/jade`のwikiの「WASMエージェントの移動プロトコル」（第1版）に従うホストなら、どこでも動く。
 Package {
     name: "jade.wasm.agent"
     caps: []

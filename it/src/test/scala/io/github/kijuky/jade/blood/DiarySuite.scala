@@ -4,7 +4,7 @@ import munit.FunSuite
 
 import scala.concurrent.duration.*
 
-/** 控えのある日記のエージェント `blood` を相手にするテスト。 */
+/** レプリカのある日記のエージェント `blood` を相手にするテスト。 */
 trait DiarySuite extends FunSuite {
   override val munitTimeout: Duration = 150.seconds
 

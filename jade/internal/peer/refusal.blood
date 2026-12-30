@@ -10,7 +10,7 @@ namespace jade.internal.peer
 /// 同じ名前のエージェントがいるときの、JADEの例外のクラス。
 pub const NAME_CLASH: str = "jade.core.NameClashException"
 
-/// 命令の相手がいない、またはできない。
+/// コマンドの相手がいない、またはできない。
 fn not_found(what: str) -> Value fails { jade.acl.Bad } { exception([("jade.core.NotFoundException", 0x709f9291ef854647)], what)? }
 
 /// 同じ名前のエージェントがいる。JADEは、このクラスのときだけ、前からいるほうを残す。
@@ -72,7 +72,7 @@ fn accepted(x: Value) -> Value fails { Refused, jade.acl.Bad } {
     fail Refused { class, message }
 }
 
-/// エージェントを作る命令の、引数の並び（`Object[]`）。文字列でないものは、空文字列にする。
+/// エージェントを作るコマンドの、引数の並び（`Object[]`）。文字列でないものは、空文字列にする。
 fn arguments(x: Value) -> Vec<str> {
     // 自分のコンテナーに頼むときは、文字列のまま。
     if x is .Texts(xs) { return xs.clone() }

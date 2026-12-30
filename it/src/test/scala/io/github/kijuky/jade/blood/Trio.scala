@@ -2,7 +2,7 @@ package io.github.kijuky.jade.blood
 
 import scala.annotation.tailrec
 
-/** 代表 1 つと控え 2 つで動く、日記のエージェント `blood`。 */
+/** リーダー 1 つとレプリカ 2 つで動く、日記のエージェント `blood`。 */
 class Trio(platform: JadePlatform, environment: Map[String, String] = Map.empty)
     extends AutoCloseable {
   private val ports = Seq.fill(3)(JadePlatform.freePort())
@@ -36,7 +36,7 @@ class Trio(platform: JadePlatform, environment: Map[String, String] = Map.empty)
         poll(found, left - 1)
     }
 
-  /** `epoch` 以上の番号で代表になったものの位置です。いなければ待ちます。 */
+  /** `epoch` 以上の番号でリーダーになったものの位置です。いなければ待ちます。 */
   def leader(epoch: Int): Int =
     poll({
       val epochs =
@@ -56,7 +56,7 @@ class Trio(platform: JadePlatform, environment: Map[String, String] = Map.empty)
   /** `i` 番目を落とします。 */
   def crash(i: Int): Unit = members(i).crash()
 
-  /** `i` 番目を、状態を持たないまま動かし直し、控えになるまで待ちます。 */
+  /** `i` 番目を、状態を持たないまま動かし直し、レプリカになるまで待ちます。 */
   def restart(i: Int): Unit = {
     members = members.updated(i, start(i))
     members(i).await("now a standby")

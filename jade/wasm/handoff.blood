@@ -119,7 +119,7 @@ priv fn needs_out(needs: Vec<Need>) -> Vec<jade.internal.sl.Term> {
 
 // 読む --------------------------------------------------------------------------------------------
 
-/// 約束の形でなければ`.None`。
+/// プロトコルの形でなければ`.None`。
 fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
     if m.performative == .NotUnderstood { return .Some(.Refused { reason: UNSUPPORTED.clone() }) }
     let read: Option<jade.internal.sl.Term> = try jade.internal.sl.read(m.text())
@@ -127,7 +127,7 @@ fn read_handoff(m: jade.acl.Message) -> Option<Handoff> {
     let head = t.at(0).text().lower()
     let reason: Option<str> = if head == "reason" { .Some(t.at(1).text()) } else { .None }
     match m.performative {
-        // AMSが作るFAILUREは、内容が約束の形ではない。
+        // AMSが作るFAILUREは、内容がプロトコルの形ではない。
         .Failure => .Some(.Failed { reason: reason ?? UNREACHABLE.clone() }),
         .Refuse => .Some(.Refused { reason: reason ?? NOT_ALLOWED.clone() }),
         .Request => match head {

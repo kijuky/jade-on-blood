@@ -5,13 +5,13 @@ namespace jade.wire
 @derive(std.Eq, std.Show)
 pub struct Broken { pub what: str }
 
-/// 1本の接続。作った[[Wire]]の層が、[[Wire.close]]で閉じる。
+/// 1本の接続。作った[[Wire]]のレイヤーが、[[Wire.close]]で閉じる。
 pub struct Conn {
     priv fd: std.os.Fd
     priv key: u64
 }
 
-/// `key`は、層が接続ごとの状態を引くための番号。要らなければ0でよい。
+/// `key`は、レイヤーが接続ごとの状態を引くための番号。要らなければ0でよい。
 pub fn Conn.new(move fd: std.os.Fd, key: u64) -> Conn { Conn { fd: move fd, key } }
 
 pub fn Conn.fd(c: Conn) -> view std.os.Fd from { c } { c.fd }
@@ -32,7 +32,7 @@ pub shareable service Wire default Tcp {
     /// 届くまで待ち、読めた分を`buf`の後ろに足す。相手が閉じていたら0。
     fn recv(c: Conn, mut buf: std.bytes.Bytes) -> u64 fails { Broken }
     fn close(move c: Conn)
-    /// `addr`で待ち受ける。閉じるのは[[Wire.close]]。待ち受けのない層では失敗する。
+    /// `addr`で待ち受ける。閉じるのは[[Wire.close]]。待ち受けのないレイヤーでは失敗する。
     fn listen(_addr: std.sys.SocketAddr) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
     /// `door`への、次の接続を待つ。
     fn accept(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire cannot listen" } }
@@ -40,11 +40,11 @@ pub shareable service Wire default Tcp {
     fn connect_plain(addr: std.sys.SocketAddr, limit_ms: u64) -> Conn fails { Broken } { Wire.connect(addr, limit_ms)? }
     /// [[Wire.accept]]と同じで、平文の口のためのもの。
     fn accept_plain(door: Conn) -> Conn fails { Broken } { Wire.accept(door)? }
-    /// [[Wire.connect]]と同じで、TLSで包む。相手の証明書が`host`のものかも確かめる。TLSのない層では失敗する。
+    /// [[Wire.connect]]と同じで、TLSで包む。相手の証明書が`host`のものかも確かめる。TLSのないレイヤーでは失敗する。
     fn connect_private(_host: str, _addr: std.sys.SocketAddr, _limit_ms: u64) -> Conn fails { Broken } { fail Broken { what: "this wire has no TLS" } }
     /// [[Wire.accept]]と同じで、TLSで包む。
     fn accept_private(_door: Conn) -> Conn fails { Broken } { fail Broken { what: "this wire has no TLS" } }
-    /// `host`の住所。住所そのものも受け付ける。
+    /// `host`のアドレス。アドレスそのものも受け付ける。
     fn resolve(host: str) -> std.sys.IpAddr from {} fails { Broken } { literal(host)? }
 }
 

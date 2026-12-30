@@ -1,4 +1,4 @@
-/// [[jade.wasm.engine.Engine]]を、Wasmtimeで動かす層。
+/// [[jade.wasm.engine.Engine]]を、Wasmtimeで動かすレイヤー。
 namespace jade.wasm.wasmtime
 
 shareable extern service Shim {

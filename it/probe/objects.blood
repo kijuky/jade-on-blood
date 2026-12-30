@@ -1,7 +1,7 @@
 /// Javaのオブジェクトの受け答え。
 namespace probe
 
-/// 直列化されたオブジェクトを読み、書けるものは書き直して返す。書けないものは、読めた形を文字で返す。
+/// シリアライズされたオブジェクトを読み、書けるものは書き直して返す。書けないものは、読めた形を文字で返す。
 priv fn reply_object(data: [u8]) -> jade.acl.Content {
     try {
         let d = jade.java.read(data)?

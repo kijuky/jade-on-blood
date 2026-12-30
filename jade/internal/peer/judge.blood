@@ -1,11 +1,11 @@
-/// AMSへの頼みを、頼んだ利用者がしてよいか。
+/// AMSへの頼みを、頼んだユーザーがしてよいか。
 ///
 /// Written with reference to JADE-S 3.10 (jade.core.security.permission.PermissionFilter).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 頼んだ利用者。権限を確かめないか、分からなければ空。
+/// 頼んだユーザー。権限を確かめないか、分からなければ空。
 pub fn Member.requester(m: Member, from: Option<jade.acl.Aid>) -> str {
     if !m.has_realm() { return "" }
     if from is .Some(f) && m.is_ours(f.name) { m.owner_of(f.local_name()) } else { "" }

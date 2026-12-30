@@ -1,8 +1,8 @@
 package io.github.kijuky.jade.blood
 
-/** 代表と控えの 2 つのプロセスで動く、日記のエージェント `blood`。
+/** リーダーとレプリカの 2 つのプロセスで動く、日記のエージェント `blood`。
   *
-  * 代表は `main` の口から、控えは JADE に直につなぎます。`toStandby` は、代表から控えへの口です。
+  * リーダーは `main` の口から、レプリカは JADE に直につなぎます。`toStandby` は、リーダーからレプリカへの口です。
   *
   * `environment` は、両方に渡す環境変数です。
   */
@@ -30,11 +30,11 @@ class Twins(
       environment ++ more + ("JADE_TWIN" -> ports)
     )
 
-  /** 状態を持たない控えを、もう 1 度動かします。 */
+  /** 状態を持たないレプリカを、もう 1 度動かします。 */
   def startStandby(more: Map[String, String] = Map.empty): Program =
     start(platform.port, s"$standbyPort $leaderPort", more)
 
-  /** 落とした代表を、状態を持たないまま、もう 1 度動かします。 */
+  /** 落としたリーダーを、状態を持たないまま、もう 1 度動かします。 */
   def restartLeader(): Program =
     start(platform.port, s"$leaderPort ${toStandby.port} first")
 

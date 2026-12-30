@@ -87,7 +87,7 @@ class MainSuite extends FunSuite {
   test("居ない相手への送信は、AMS の名前の FAILURE で返る") {
     withMain((_, _, guest) => {
       guest.tell("nobody", "hi")
-      val answer = guest.next().getOrElse(fail("知らせがありません"))
+      val answer = guest.next().getOrElse(fail("通知がありません"))
       assertEquals(answer.getPerformative, ACLMessage.FAILURE)
       assertEquals(answer.getSender.getName, "ams@net")
     })

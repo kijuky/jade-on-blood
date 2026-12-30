@@ -1,4 +1,4 @@
-/// 控えのあるエージェント。届いた語を日記に書き足し、何行目かを付けて返す。
+/// レプリカエージェント。届いた語を日記に書き足し、何行目かを付けて返す。
 ///
 ///     list                これまでの行を、`,`で区切って返す
 ///     twice WORD          返事を2つに分ける
@@ -7,7 +7,7 @@
 ///     self WORD           WORDを自分に送る。自分から届いた語は、書き足すだけ
 ///     topic NAME          トピックに入る
 ///     register KIND       DFに登録する
-///     watch KIND          DFにKINDの知らせを頼む。知らせの名前は、書き足して知らせる
+///     watch KIND          DFにKINDの通知を頼む。通知の名前は、書き足して知らせる
 ///     pad N               状態をNバイト大きくする
 ///     stop                終わる
 ///
@@ -111,7 +111,7 @@ priv fn Diary.obey(mut d: Diary, m: jade.acl.Message) -> Vec<jade.replica.Want> 
     }
 }
 
-/// DFの返事か知らせ。載っている名前を書き足す。
+/// DFの返事か通知。載っている名前を書き足す。
 priv fn Diary.read_news(mut d: Diary, m: jade.acl.Message) -> Vec<jade.replica.Want> {
     if m.performative == .Agree { return [] }
     if m.conversation_id == Option.Some("register") { return d.note(if m.performative == .Inform { "registered" } else { m.text() }) }

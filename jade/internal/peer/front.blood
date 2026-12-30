@@ -39,14 +39,14 @@ linear struct Front {
     lost_at: Option<u64> = .None
     /// FrontEndが、生きていることを知らせてくる間隔。0なら知らせてこない。
     alive_ms: u64 = 60_000
-    /// 休む約束をして切ったまま。
+    /// 休むと伝えて切ったまま。
     resting: bool = false
     /// 次に送る番号。
     next: u8
-    /// 最後に受けた命令への返事と、まだ済んでいない命令の番号。
+    /// 最後に受けたコマンドへの返事と、まだ済んでいないコマンドの番号。
     last: Option<Reply> = .None
     serving: Option<u8> = .None
-    /// エージェントを知らせ直してもらっている間か。
+    /// エージェントを登録し直してもらっている間か。
     unsettled: bool
     /// その間の、まだ知らないエージェントのメッセージ。
     held: Vec<Post> = []
@@ -125,7 +125,7 @@ fn Front.take_inp(mut f: Front, move bell: std.sync.Sink<()>) -> u64 {
     f.inps
 }
 
-/// INPを手放す。待っている人には、あとで届くことを知らせ、続けて頼めないものは断る。
+/// INPを手放す。待っている人には、あとで届くことを通知、続けて頼めないものは断る。
 fn Front.drop_inp(mut f: Front) {
     while Vec.try_pop(mut f.bell) is .Some(old) { std.sync.Sink.release(move old) }
     f.inps += 1

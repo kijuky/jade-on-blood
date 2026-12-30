@@ -24,7 +24,7 @@ priv fn answer_all(c: jade.Container, name: str) needs { std.sys.Stdio } fails {
     loop {
         let m = me.receive()?
         if m.text() == "stop" { return }
-        // 失敗の知らせに返事をすると、行き来が終わらなくなる。
+        // 失敗の通知に返事をすると、行き来が終わらなくなる。
         if m.performative is .Failure | .NotUnderstood { continue }
         let reply = m.reply(.Inform)
         reply.content = .Text("echo:${m.text()}")

@@ -171,14 +171,14 @@ priv fn put_newcomer(mut out: std.bytes.Bytes, n: Node, host: str, owner: Option
     put_node(mut out, n)?
     jade.internal.bytes.put_bool(mut out, true)
     put_pair(mut out, n.name, host)?
-    // 親のコンテナーは、ない。続きは、利用者の名前、合言葉、役、持ち主、その証明。
+    // 親のコンテナーは、ない。続きは、ユーザーの名前、パスワード、役、持ち主、その証明。
     jade.internal.bytes.put_bool(mut out, false)
     let .Some(c) = owner else {
         for _i in 0..5 { jade.internal.bytes.put_bool(mut out, false) }
         return
     }
     put_text(mut out, c.user)?
-    // 予備に写すときは、合言葉を教えない。
+    // バックアップに写すときは、パスワードを教えない。
     if c.password == "" {
         for _i in 0..4 { jade.internal.bytes.put_bool(mut out, false) }
         return
@@ -202,7 +202,7 @@ priv fn put_order(mut out: std.bytes.Bytes, o: Order) fails { jade.acl.Bad } {
 priv fn put_parcel(mut out: std.bytes.Bytes, p: Parcel) fails { jade.acl.Bad } {
     put_bytes(mut out, p.payload)
     put_value(mut out, if p.envelope is .Some(e) { .Envelope(e.clone()) } else { .Null })?
-    // AMSからの失敗の知らせか、追うための番号。
+    // AMSからの失敗の通知か、追うための番号。
     for _i in 0..2 { jade.internal.bytes.put_bool(mut out, false) }
 }
 

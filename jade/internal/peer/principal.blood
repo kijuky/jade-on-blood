@@ -1,4 +1,4 @@
-/// JADE-Sの、利用者とその証明の、Javaの直列化の形。
+/// JADE-Sの、ユーザーとその証明の、Javaのシリアライズの形。
 ///
 /// Written with reference to JADE-S 3.10 (jade.security.impl.JADEPrincipalImpl, BasicCertificateImpl,
 /// jade.core.security.authentication.OwnershipCertificate).
@@ -8,7 +8,7 @@ namespace jade.internal.peer
 
 priv const PRINCIPAL_TYPE: str = "Ljade/security/JADEPrincipal;"
 
-/// 利用者`user`。
+/// ユーザー`user`。
 fn principal(user: str) -> Value fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()
     out.push_bytes(b"\xac\xed\x00\x05")
@@ -55,7 +55,7 @@ fn ownership(owned: str, owner: str) -> Value fails { jade.acl.Bad } {
     .Java(std.bytes.Bytes.into_vec(move out))
 }
 
-/// 利用者の名前。読めなければ空。
+/// ユーザーの名前。読めなければ空。
 fn principal_name(x: Value) -> str {
     match x {
         .Text(s) => s.clone(),

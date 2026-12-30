@@ -1,6 +1,6 @@
 /// GIOP 1.0の要求と応答。
 ///
-/// こちらの住所はIIOP 1.0を名乗るので、相手も1.0で話す。1.0には、分割も文字の種類の取り決めもない。
+/// こちらのアドレスはIIOP 1.0を名乗るので、相手も1.0で話す。1.0には、分割も文字の種類の取り決めもない。
 ///
 /// Written with reference to CORBA 2.3 (formal/98-12-01, 15.4 GIOP Message Formats).
 /// Copyright (C) 2026 kijuky.

@@ -1,4 +1,4 @@
-/// メインコンテナーが、予備に伝えること。
+/// メインコンテナーが、バックアップに伝えること。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationSlice, jade.core.PlatformManagerImpl).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -46,9 +46,9 @@ fn Member.rest(m: Member, s: State, name: str, on: bool) -> Notice { .Copy { nam
 
 fn Member.opening(m: Member, s: State, r: Route, on: bool) -> Notice { .Copy { name: if on { "10" } else { "11" }, params: [.Mtp(r.mtp.clone()), m.at(s, r.container)] } }
 
-/// 加わる予備に、これまでのコンテナーと、ほかの予備を教える。ほかの予備にも、加わることを教える。
+/// 加わるバックアップに、これまでのコンテナーと、ほかのバックアップを教える。ほかのバックアップにも、加わることを教える。
 fn Member.enroll(m: Member, r: Replica) needs { std.Log } {
-    // 起動し直した予備は、同じ住所で加わり直す。
+    // 起動し直したバックアップは、同じアドレスで加わり直す。
     m.strike(r.url)
     m.tell_ring { mut s =>
         let others = s.ring.behind.clone()
@@ -61,7 +61,7 @@ fn Member.enroll(m: Member, r: Replica) needs { std.Log } {
     std.Log.info("a backup at ${r.url} is joining")
 }
 
-/// 加わり終えた予備に、だれがどこにいるかを教える。ここから、変わるたびに伝わる。
+/// 加わり終えたバックアップに、だれがどこにいるかを教える。ここから、変わるたびに伝わる。
 fn Member.brief(m: Member, url: str) {
     m.tell_ring { mut s =>
         let .Some(at) = s.ring.place(url) else { return [] }

@@ -52,7 +52,7 @@ class RestartSuite extends FunSuite {
     })
   }
 
-  test("最初の住所につながらなければ、次の住所の JADE に登録する") {
+  test("最初のアドレスにつながらなければ、次のアドレスの JADE に登録する") {
     val dead = JadePlatform.freePort()
     val port = JadePlatform.freePort()
     Using.resource(startJade(port))(jade => {

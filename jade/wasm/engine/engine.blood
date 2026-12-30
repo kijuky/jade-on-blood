@@ -1,7 +1,7 @@
-/// WASMの実行環境。使う人が層として渡す。
+/// WASMのランタイム。使う人がレイヤーとして渡す。
 namespace jade.wasm.engine
 
-/// ホストがモジュールに渡す関数のうち、ホストに尋ねるもの。残りの`self`には、実行環境が[[Room]]の`own`で答える。
+/// ホストがモジュールに渡す関数のうち、ホストに尋ねるもの。残りの`self`には、ランタイムが[[Room]]の`own`で答える。
 @derive(Copy, std.Eq, std.Show)
 pub enum Import { Send, Move, Now, Quit, State, Log }
 
@@ -32,7 +32,7 @@ pub struct Broken { pub what: str }
 
 /// 1つの実体を、2つの仕事が同時に使うことはない。
 pub shareable service Engine {
-    /// 実体を作り始める。`Done`まで進めたら、呼び出せる。約束に無いものを取り込むモジュールは断る。
+    /// 実体を作り始める。`Done`まで進めたら、呼び出せる。プロトコルに無いものを取り込むモジュールは断る。
     fn open(code: [u8], room: Room) -> u64 fails { Broken }
     fn has_memory(id: u64) -> bool
     /// `i32`を`params`個取り、`results`個返す`name`を公開しているか。

@@ -59,7 +59,7 @@ abstract class EchoTests(joining: Joining) extends FunSuite {
         platform.tell("blood", "stop")
         assertEquals(echo.exitCode(), Some(0))
         platform.tell("blood", "anyone?")
-        val answer = platform.next().getOrElse(fail("知らせがありません"))
+        val answer = platform.next().getOrElse(fail("通知がありません"))
         assertEquals(answer.getPerformative, ACLMessage.FAILURE)
         assertEquals(answer.getSender.getLocalName, "ams")
       })

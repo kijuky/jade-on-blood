@@ -30,7 +30,7 @@ pub fn Member.residents(m: Member) -> Vec<Resident> {
 
 pub fn Member.resident(m: Member, name: str) -> Option<Resident> { m.see { mut s => s.registry.resident(name) } }
 
-/// ほかのプラットフォームへの口の、種類と住所。
+/// ほかのプラットフォームへの口の、種類とアドレス。
 pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
     m.see { mut s =>
         let out: Vec<(str, Vec<str>)> = []
@@ -39,7 +39,7 @@ pub fn Member.gates(m: Member) -> Vec<(str, Vec<str>)> {
     }
 }
 
-/// `container`のサービスに命令する。
+/// `container`のサービスにコマンドを送る。
 fn Member.command(m: Member, container: str, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if container == m.name() { return accepted(m.obey(o, 0)?)? }
     let .Some(node) = m.see({ mut s => s.registry.serving(o.service).find({ g => g.node.name == container }) }) else {
@@ -48,7 +48,7 @@ fn Member.command(m: Member, container: str, o: Order) -> Value needs { jade.wir
     m.order(node.node, o)?
 }
 
-/// `name`のいるコンテナーに命令する。
+/// `name`のいるコンテナーにコマンドを送る。
 priv fn Member.command_about(m: Member, name: str, service: str, verb: str, more: Vec<Value>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let .Some(x) = m.resident(name) else { fail Refused { class: "jade.core.NotFoundException", message: name.clone() } }
     let params: Vec<Value> = [.Id(m.aid(x.name))]
@@ -70,7 +70,7 @@ priv fn Member.await_change(m: Member, what: str, done: |mut Registry| -> bool) 
 /// JADE-Sのコンテナーか。
 priv fn Member.is_strict(m: Member, container: str) -> bool { m.see { mut s => if s.registry.guest(container) is .Some(g) { g.serves(PERMISSION) } else { false } } }
 
-/// `owner`は、頼んだ利用者。権限を確かめないなら、空。
+/// `owner`は、頼んだユーザー。権限を確かめないなら、空。
 pub fn Member.create(m: Member, container: str, name: str, class: str, args: Vec<str>, owner: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let actual = birth_name(name, container)
     if m.resident(actual) is .Some(_) { fail Refused { class: NAME_CLASH, message: actual } }
@@ -91,7 +91,7 @@ pub fn Member.set_suspended(m: Member, name: str, on: bool) needs { jade.wire.Wi
     m.command_about(name, MANAGEMENT, "3", [.Int(if on { SUSPENDED } else { ACTIVE })])?
 }
 
-/// `container`に、ほかのプラットフォームへの口を開けさせ、その住所を返す。
+/// `container`に、ほかのプラットフォームへの口を開けさせ、そのアドレスを返す。
 pub fn Member.open_mtp(m: Member, container: str, address: str, class: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let asked: Value = if address == "" { .Null } else { .Text(address.clone()) }
     let .Mtp(mtp) = m.command(container, Order { service: MESSAGING, name: "4", params: [asked, .Text(class.clone())] })? else { fail jade.acl.Bad { what: "no MTP" } }
@@ -100,7 +100,7 @@ pub fn Member.open_mtp(m: Member, container: str, address: str, class: str) -> s
 
 pub fn Member.close_mtp(m: Member, container: str, address: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } { let _ = m.command(container, Order { service: MESSAGING, name: "5", params: [.Text(address.clone())] })? }
 
-/// 監視の道具の頼みで、エージェントを見始めるか、やめる。`tool`と`targets`は、道具と、見られるエージェントの項目の名前。
+/// 監視ツールの頼みで、エージェントを見始めるか、やめる。`tool`と`targets`は、ツールと、見られるエージェントの項目の名前。
 pub fn Member.observe(m: Member, body: jade.internal.sl.Term, tool: str, targets: str, verb: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let who = jade.internal.sl.read_aid(body.field(tool))
     for t in body.field(targets).items() {

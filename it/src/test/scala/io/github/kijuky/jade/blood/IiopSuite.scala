@@ -55,7 +55,7 @@ class IiopSuite extends FunSuite {
         val answer = platform.next().getOrElse(fail("返事がありません"))
         assertEquals(answer.getContent, "heard:hi")
         assertEquals(answer.getSender.getName, "blood@net")
-        // 返事に付いてきた住所（IOR）へ
+        // 返事に付いてきたアドレス（IOR）へ
         val address = answer.getSender.getAddressesArray
         assert(address.exists(_.startsWith("IOR:")), address.toSeq)
         platform.tell(request(answer.getSender, "kanji"))
@@ -72,7 +72,7 @@ class IiopSuite extends FunSuite {
     withLead()(lead => {
       withJade(platform => {
         platform.tell(request(blood("nobody", ior(lead)), "hi"))
-        val answer = platform.next().getOrElse(fail("知らせがありません"))
+        val answer = platform.next().getOrElse(fail("通知がありません"))
         assertEquals(answer.getPerformative, ACLMessage.FAILURE)
         assertEquals(answer.getSender.getName, "ams@net")
       })

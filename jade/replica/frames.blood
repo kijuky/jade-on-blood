@@ -4,10 +4,10 @@
 /// 並びには項目の名前が入らないので、形を変えたら`VERSION`を上げる。
 namespace jade.replica
 
-/// 控えが持つ、代表の続きを始めるのに要るもの。
+/// レプリカが持つ、リーダーの続きを始めるのに要るもの。
 @derive(std.Eq, bind.Pack)
 struct Held {
-    /// 代表が替わるたびに増える番号。
+    /// リーダーが替わるたびに増える番号。
     epoch: u64
     /// 状態が変わるたびに増える番号。
     seq: u64
@@ -40,7 +40,7 @@ fn Have.reaches(a: Have, b: Have) -> bool {
 
 @derive(std.Eq, std.Show, Copy, bind.Pack)
 enum Role {
-    /// 状態を持たない。起動したばかりか、代表を降りた。
+    /// 状態を持たない。起動したばかりか、リーダーを降りた。
     Blank,
     /// 写しは持ったが、起動し直す前に誰を選んだかを忘れているので、まだ選べない。
     Learning,
@@ -52,7 +52,7 @@ enum Role {
 enum Ask {
     /// 今の役を尋ねる。何も変えない。
     Status,
-    /// 代表が生きていることを知らせる。
+    /// リーダーが生きていることを知らせる。
     Beat { epoch: u64 },
     /// 写しを預ける。
     Keep(Held),
@@ -62,7 +62,7 @@ enum Ask {
     Sent { epoch: u64, seq: u64, sent: u64 },
     /// 選ぶ側に入ってよい。
     Admit { epoch: u64 },
-    /// `epoch`の代表に選んでほしい。`trial`なら、選ぶかどうかを尋ねるだけ。
+    /// `epoch`のリーダーに選んでほしい。`trial`なら、選ぶかどうかを尋ねるだけ。
     Vote { epoch: u64, have: Have, trial: bool },
     /// エージェントは役目を終えた。
     Over { epoch: u64 },
@@ -84,7 +84,7 @@ enum Answer {
     Stranger,
 }
 
-/// どのエージェントのことか。`size`は、代表と控えの数。
+/// どのエージェントのことか。`size`は、リーダーとレプリカの数。
 @derive(std.Eq, bind.Pack)
 struct Letter { name: str, kind: str, size: u64, ask: Ask }
 

@@ -1,4 +1,4 @@
-/// `jade.tls.mutual`: こちらの証明書も見せる、OpenSSLの[[tls.Tls]]の層。
+/// `jade.tls.mutual`: こちらの証明書も見せる、OpenSSLの[[tls.Tls]]のレイヤー。
 ///
 /// `tls`の実装は、どれも証明書を見せられない。見せるときだけ、こちらに差し替える。TLS 1.3だけを使う。
 /// OpenSSL 3の`libssl`と`libcrypto`と、その開発用のファイルが要る。

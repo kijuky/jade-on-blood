@@ -1,4 +1,4 @@
-/// メッセージの封筒と、そのXML（FIPA SC00085）。
+/// メッセージのエンベロープと、そのXML（FIPA SC00085）。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.FIPAAgentManagement.Envelope, jade.mtp.http.XMLCodec).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -17,7 +17,7 @@ pub struct Envelope {
     pub date: u64
 }
 
-/// 封筒のXML。`receiver`は、実際に届ける相手。
+/// エンベロープのXML。`receiver`は、実際に届ける相手。
 pub fn Envelope.write(e: Envelope, receiver: jade.acl.Aid) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><envelope><params index=\"1\">"
     for a in e.to { put_party(mut out, "to", a) }
@@ -39,7 +39,7 @@ priv fn put_party(mut out: str, tag: str, a: jade.acl.Aid) {
     out.push("</addresses></agent-identifier></$tag>")
 }
 
-/// JADEは封筒を1バイトずつ1文字として読むので、ASCIIのほかの文字は番号で書く。
+/// JADEはエンベロープを1バイトずつ1文字として読むので、ASCIIのほかの文字は番号で書く。
 priv fn put_text(mut out: str, tag: str, x: str) {
     let safe = std.bytes.Bytes.new()
     xml.escape_text(mut safe, x)

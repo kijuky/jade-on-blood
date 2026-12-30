@@ -1,4 +1,4 @@
-/// CORBAのオブジェクトの住所。
+/// CORBAのオブジェクトのアドレス。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.iiop.IIOPAddress) and CORBA 2.3 (13.6 IOR, 15.7 IIOP).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -44,7 +44,7 @@ priv fn read_ior(hex: str) -> Address fails { jade.acl.Bad } {
     fail jade.acl.Bad { what: "no IIOP profile in the IOR" }
 }
 
-/// `[版@]ホスト[:ポート][,ほかの住所]/鍵`。
+/// `[版@]ホスト[:ポート][,ほかのアドレス]/鍵`。
 priv fn read_url(rest: str, whole: str) -> Address fails { jade.acl.Bad } {
     let slash = std.text.find(rest, "/") catch { std.NotFound {} => fail jade.acl.Bad { what: "no object key: $whole" } }
     let places = rest[..slash].clone()

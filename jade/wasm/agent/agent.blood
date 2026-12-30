@@ -31,7 +31,7 @@ pub enum Event {
     Started { arguments: str },
     /// 移動してきた。名前は、移動先のものに変わっている。
     Arrived,
-    /// 移動できず、元の場所で続ける。`reason`は約束の語で、`timeout`や`not-allowed`など。
+    /// 移動できず、元の場所で続ける。`reason`はプロトコルの語で、`timeout`や`not-allowed`など。
     Stayed { reason: str },
     Message(jade.acl.Message),
     /// 前の`step`で頼んだことを、ホストが断った。
@@ -40,7 +40,7 @@ pub enum Event {
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Declined {
-    /// 書いた形が、約束に合わない。
+    /// 書いた形が、プロトコルに合わない。
     Unreadable,
     /// 権限がない。
     Forbidden,

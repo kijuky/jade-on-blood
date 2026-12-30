@@ -4,7 +4,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** TLS の見本を、TLS で待ち受ける本物の JADE につなぐ、証明書を見せるかどうかによらないテスト。 */
+/** TLS のサンプルを、TLS で待ち受ける本物の JADE につなぐ、証明書を見せるかどうかによらないテスト。 */
 trait TlsTests extends ReconnectTests { this: FunSuite =>
   protected val host: String = "jade.test"
 
@@ -36,7 +36,7 @@ trait TlsTests extends ReconnectTests { this: FunSuite =>
       name +: trusted.certificate.toString +: shown*
     )
 
-  /** 証明書とその鍵の、見本への引数です。 */
+  /** 証明書とその鍵の、サンプルへの引数です。 */
   protected def shownBy(
       certificate: Option[KeyStore],
       key: Option[KeyStore]

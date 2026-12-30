@@ -1,18 +1,18 @@
-/// メインコンテナーと、その予備の並び。変わったことを、起きた順に予備へ伝える。
+/// メインコンテナーと、そのバックアップの並び。変わったことを、起きた順にバックアップへ伝える。
 ///
-/// 並びの先頭（0番）がメインコンテナーで、加わった順に続く。先頭がいなくなると、次の予備が代わる。
+/// 並びの先頭（0番）がメインコンテナーで、加わった順に続く。先頭がいなくなると、次のバックアップが代わる。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 予備が、1つの知らせに答えるまで待つ長さ。その間、メインコンテナーへのほかの頼みも待つ。
+/// バックアップが、1つの通知に答えるまで待つ長さ。その間、メインコンテナーへのほかの頼みも待つ。
 priv const RING_MS: u64 = 5000
-/// 覚えておく、連絡の取れなくなった予備の数。
+/// 覚えておく、連絡の取れなくなったバックアップの数。
 priv const STRAYS: u64 = 8
 
-/// 予備のメインコンテナー。
+/// バックアップのメインコンテナー。
 @derive(std.Eq)
 struct Replica {
     /// `jicp://ホスト:ポート`。
@@ -20,20 +20,20 @@ struct Replica {
     addr: std.sys.SocketAddr
     /// コンテナーとしての姿。加わる途中では`.None`。
     node: Option<Node> = .None
-    /// JADEの予備か。このパッケージの予備と違い、抜けても、自分では加わり直さない。
+    /// JADEのバックアップか。このパッケージのバックアップと違い、抜けても、自分では加わり直さない。
     chief: bool = false
 }
 
 struct Ring {
-    /// 自分の後ろの予備。
+    /// 自分の後ろのバックアップ。
     behind: Vec<Replica> = []
-    /// 自分が予備のとき、写しているメインコンテナー。
+    /// 自分がバックアップのとき、写しているメインコンテナー。
     leader: Option<Node> = .None
-    /// 自分が予備のとき、先に代わる予備。
+    /// 自分がバックアップのとき、先に代わるバックアップ。
     ahead: Vec<Node> = []
-    /// 予備として加わり終えたか。
+    /// バックアップとして加わり終えたか。
     joined: bool = false
-    /// 答えないので外した予備。知らないうちに代わりを務めていないかを、確かめ続ける。
+    /// 答えないので外したバックアップ。知らないうちに代わりを務めていないかを、確かめ続ける。
     strays: Vec<Node> = []
 }
 
@@ -47,18 +47,18 @@ fn Ring.lose(mut r: Ring, node: Node) {
     r.strays.push(node.clone())
 }
 
-/// 予備への知らせ。
+/// バックアップへの通知。
 @derive(std.Eq)
 enum Notice {
-    /// プラットフォームの管理への命令。
+    /// プラットフォームの管理へのコマンド。
     Manager { code: u32, params: Vec<Value> },
-    /// 名簿を写し合うサービスへの命令。加わり終えた予備にだけ送る。
+    /// 名簿を写し合うサービスへのコマンド。加わり終えたバックアップにだけ送る。
     Copy { name: str, params: Vec<Value> },
 }
 
 linear struct News { to: Vec<Replica>, notices: Vec<Notice>, done: std.sync.Sink<()> }
 
-/// `change`で覚えていることを変え、それを、自分の後ろの予備に伝え終えるまで待つ。
+/// `change`で覚えていることを変え、それを、自分の後ろのバックアップに伝え終えるまで待つ。
 fn Member.announce(m: Member, change: |mut State| -> Vec<Notice> from { change }) {
     m.tell_ring { mut s =>
         let notices = change(mut s)
@@ -66,7 +66,7 @@ fn Member.announce(m: Member, change: |mut State| -> Vec<Notice> from { change }
     }
 }
 
-/// [[Member.announce]]と同じで、伝える相手ごとに、知らせを変えられる。
+/// [[Member.announce]]と同じで、伝える相手ごとに、通知を変えられる。
 fn Member.tell_ring(m: Member, change: |mut State| -> Vec<(Vec<Replica>, Vec<Notice>)> from { change }) {
     let done = std.sync.Channel.new<()>(0)
     let sent: u64 = 0
@@ -92,7 +92,7 @@ fn drop_news(move n: News) {
     std.sync.Sink.release(move done)
 }
 
-/// 知らせを、並んだ順に伝え続ける。
+/// 通知を、並んだ順に伝え続ける。
 fn Member.run_news(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     loop {
         let n = m.news.recv() catch { std.sync.ChannelClosed {} => return }
@@ -101,7 +101,7 @@ fn Member.run_news(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log }
     }
 }
 
-/// 1つでも伝わらなければ、名簿が食い違うので、予備から外す。
+/// 1つでも伝わらなければ、名簿が食い違うので、バックアップから外す。
 priv fn Member.notify(m: Member, r: Replica, notices: Vec<Notice>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     if !m.see({ mut s => s.ring.place(r.url) is .Some(_) }) { return }
     for x in notices {
@@ -125,9 +125,9 @@ priv fn Member.notify(m: Member, r: Replica, notices: Vec<Notice>) needs { jade.
     }
 }
 
-/// 予備から外し、残りの予備に、並びを詰めさせる。伝え終えるのは待たない。
+/// バックアップから外し、残りのバックアップに、並びを詰めさせる。伝え終えるのは待たない。
 ///
-/// 外されたことは、このパッケージの予備なら自分で気付き、加わり直す。
+/// 外されたことは、このパッケージのバックアップなら自分で気付き、加わり直す。
 fn Member.strike(m: Member, url: str) {
     let done = std.sync.Channel.new<()>(0)
     m.see { mut s =>
@@ -147,5 +147,5 @@ fn Member.strike(m: Member, url: str) {
     std.sync.Channel.release(move done)
 }
 
-/// 自分のすぐ後ろの予備の、並びの番号。
+/// 自分のすぐ後ろのバックアップの、並びの番号。
 priv fn State.first_label(s: State) -> u32 { if s.reigning { 1 } else { s.ring.label() + 1 } }

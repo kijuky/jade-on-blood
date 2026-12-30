@@ -1,11 +1,11 @@
-/// 命令ごとの、短い接続。
+/// コマンドごとの、短い接続。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPClient, jade.core.messaging.MessagingProxy).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 1つの命令を`addr`へ送り、返事を待つ。
+/// 1つのコマンドを`addr`へ送り、返事を待つ。
 fn Member.exchange(m: Member, addr: std.sys.SocketAddr, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } { m.exchange_within(addr, call, m.settings.link.response_ms)? }
 
 fn Member.exchange_within(m: Member, addr: std.sys.SocketAddr, call: Call, limit: u64) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
@@ -29,7 +29,7 @@ priv fn done(answer: Call) -> Call fails { Refused } {
     fail Refused { class: if answer.first() is .Text(s) { s.clone() } else { "" }, message }
 }
 
-/// `node`の住所を順に試す。つながったあとの失敗は、届いているかもしれないので、繰り返さない。
+/// `node`のアドレスを順に試す。つながったあとの失敗は、届いているかもしれないので、繰り返さない。
 fn Member.reach(m: Member, node: Node, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let last = "${node.name} has no address"
     for s in node.spots {
@@ -54,7 +54,7 @@ fn locate(host: str, port: u16) -> std.sys.SocketAddr from {} needs { jade.wire.
     std.sys.SocketAddr.from_ip(jade.wire.Wire.resolve(host)?, port)
 }
 
-/// `jicp://ホスト:ポート`の住所。
+/// `jicp://ホスト:ポート`のアドレス。
 fn address_of(url: str) -> std.sys.SocketAddr needs { jade.wire.Wire } fails { jade.wire.Broken } {
     let rest = std.text.strip_prefix(url, "jicp://") catch { std.NotFound {} => url.clone() }
     let at = std.text.rfind(rest, ":") catch { _ => fail jade.wire.Broken { what: "no port" } }
@@ -75,12 +75,12 @@ fn Member.find(m: Member, service: str, container: str) -> Option<Node> needs { 
     if m.manage(FIND_SLICE, [.Text(service.clone()), .Text(container.clone())])? is .Slice { node, .. } { node.clone() } else { .None }
 }
 
-/// `node`のサービスに命令する。断られたら[[Refused]]。
+/// `node`のサービスにコマンドを送る。断られたら[[Refused]]。
 fn Member.order(m: Member, node: Node, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     accepted(m.reach(node, Call { code: ACCEPT, object: node.id, params: [.Order(o.clone())] })?.first())?
 }
 
-/// メインコンテナーのサービスに命令する。
+/// メインコンテナーのサービスにコマンドを送る。
 fn Member.order_main(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if m.is_main() { return accepted(m.rule(o)? ?? .Null)? }
     let (main, kept) = m.see { mut s => (s.mains[0], s.main.clone()) }
@@ -93,7 +93,7 @@ fn Member.order_main(m: Member, o: Order) -> Value needs { jade.wire.Wire, std.t
         },
     }
     try {
-        // 名乗っている住所ではなく、いま話せている住所を使う。
+        // 名乗っているアドレスではなく、いま話せているアドレスを使う。
         accepted(m.exchange(main, Call { code: ACCEPT, object: node.id, params: [.Order(o.clone())] })?.first())?
     } catch {
         e => {

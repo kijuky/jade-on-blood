@@ -12,7 +12,7 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** Blood のメインコンテナーに、JADE の監視の道具をつなぎます。 */
+/** Blood のメインコンテナーに、JADE の監視ツールをつなぎます。 */
 class WatchSuite extends FunSuite {
   private def id(name: String) = AID(name, AID.ISLOCALNAME)
 
@@ -151,7 +151,7 @@ class WatchSuite extends FunSuite {
     })
   }
 
-  test("JADE のメインコンテナーの道具も、参加した Blood のエージェントを見る") {
+  test("JADE のメインコンテナーのツールも、参加した Blood のエージェントを見る") {
     Using.resource(JadePlatform(joining = Joining.Full))(platform => {
       Using.resource(Joining.Full.probe(platform.port, "blood"))(_ => {
         withWatcher(platform, subscribes = false)(watcher => {

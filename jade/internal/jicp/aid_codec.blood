@@ -1,4 +1,4 @@
-/// AIDのLEAPでの符号化。
+/// AIDのLEAPでのエンコード。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.LEAPACLCodec).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.

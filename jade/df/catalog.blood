@@ -1,4 +1,4 @@
-/// DFの帳簿。登録と購読を覚え、届いたメッセージへの返事と、購読している相手への知らせを決める。
+/// DFの帳簿。登録と購読を覚え、届いたメッセージへの返事と、購読している相手への通知を決める。
 ///
 /// 期限（`lease-time`）の過ぎた登録は、ないものとして扱う。検索の続きは、`quest.blood`が受け持つ。
 ///
@@ -22,7 +22,7 @@ priv struct Entry {
 
 priv struct Watcher {
     asked: jade.acl.Message
-    /// 知らせに、そのまま書き戻す式。
+    /// 通知に、そのまま書き戻す式。
     iota: jade.internal.sl.Term
     template: Description
 }
@@ -93,14 +93,14 @@ priv fn Catalog.serve(mut c: Catalog, m: jade.acl.Message, now_ms: u64) -> Vec<j
             let .Some(i) = at else { return [p.fault(m, .Failure, ["not-registered"])] }
             let old = c.entries[i].known.clone()
             let _ = Vec.try_remove(mut c.entries, i)
-            // サービスのない項目が、消えた知らせになる。
+            // サービスのない項目が、消えた通知になる。
             c.tell([p.done(m)], Description { agent: old.agent.clone() }, .Some(old))
         },
         other => [jade.internal.sl.puzzled(m, ["unsupported-function", other])],
     }
 }
 
-/// `replies`に、変わる前か後の内容の合う購読への知らせを足す。
+/// `replies`に、変わる前か後の内容の合う購読への通知を足す。
 priv fn Catalog.tell(c: Catalog, replies: Vec<jade.acl.Message>, new: Description, old: Option<Description>) -> Vec<jade.acl.Message> {
     let out = replies.clone()
     for w in c.watchers {

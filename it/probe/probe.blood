@@ -2,7 +2,7 @@
 ///
 ///     probe HOST PORT NAME
 ///
-/// `JADE_TWIN`を設定すると、控えのあるエージェントになる（twin.blood）。`JADE_TOPICS`を設定すると、トピックを使えるようにする。
+/// `JADE_TWIN`を設定すると、レプリカエージェントになる（twin.blood）。`JADE_TOPICS`を設定すると、トピックを使えるようにする。
 ///
 /// 内容がJavaのオブジェクトなら、読んだものを返す。そのほかの依頼は、内容を空白で区切った語の並び。`stop`で終わり、知らない依頼には、頭に`heard:`を付けて返す。
 ///
@@ -43,7 +43,7 @@ priv fn greet(c: jade.Container, mut me: jade.Agent, words: str) fails { jade.Di
     c.send(me, reply)?
 }
 
-/// 購読をやめたあとの知らせは、`tester`に`late`と伝える。
+/// 購読をやめたあとの通知は、`tester`に`late`と伝える。
 priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     loop {
         let m = me.receive()?
@@ -68,7 +68,7 @@ priv fn obey(c: jade.Container, mut me: jade.Agent) needs { std.sys.Clock, std.t
     }
 }
 
-/// `df unsubscribe`が届くまで、知らせを`order`の送り主へ伝え、その`df unsubscribe`を返す。ほかの依頼も、その間に片づける。
+/// `df unsubscribe`が届くまで、通知を`order`の送り主へ伝え、その`df unsubscribe`を返す。ほかの依頼も、その間に片づける。
 priv fn watch(c: jade.Container, mut me: jade.Agent, order: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock, std.tasks.Tasks } fails { jade.Disconnected, jade.Refused, jade.acl.Bad } {
     let template = jade.df.Description { services: [jade.df.Service { kind: word(split(order.text()), 2) }] }
     let news = jade.df.subscribe(c, me, template)?
@@ -142,7 +142,7 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
                 "register" => jade.df.register(c, mut me, offered)?,
                 "modify" => jade.df.modify(c, mut me, offered)?,
                 "deregister" => jade.df.deregister(c, mut me)?,
-                // `df federate 名前 住所`
+                // `df federate 名前 アドレス`
                 "federate" => jade.df.federate(c, mut me, jade.acl.Aid { name: word(words, 2), addresses: [word(words, 3)] })?,
                 kind => {
                     let found: Vec<str> = []
@@ -167,7 +167,7 @@ priv fn perform(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message, word
         },
         // 依頼のほうで日本語を送ると、JADEがプラットフォームの間で落としてしまう。
         "kanji" => "日本語😀",
-        // 送って、届かなければその知らせを、届けば返事を返す。
+        // 送って、届かなければその通知を、届けば返事を返す。
         "reach" => {
             c.send(me, jade.acl.Message { performative: .Request, receivers: [jade.acl.Aid.of(word(words, 1))], content: .Text(word(words, 2)) })?
             me.receive()?.text()

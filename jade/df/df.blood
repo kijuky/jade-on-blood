@@ -59,7 +59,7 @@ pub fn search_around(c: jade.Container, mut me: jade.Agent, template: Descriptio
 }
 
 /// このプラットフォームのDFを、ほかのDF`parent`と連合させる。`parent`で深く探すと、こちらに登録したものも見つかる。
-/// `parent`がほかのプラットフォームにあるなら、互いに届く住所（[[jade.Http]]など）が要る。
+/// `parent`がほかのプラットフォームにあるなら、互いに届くアドレス（[[jade.Http]]など）が要る。
 ///
 /// 逆に、こちらのDFから`parent`の側も探せるようにするには、`parent`の側から同じことをする。
 pub fn federate(c: jade.Container, mut me: jade.Agent, parent: jade.acl.Aid) needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
@@ -74,7 +74,7 @@ pub fn unfederate(c: jade.Container, mut me: jade.Agent, parent: jade.acl.Aid) n
 /// DFに1つ頼み、その返事を待つ。待つ間に届いたほかのメッセージは取り置かれる。
 priv fn ask(c: jade.Container, mut me: jade.Agent, m: jade.acl.Message) -> jade.acl.Message needs { std.sys.Clock } fails { jade.Disconnected, jade.NoMessage, jade.Refused, jade.acl.Bad } {
     c.send(me, m)?
-    // AGREEは「これからやる」の知らせで、結果はその後に届く。
+    // AGREEは「これからやる」の通知で、結果はその後に届く。
     let reply = me.receive_where(REPLY_MS, { x => x.conversation_id == m.conversation_id && x.performative != .Agree })?
     if reply.performative != .Inform { fail refusal(reply) }
     reply

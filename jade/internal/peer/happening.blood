@@ -1,4 +1,4 @@
-/// メインコンテナーで起きたこと。AMSが、監視の道具に知らせる。
+/// メインコンテナーで起きたこと。AMSが、監視ツールに知らせる。
 ///
 /// 名簿を変える間に並べるので、起きた順に並ぶ。
 ///
@@ -11,13 +11,13 @@ namespace jade.internal.peer
 @derive(std.Eq)
 pub struct Dweller { pub name: str, pub at: Site, pub suspended: bool = false }
 
-/// ほかのプラットフォームへの口の住所と、それのあるコンテナー。
+/// ほかのプラットフォームへの口のアドレスと、それのあるコンテナー。
 @derive(std.Eq)
 pub struct Opening { pub address: str, pub at: Site }
 
 @derive(std.Eq)
 pub enum Happening {
-    /// `ask`で、道具が見始めた。そのときのようすが付く。
+    /// `ask`で、ツールが見始めた。そのときのようすが付く。
     Watched { ask: jade.acl.Message, sites: Vec<Site>, openings: Vec<Opening>, dwellers: Vec<Dweller> },
     Unwatched { tool: str },
     Joined(Site),
@@ -49,7 +49,7 @@ fn Member.site(m: Member, s: State, name: str) -> Site {
 
 fn Member.dweller(m: Member, s: State, x: Resident) -> Dweller { Dweller { name: x.name.clone(), at: m.site(s, x.container), suspended: x.suspended } }
 
-/// 道具が、プラットフォームを見始める。
+/// ツールが、プラットフォームを見始める。
 pub fn Member.watched(m: Member, ask: jade.acl.Message) {
     m.see { mut s =>
         let sites: Vec<Site> = [m.site(s, s.name)]

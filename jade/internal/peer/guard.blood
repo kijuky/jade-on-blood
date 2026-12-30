@@ -1,4 +1,4 @@
-/// 利用者の権限（JADE-S）を、メインコンテナーと、参加したコンテナーで確かめる。
+/// ユーザーの権限（JADE-S）を、メインコンテナーと、参加したコンテナーで確かめる。
 ///
 /// エージェントは、頼んで作られたものなら頼んだ人の、ほかは、いるコンテナーの持ち主のもの。
 ///
@@ -14,17 +14,17 @@ const PERMISSION: str = "jade.core.security.permission.Permission"
 /// 権限がないときの、JADEの例外のクラス。
 pub const FORBIDDEN: str = "jade.security.JADESecurityException"
 
-/// 頼まれて作っているエージェントと、頼んだ利用者。
+/// 頼まれて作っているエージェントと、頼んだユーザー。
 @derive(std.Eq)
 struct Claim { name: str, container: str, user: str }
 
-/// 利用者の権限を確かめるか。
+/// ユーザーの権限を確かめるか。
 pub fn Member.is_guarded(m: Member) -> bool { m.settings.realm is .Some(_) || m.settings.login is .Some(_) }
 
 /// 権限を確かめるメインコンテナーか。
 pub fn Member.has_realm(m: Member) -> bool { m.settings.realm is .Some(_) }
 
-/// 参加するときに名乗る利用者。
+/// 参加するときに名乗るユーザー。
 fn Member.credentials(m: Member) -> Option<jade.security.Credentials> {
     if m.settings.realm is .Some(r) { return .Some(r.owner.clone()) }
     if m.settings.login is .Some(l) { return .Some(l.credentials.clone()) }
@@ -48,7 +48,7 @@ pub fn Member.may(m: Member, user: str, a: jade.security.Access) -> bool { if m.
 /// 持ち主が、メインコンテナーを動かしてよいか。
 fn Member.can_start(m: Member, r: jade.security.Realm) -> bool { r.users.know(r.owner) && m.may(r.owner.user, access(.Platform, "create", [])) && m.admits(.Some(r.owner.clone())) is .Some(_) }
 
-/// 参加してよい利用者なら、その名前。
+/// 参加してよいユーザーなら、その名前。
 fn Member.admits(m: Member, who: Option<jade.security.Credentials>) -> Option<str> {
     let .Some(r) = m.settings.realm else { return .Some("") }
     let .Some(c) = who else { return .None }

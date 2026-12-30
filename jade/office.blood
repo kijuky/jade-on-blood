@@ -1,7 +1,7 @@
 /// メインコンテナーの、AMSとDFの動かし方。
 namespace jade
 
-/// メインコンテナーか、その予備として、接続を受け持つ。AMSとDFが応えるのは、メインコンテナーを務める間だけ。
+/// メインコンテナーか、そのバックアップとして、接続を受け持つ。AMSとDFが応えるのは、メインコンテナーを務める間だけ。
 fn run_with_offices(c: Container) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.internal.jicp.Ended } {
     let ended = scope {
         let first = fork {

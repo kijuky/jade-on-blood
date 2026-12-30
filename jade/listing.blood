@@ -33,7 +33,7 @@ priv fn listings(c: Container, others: Vec<Listing>) -> Vec<Listing> {
     let out: Vec<Listing> = []
     for x in c.line.full[0].residents() {
         let aid = jade.acl.Aid { name: "${x.name}@$platform", addresses: addresses.clone() }
-        out.push(Listing { aid, state: if x.suspended { "suspended" } else { "active" }, ownership: if x.owner == "" { "NONE" } else { x.owner.clone() } })
+        out.push(Listing { aid, state: if x.suspended { "suspended" } else { "active" }, ownership: if c.line.full[0].has_realm() { c.line.full[0].owner_of(x.name) } else { "NONE" } })
     }
     for x in others { out.push(x.clone()) }
     out

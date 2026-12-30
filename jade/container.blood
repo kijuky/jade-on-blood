@@ -41,7 +41,7 @@ pub struct Config {
     /// `example.Echo[version=1.2]`のように、名前のあとに条件を書ける。頼む側が付けた条件が1つでも書いていないか
     /// 違えば断る。`runtime`は、書かなければ`blood`とみなす。
     pub classes: Vec<str> = []
-    /// 権限を確かめるプラットフォーム（JADE-S）に、参加するときに名乗る利用者と、このコンテナーだけの決まり。
+    /// 権限を確かめるプラットフォーム（JADE-S）に、参加するときに名乗るユーザーと、このコンテナーだけの決まり。
     pub login: Option<jade.security.Login> = .None
 }
 
@@ -160,7 +160,7 @@ pub fn Container.wake(c: Container) { c.line.wake() }
 /// プラットフォームの名前。まだつながっていなければ空。
 pub fn Container.platform(c: Container) -> str { c.line.platform() }
 
-/// プラットフォームの、ほかのプラットフォームから届く住所（MTPの口）。まだつながっていないか、MTPがなければ空。
+/// プラットフォームの、ほかのプラットフォームから届くアドレス（MTPの口）。まだつながっていないか、MTPがなければ空。
 pub fn Container.addresses(c: Container) -> Vec<str> { c.line.addresses() }
 
 /// 接続を受け持つ。[[Container.stop]]か、メインコンテナーからの終了の指示で戻る。

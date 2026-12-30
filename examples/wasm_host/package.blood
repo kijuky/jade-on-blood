@@ -1,6 +1,6 @@
-/// WebAssemblyのエージェントを動かし、ほかのプラットフォームから受け入れる見本。
+/// WebAssemblyのエージェントを動かし、ほかのプラットフォームから受け入れるサンプル。
 ///
-/// Wasmtimeが要るので、ほかの見本とは分けている。
+/// Wasmtimeが要るので、ほかのサンプルとは分けている。
 Package {
     name: "wasm_host"
     entry: "wasm_host.main"

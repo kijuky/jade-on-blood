@@ -67,7 +67,7 @@ class HttpSuite extends FunSuite {
     withLead()(_ => {
       Using.resource(JadePlatform(outside = Some(home)))(platform => {
         platform.tell(request(net.agent("nobody"), "hi"))
-        val answer = platform.next().getOrElse(fail("知らせがありません"))
+        val answer = platform.next().getOrElse(fail("通知がありません"))
         assertEquals(answer.getPerformative, ACLMessage.FAILURE)
         assertEquals(answer.getSender.getName, "ams@net")
       })
@@ -113,7 +113,7 @@ class HttpSuite extends FunSuite {
     })
   }
 
-  test("封筒に日本語があっても、受け取り、JADE の読める封筒で返す") {
+  test("エンベロープに日本語があっても、受け取り、JADE の読めるエンベロープで返す") {
     withLead()(_ => {
       Using.resource(PostBox(away))(box => {
         assertEquals(letter(away.agent("花子"), "kanji").post(net), 200)
@@ -162,7 +162,7 @@ class HttpSuite extends FunSuite {
     withLead("JADE_HTTP_MAX" -> "20000")(_ => {
       Using.resource(JadePlatform(outside = Some(home)))(platform => {
         platform.tell(request(blood, "x" * 30000))
-        val answer = platform.next().getOrElse(fail("知らせがありません"))
+        val answer = platform.next().getOrElse(fail("通知がありません"))
         assertEquals(answer.getPerformative, ACLMessage.FAILURE)
         assertEquals(answer.getSender.getName, "ams@home")
         val content = "x" * 10000
@@ -187,7 +187,7 @@ class HttpSuite extends FunSuite {
             )
             val nowhere = Outside("nowhere").agent("x")
             guest.tell(request(nowhere, "hi"))
-            val answer = guest.next().getOrElse(fail("知らせがありません"))
+            val answer = guest.next().getOrElse(fail("通知がありません"))
             assertEquals(answer.getPerformative, ACLMessage.FAILURE)
           })
         })

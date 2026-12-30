@@ -19,7 +19,7 @@ class PostBox(outside: Outside) extends AutoCloseable {
     ServerSocket(outside.port, 10, InetAddress.getLoopbackAddress)
   door.setSoTimeout(20000)
 
-  /** 次に届いた手紙の、封筒とメッセージです。 */
+  /** 次に届いた手紙の、エンベロープとメッセージです。 */
   def next(): (Envelope, ACLMessage) =
     Using.resource(door.accept())(client => {
       val (xml, kind) = (new StringBuffer, new StringBuffer)

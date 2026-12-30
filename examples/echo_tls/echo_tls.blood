@@ -1,4 +1,4 @@
-/// `echo`と同じエージェントを、TLSで包んだ接続で動かす。違うのは`provide`する層だけ。
+/// `echo`と同じエージェントを、TLSで包んだ接続で動かす。違うのは`provide`するレイヤーだけ。
 ///
 ///     echo_tls HOST PORT NAME SERVER-NAME CERTIFICATES.pem [MINE.pem KEY.pem]
 ///

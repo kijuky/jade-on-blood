@@ -1,4 +1,4 @@
-/// `jade.java`: Javaの直列化（`Serializable`）の形のデータ。
+/// `jade.java`: Javaのシリアライズ（`Serializable`）の形のデータ。
 ///
 /// JADEのエージェントが`setContentObject`で載せたものを読み、`getContentObject`で読めるものを書く。
 /// Javaの相手と話さない人には要らないので、`jade`から分けている。外には何も触れない。

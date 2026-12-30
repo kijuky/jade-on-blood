@@ -5,10 +5,10 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 予備が、知らないうちに代わりを務めていないかを確かめる間隔。
+/// バックアップが、知らないうちに代わりを務めていないかを確かめる間隔。
 priv const SUSPICION_MS: i64 = 2000
 
-/// メインコンテナーか、その予備であり続ける。
+/// メインコンテナーか、そのバックアップであり続ける。
 fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { Refused, jade.acl.Bad } {
     let turn = m.seek()?
     loop {
@@ -40,7 +40,7 @@ fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } 
     }
 }
 
-/// 務め始める。予備だったなら、写していたものを引き継ぐ。
+/// 務め始める。バックアップだったなら、写していたものを引き継ぐ。
 priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     let (gone, lost, routes) = m.see { mut s =>
         let gone = s.ring.leader.clone()
@@ -50,7 +50,7 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
             lost = s.registry.evict(node.name)
             routes = s.routes.filter({ r => r.container == node.name })
             s.registry.guests.retain({ g => g.node.name != node.name && g.node.name != s.name })
-            // このパッケージの予備は、名簿を写し直すために、自分で加わり直す。
+            // このパッケージのバックアップは、名簿を写し直すために、自分で加わり直す。
             for g in mut s.registry.guests { if s.ring.behind.any({ r => r.node == .Some(g.node.clone()) && !r.chief }) { g.services.retain({ x => x != REPLICATION }) } }
         } else {
             s.name = MAIN_NAME.clone()
@@ -85,7 +85,7 @@ priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Lo
     std.Log.info("taking over from $dead")
     let guests = m.see { mut s => s.registry.guests.clone() }
     for g in guests {
-        // JADEの予備は、並びの知らせで気付く。
+        // JADEのバックアップは、並びの通知で気付く。
         if g.serves(REPLICATION) { continue }
         let told: Option<Call> = try m.reach(g.node, Call { code: MANAGER_DEAD, object: g.node.id, params: [.Text(dead.clone()), .Text(m.url())] })
         if told is .None { std.Log.warn("cannot tell ${g.node.name} about the new main container") }
@@ -104,9 +104,9 @@ priv fn Member.descend(m: Member) needs { std.Log } {
     let _ = m.ask(jade.internal.jicp.Command { code: CLOSE_OFFICES })
 }
 
-/// 務めている間、予備と、連絡の取れなくなった予備が、代わりを務めていないかを確かめ続ける。
+/// 務めている間、バックアップと、連絡の取れなくなったバックアップが、代わりを務めていないかを確かめ続ける。
 ///
-/// 通信が途切れたか、このプロセスが止まっていた間に、予備が代わることがある。
+/// 通信が途切れたか、このプロセスが止まっていた間に、バックアップが代わることがある。
 fn Member.suspect(m: Member) needs { jade.wire.Wire, std.tasks.Tasks } {
     loop {
         std.tasks.sleep(std.time.millis(SUSPICION_MS)) catch { std.tasks.Cancelled {} => return }

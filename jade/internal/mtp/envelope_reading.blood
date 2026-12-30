@@ -1,4 +1,4 @@
-/// 封筒のXMLの読み取り。
+/// エンベロープのXMLの読み取り。
 ///
 /// DTDは断るので、外のファイルやURLを読むことも、短いXMLが膨らむこともない。
 ///
@@ -7,11 +7,11 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.mtp
 
-/// 封筒の長さと、要素の深さの上限。
+/// エンベロープの長さと、要素の深さの上限。
 priv const ENVELOPE_MAX: u64 = 1024 * 1024
 priv const DEPTH_MAX: u64 = 16
 
-/// 読みかけの封筒。
+/// 読みかけのエンベロープ。
 priv struct Draft {
     envelope: Envelope
     intended: Vec<jade.acl.Aid> = []
@@ -27,7 +27,7 @@ priv struct Draft {
     done: bool = false
 }
 
-/// 封筒と、届ける相手。相手は、`intended-receiver`がなければ`to`。
+/// エンベロープと、届ける相手。相手は、`intended-receiver`がなければ`to`。
 pub fn read_envelope(raw: [u8]) -> (Envelope, Vec<jade.acl.Aid>) fails { jade.acl.Bad } {
     if raw.len > ENVELOPE_MAX { fail jade.acl.Bad { what: "envelope too large" } }
     // JADEは、ASCIIのほかの文字を、下の1バイトだけにして送る。読めなくても、宛先には届けられるように。

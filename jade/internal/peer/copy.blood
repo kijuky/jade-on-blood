@@ -1,16 +1,16 @@
-/// 予備として、メインコンテナーの名簿を写す。
+/// バックアップとして、メインコンテナーの名簿を写す。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.core.PlatformManagerImpl).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 予備が、頼みを断るときの文面。続きは、写しているメインコンテナーの住所。
+/// バックアップが、頼みを断るときの文面。続きは、写しているメインコンテナーのアドレス。
 const STANDBY: str = "standby of "
 /// 務めを決めている途中の文面。続きは、番号。
 const UNDECIDED: str = "undecided "
 
-/// 務めていない間の、プラットフォームの管理への命令。写すためのもののほかは、断る。
+/// 務めていない間の、プラットフォームの管理へのコマンド。写すためのもののほかは、断る。
 fn Member.copy_platform(m: Member, call: Call) -> Call needs { jade.wire.Wire } {
     if call.code == PING_MANAGER { return ok(.Null) }
     if call.params.is_empty() || call.params[call.params.len() - 1] != .Flag(true) { return failure(SERVICE_EXCEPTION, m.excuse()) }
@@ -68,7 +68,7 @@ priv fn State.drop_copy(mut s: State, name: str) {
     s.ring.behind.retain({ r => if r.node is .Some(n) { n.name != name } else { true } })
 }
 
-/// 加わり終えたあとに教えられる予備は、自分より後ろのもの。
+/// 加わり終えたあとに教えられるバックアップは、自分より後ろのもの。
 priv fn State.follow_replica(mut s: State, r: Replica) {
     if !s.ring.joined { return }
     s.ring.behind.retain({ x => x.url != r.url })
@@ -80,7 +80,7 @@ fn Ring.forget(mut r: Ring, url: str) {
     r.ahead.retain({ n => !is_at(n, url) })
 }
 
-/// 名簿を写し合うサービスへの命令。メインコンテナーは、JADEの予備にいるエージェントのことを、これで知る。
+/// 名簿を写し合うサービスへのコマンド。メインコンテナーは、JADEのバックアップにいるエージェントのことを、これで知る。
 fn Member.copy_roster(m: Member, o: Order) -> Value needs { std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
     match o.name {
@@ -115,7 +115,7 @@ fn Member.copy_roster(m: Member, o: Order) -> Value needs { std.Log } fails { ja
         "10" | "11" => {
             if o.params.len() > 1 && o.params[0] is .Mtp(mtp) { m.see { mut s => s.set_route(Route { mtp: mtp.clone(), container: place_at(o, 1) }, o.name == "10") } }
         },
-        // 監視の道具の増減。
+        // 監視ツールの増減。
         "12" | "13" => (),
         _ => return unable(o)?,
     }

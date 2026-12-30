@@ -5,7 +5,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 様子を見る間隔。作り直したあと、エージェントを知らせ直してもらうまで待つ長さでもある。
+/// 様子を見る間隔。作り直したあと、エージェントを登録し直してもらうまで待つ長さでもある。
 priv const ROUND_MS: u64 = 1000
 
 /// 代わりのコンテナーが終わるまで続ける。`limit_ms`は、切れたままで待つ長さ。
@@ -52,7 +52,7 @@ priv fn Member.check_front(m: Member, seat: u32, now: u64, limit: u64) -> bool n
     true
 }
 
-/// 作り直したので、いるエージェントを知らせ直してもらう。失敗したら、次にまた頼む。
+/// 作り直したので、いるエージェントを登録し直してもらう。失敗したら、次にまた頼む。
 priv fn Member.resettle(m: Member, seat: u32) needs { std.Log } {
     let reply = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH })
     if reply.code != jade.internal.jicp.OK {

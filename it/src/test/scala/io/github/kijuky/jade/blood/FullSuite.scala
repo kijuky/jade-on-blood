@@ -74,7 +74,7 @@ class FullSuite extends FunSuite {
       Using.resource(Joining.Full.probe(platform.port, "blood"))(blood => {
         blood.crash()
         platform.tell("blood", "anyone?")
-        val answer = platform.next().getOrElse(fail("知らせがありません"))
+        val answer = platform.next().getOrElse(fail("通知がありません"))
         assertEquals(answer.getPerformative, ACLMessage.FAILURE)
         platform.awaitGone("blood")
       })
@@ -104,7 +104,7 @@ class FullSuite extends FunSuite {
     })
   }
 
-  test("メインコンテナーが落ちると、予備に引き継がれても続ける") {
+  test("メインコンテナーが落ちると、バックアップに引き継がれても続ける") {
     val (first, second) = (JadePlatform.freePort(), JadePlatform.freePort())
     Using.resource(Program.replicated(first))(main => {
       main.await("Main-Container@127.0.0.1 is ready")
@@ -116,7 +116,7 @@ class FullSuite extends FunSuite {
             backup.await("heard heard:hello from blood")
             main.crash()
             blood.await("is gone, now")
-            // 引き継いだ予備を通して、よそへの送信もできる
+            // 引き継いだバックアップを通して、よそへの送信もできる
             Using.resource(Joining.Full.probe(second, "other"))(_ => {
               (1 to 5).foreach(_ => {
                 backup.await("heard heard:hello from blood")

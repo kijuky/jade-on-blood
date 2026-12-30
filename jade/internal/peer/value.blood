@@ -18,13 +18,13 @@ struct Node {
     spots: Vec<Spot>
 }
 
-/// コンテナーのサービスへの命令。
+/// コンテナーのサービスへのコマンド。
 @derive(std.Eq)
 struct Order {
     service: str
     name: str
     params: Vec<Value> = []
-    /// 頼んだ利用者と、その証明。JADE-Sのコンテナーが見る。
+    /// 頼んだユーザーと、その証明。JADE-Sのコンテナーが見る。
     requester: Option<(Value, Value)> = .None
 }
 
@@ -49,7 +49,7 @@ enum Value {
     Ids(Vec<jade.acl.Aid>),
     /// コンテナーの名前と、端末の名前の組。
     Places(Vec<(str, str)>),
-    /// 参加するコンテナーの説明。`chief`なら、JADEのメインコンテナーか、その予備。
+    /// 参加するコンテナーの説明。`chief`なら、JADEのメインコンテナーか、そのバックアップ。
     Newcomer { node: Node, host: str, chief: bool, owner: Option<jade.security.Credentials> },
     Service { name: str },
     /// サービスの、あるコンテナーの分。
@@ -64,20 +64,20 @@ enum Value {
     /// JADEは、同じ相手へのメッセージが溜まると、まとめて送ってくる。
     Parcels(Vec<Parcel>),
     Order(Order),
-    /// Javaの直列化の形。返事では、例外のことが多い。
+    /// Javaのシリアライズの形。返事では、例外のことが多い。
     Java(Vec<u8>),
     /// 読み飛ばした、使わない値。
     Other,
 }
 
-/// 命令と、その返事。返事では`object`は意味を持たない。
+/// コマンドと、その返事。返事では`object`は意味を持たない。
 @derive(std.Eq)
 struct Call { code: u32, object: u32, params: Vec<Value> }
 
 const OK: u32 = 1
 const ERROR: u32 = 2
 
-/// プラットフォームの管理（`object`は0）への命令の番号。
+/// プラットフォームの管理（`object`は0）へのコマンドの番号。
 const GET_PLATFORM_NAME: u32 = 1
 const ADD_NODE: u32 = 2
 const REMOVE_NODE: u32 = 3
@@ -89,7 +89,7 @@ const FIND_SLICE: u32 = 8
 const FIND_ALL_SLICES: u32 = 9
 const ADOPT: u32 = 10
 const PING_MANAGER: u32 = 11
-/// コンテナーへの命令の番号。
+/// コンテナーへのコマンドの番号。
 const ACCEPT: u32 = 8
 const PING_BLOCKING: u32 = 9
 const PING: u32 = 10
@@ -102,7 +102,7 @@ const MESSAGING: str = "jade.core.messaging.Messaging"
 const MOBILITY: str = "jade.core.mobility.AgentMobility"
 const NOTIFICATION: str = "jade.core.event.Notification"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
-/// メインコンテナーとその予備が、名簿を写し合うためのもの。
+/// メインコンテナーとそのバックアップが、名簿を写し合うためのもの。
 const REPLICATION: str = "jade.core.replication.MainReplication"
 /// メインコンテナーの分を指す名前。
 const MAIN: str = "$$$$$$Main-Slice$$$$$$"

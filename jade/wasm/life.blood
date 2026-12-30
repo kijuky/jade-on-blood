@@ -78,7 +78,7 @@ priv fn Host.perform(h: Host, c: jade.Container, agent: jade.Agent, asked: Vec<E
         match e {
             .Send(m) => {
                 let out = m.clone()
-                // 移動先のプラットフォームからも返事ができるように、住所を付けて名乗る。
+                // 移動先のプラットフォームからも返事ができるように、アドレスを付けて名乗る。
                 out.sender = .Some(jade.acl.Aid { name: agent.aid.name.clone(), addresses: c.addresses() })
                 c.send(agent, out) catch {
                     jade.Refused { message, .. } => std.Log.warn("${agent.aid.name}: cannot send: $message"),

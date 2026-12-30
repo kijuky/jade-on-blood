@@ -1,7 +1,7 @@
 /// エージェントの中身と、届いたことを1つ片づける決まり。
 ///
 /// 時計も乱数も使わないので、どのプロセスで片づけても同じ結果になる。時刻は、エージェントが生まれてからの長さで、
-/// 代表が[[Entry]]に書いたものだけを見る。
+/// リーダーが[[Entry]]に書いたものだけを見る。
 namespace jade.replica
 
 /// エージェントの中身。
@@ -38,7 +38,7 @@ enum Cause {
 @derive(std.Eq, bind.Pack)
 struct Entry { cause: Cause, at_ms: u64 }
 
-/// 符号化した[[Next]]。
+/// エンコードした[[Next]]。
 struct Turn { state: Vec<u8>, wants: Vec<Want> }
 
 /// `entry`を片づけたあとの写し。まだ何も外に見せない。

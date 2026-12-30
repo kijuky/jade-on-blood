@@ -4,10 +4,10 @@ import munit.FunSuite
 
 import scala.util.Using
 
-/** メインコンテナーとその予備を、本物の JADE と Blood のどちらでも組み合わせて、順に落とします。 */
+/** メインコンテナーとそのバックアップを、本物の JADE と Blood のどちらでも組み合わせて、順に落とします。 */
 class BackupSuite extends FunSuite {
 
-  /** 1 つ目がメインコンテナーで、残りはその予備です。 */
+  /** 1 つ目がメインコンテナーで、残りはそのバックアップです。 */
   private enum Main {
     case Blood, Jade
 
@@ -109,7 +109,7 @@ class BackupSuite extends FunSuite {
     }
   })
 
-  test("止まっている間に代わられたメインコンテナーは、動き出すと予備になり、また代わる") {
+  test("止まっている間に代わられたメインコンテナーは、動き出すとバックアップになり、また代わる") {
     withMains(Seq(Blood, Blood))((ports, mains) => {
       val Seq(first, second) = mains: @unchecked
       first.freeze()
@@ -133,7 +133,7 @@ class BackupSuite extends FunSuite {
     })
   }
 
-  test("先に代わる予備が止まっていれば、次の予備が代わる") {
+  test("先に代わるバックアップが止まっていれば、次のバックアップが代わる") {
     withMains(Seq(Blood, Blood, Blood))((ports, mains) => {
       val Seq(first, second, third) = mains: @unchecked
       Using.resource(JadeGuest(ports(0)))(guest => {
@@ -147,7 +147,7 @@ class BackupSuite extends FunSuite {
     })
   }
 
-  test("名簿を写し合わない JADE の予備にはなれず、わけを知らせて終わる") {
+  test("名簿を写し合わない JADE のバックアップにはなれず、わけを知らせて終わる") {
     Using.resource(JadePlatform())(platform => {
       val others = Map("JADE_OTHERS" -> s"${platform.port}")
       Using.resource(

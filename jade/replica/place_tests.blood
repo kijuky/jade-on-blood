@@ -1,4 +1,4 @@
-/// 代表と控えの決まり。
+/// リーダーとレプリカの決まり。
 namespace jade.replica
 
 priv const PATIENCE: u64 = 10
@@ -139,7 +139,7 @@ test "a leader of three waits for one that can vote" {
     p.held = .Some(held(1, 5, 0))
     hear(mut p, 0, .Learning, 1)
     assert !p.is_kept()
-    // もう1人が何も言わないうちは、別の代表を選んだのかもしれない。
+    // もう1人が何も言わないうちは、別のリーダーを選んだのかもしれない。
     assert p.next_ask(0) is .Beat { .. }
     hear(mut p, 1, .Learning, 2)
     assert p.next_ask(0) == .Admit { epoch: 1 }

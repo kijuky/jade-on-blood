@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 import scala.util.Random
 import scala.util.Using
 
-/** 控えが 2 つあれば、どれか 1 つがいなくなっても、待たずに続けます。 */
+/** レプリカが 2 つあれば、どれか 1 つがいなくなっても、待たずに続けます。 */
 class TrioSuite extends DiarySuite {
   // 数を増やして長く試すときは、環境変数 TRIO_CRASHES で変える
   private val crashes = sys.env.get("TRIO_CRASHES").fold(6)(_.toInt)
@@ -15,7 +15,7 @@ class TrioSuite extends DiarySuite {
       Using.resource(Trio(platform))(trio => body(platform, trio))
     })
 
-  test("控えが 1 つ落ちても、待たずに続ける") {
+  test("レプリカが 1 つ落ちても、待たずに続ける") {
     withTrio((platform, trio) => {
       assertAnswer(platform, "a", "1:a")
       trio.crash(1)
@@ -24,7 +24,7 @@ class TrioSuite extends DiarySuite {
     })
   }
 
-  test("代表が落ちると、残りの 2 つで選び、待たずに続ける") {
+  test("リーダーが落ちると、残りの 2 つで選び、待たずに続ける") {
     withTrio((platform, trio) => {
       assertAnswer(platform, "a", "1:a")
       trio.crash(0)
@@ -40,7 +40,7 @@ class TrioSuite extends DiarySuite {
       platform.tell("blood", "b")
       assertEquals(platform.nextContent(seconds = 3), None)
       trio.begin(1)
-      // 戻った控えは、だれを選んだかを忘れている。残りの 1 つとも話せるまで、数に入れない
+      // 戻ったレプリカは、だれを選んだかを忘れている。残りの 1 つとも話せるまで、数に入れない
       assertEquals(platform.nextContent(seconds = 3), None)
       trio.begin(2)
       assertEquals(platform.nextContent(), Some("2:b"))
@@ -48,7 +48,7 @@ class TrioSuite extends DiarySuite {
     })
   }
 
-  test("止まっていた代表が戻っても、更新は捨てられ、控えになる") {
+  test("止まっていたリーダーが戻っても、更新は捨てられ、レプリカになる") {
     withTrio((platform, trio) => {
       assertAnswer(platform, "a", "1:a")
       trio(0).freeze()
@@ -83,7 +83,7 @@ class TrioSuite extends DiarySuite {
           val at = random.nextInt(3)
           trio.crash(at)
           trio.restart(at)
-          // 引き継いだ代表がつなぐのと同時に送ると、JADE が固まることがある（kijuky/jade#17）ので、返事を待って次へ進む
+          // 引き継いだリーダーがつなぐのと同時に送ると、JADE が固まることがある（kijuky/jade#17）ので、返事を待って次へ進む
           val answers = readUntil(platform, words.last)
           assertEquals(answers.distinct.filter(words.contains), words)
           answers

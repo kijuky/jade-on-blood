@@ -121,7 +121,7 @@ priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs {
     }
 }
 
-/// よそのプラットフォームへは、その住所を扱えるMTPを持つコンテナーに頼む。
+/// よそのプラットフォームへは、そのアドレスを扱えるMTPを持つコンテナーに頼む。
 priv fn Member.route(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if to.addresses.len() == 0 { fail jade.wire.Broken { what: "no address in the receiver" } }
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }

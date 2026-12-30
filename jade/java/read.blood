@@ -1,4 +1,4 @@
-/// 直列化されたデータを、[[Document]]に読み取る。
+/// シリアライズされたデータを、[[Document]]に読み取る。
 ///
 /// Written from the Java Object Serialization Specification, chapter 6.
 namespace jade.java
@@ -40,7 +40,7 @@ enum Handle { Shape(u64), Node(u64) }
 
 fn bad(what: str) -> jade.acl.Bad { jade.acl.Bad { what: "serialized object: $what" } }
 
-/// 直列化されたオブジェクトを1つ読む。クラスを作ったり、クラスのメソッドを動かしたりはしない。
+/// シリアライズされたオブジェクトを1つ読む。クラスを作ったり、クラスのメソッドを動かしたりはしない。
 ///
 /// JDK 1.1の形の`Externalizable`は、クラスを知らないと読み飛ばせないので断る。
 pub fn read(data: [u8]) -> Document fails { jade.acl.Bad } {

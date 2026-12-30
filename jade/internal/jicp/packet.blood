@@ -32,7 +32,7 @@ const DATA_MAX: u64 = 64 * 1024 * 1024
 @derive(std.Eq)
 pub struct Packet {
     pub kind: u8
-    /// 相手に伝える印だけを持つ。どの項目があるかの印は符号化が付ける。
+    /// 相手に伝える印だけを持つ。どの項目があるかの印はエンコードが付ける。
     pub flags: u8 = 0
     pub session: Option<u8> = .None
     pub recipient: str = ""

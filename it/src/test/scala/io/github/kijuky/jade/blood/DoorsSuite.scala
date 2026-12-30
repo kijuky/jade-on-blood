@@ -67,7 +67,7 @@ class DoorsSuite extends FunSuite {
         val to = AID("blood", AID.ISLOCALNAME)
         to.addAddresses(gate.address)
         check(Doors(platform, "Container-1"), to)
-        // 住所を任せると、JADE と同じ口になる
+        // アドレスを任せると、JADE と同じ口になる
         assertEquals(
           Doors(platform, "Container-1").open(None),
           Right("http://127.0.0.1:7778/acc")

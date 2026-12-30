@@ -1,11 +1,11 @@
-/// ACLメッセージのLEAPでの符号化。
+/// ACLメッセージのLEAPでのエンコード。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.LEAPACLCodec).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.jicp
 
-/// LEAPが送る番号の順の一覧。符号化と復号の両方がこの表だけを見る。
+/// LEAPが送る番号の順の一覧。エンコードと復号の両方がこの表だけを見る。
 const PERFORMATIVES: [jade.acl.Performative; 22] = [
     .AcceptProposal, .Agree, .Cancel, .Cfp, .Confirm, .Disconfirm, .Failure, .Inform, .InformIf, .InformRef,
     .NotUnderstood, .Propose, .QueryIf, .QueryRef, .Refuse, .RejectProposal, .Request, .RequestWhen,

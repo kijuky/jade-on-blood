@@ -18,7 +18,7 @@ pub struct Settings {
     pub drop_down_ms: Option<u64>
     /// つなぎ先が`BEManagementService`の口か。
     pub managed: bool
-    /// 名乗る利用者。`利用者名:パスワード`の形か、空。
+    /// 名乗るユーザー。`ユーザー名:パスワード`の形か、空。
     pub owner: str = ""
 }
 
@@ -62,7 +62,7 @@ struct Session {
     /// 今のつなぎ先の、[[Settings]]の`addrs`での位置。
     at: u64 = 0
     platform: str = ""
-    /// ほかのプラットフォームから届く住所。引き継いだ続きでは、分からない。
+    /// ほかのプラットフォームから届くアドレス。引き継いだ続きでは、分からない。
     addresses: Vec<str> = []
     mediator: str = ""
     /// 次にOUTで送るコマンドの番号。
@@ -90,13 +90,13 @@ struct Served { session: u8, reply: Packet }
 pub struct Link {
     settings: Settings
     orders: std.sync.Channel<Order>
-    /// INPをつなぎ直す知らせ。
+    /// INPをつなぎ直す通知。
     refresh: std.sync.Channel<bool>
-    /// 最初のBackEndができた知らせ。
+    /// 最初のBackEndができた通知。
     ready: std.sync.WaitFlag
-    /// 最初のINPがつながった、または、もうつながらない知らせ。
+    /// 最初のINPがつながった、または、もうつながらない通知。
     linked: std.sync.WaitFlag
-    /// 接続を手放す知らせ。
+    /// 接続を手放す通知。
     abandoned: std.sync.WaitFlag
     session: Mutex<Session>
     requests: std.sync.Channel<Request>

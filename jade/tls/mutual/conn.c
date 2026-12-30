@@ -51,7 +51,7 @@ conn *jade_tls_visit(identity *id, uint32_t ask, int64_t now) {
   return c;
 }
 
-// つなぐ側。`address`なら、`name`はIPの住所の、4バイトか16バイト。
+// つなぐ側。`address`なら、`name`はIPのアドレスの、4バイトか16バイト。
 conn *jade_tls_conn(identity *id, const uint8_t *name, size_t length, uint32_t address, int64_t now) {
   char text[256];
   ERR_clear_error();

@@ -77,7 +77,7 @@ priv fn letters(s: str) -> Vec<u32> {
 @derive(std.Eq)
 pub struct Policy { grants: Vec<Grant>, free: bool = false }
 
-/// どの利用者にも、すべてを許す。
+/// どのユーザーにも、すべてを許す。
 pub fn Policy.free() -> Policy { Policy { grants: [], free: true } }
 
 /// `user`が、してよいか。だれか分からなければ`.None`で、`"*"`に許したことだけができる。
@@ -98,7 +98,7 @@ pub fn Policy.parse(text: str) -> Policy fails { BadPolicy } {
                     let who = r.quoted()?
                     if user is .None { user = .Some(who) }
                 },
-                // プログラムの置き場への権限は、利用者へのものではない。
+                // プログラムの置き場への権限は、ユーザーへのものではない。
                 "codebase" | "codeBase" | "signedBy" => {
                     let _ = r.quoted()?
                     code = true

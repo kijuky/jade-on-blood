@@ -1,23 +1,23 @@
-/// 代表の仕事。
+/// リーダーの仕事。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.FrontEndContainer).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.replica
 
-/// 降りるまで代表を務める。エージェントが終わったら最後の状態、代表を降りたら`.None`。
+/// 降りるまでリーダーを務める。エージェントが終わったら最後の状態、リーダーを降りたら`.None`。
 fn Node.reign(n: Node, settings: jade.internal.jicp.Settings, held: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> Option<Vec<u8>> needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     let fresh = held.seat.mediator == ""
     let l = if fresh { jade.internal.jicp.Link.new(settings) } else { jade.internal.jicp.Link.resume(settings, held.next_seat()) }
     defer jade.internal.jicp.Link.close(move l)
     let h = held.clone()
     let epoch = held.epoch
-    // 前の代表が最後に片づけてから過ぎた分も、時計に数える。
+    // 前のリーダーが最後に片づけてから過ぎた分も、時計に数える。
     let since = n.see { mut p => p.held_at }
     let t = Timeline { at_ms: h.core.now_ms, at: if since == 0 { std.sys.Clock.now() } else { since } }
     let governed = scope {
         let crew = fork { n.tend_all(0, epoch) }
-        // 前の代表の写しも、自分の番号で預け直してから動く。
+        // 前のリーダーの写しも、自分の番号で預け直してから動く。
         let ready: Option<()> = try n.commit(l, h, .None)
         let governed = if ready is .Some(_) { try n.connect(l, t, mut h, fresh, { s, e => step(s, e) }) } else { Result<bool, jade.Ended>.Ok(false) }
         std.tasks.Task.cancel(move crew)
@@ -28,7 +28,7 @@ fn Node.reign(n: Node, settings: jade.internal.jicp.Settings, held: Held, step: 
     .Some(h.core.state)
 }
 
-/// JADEとの接続を受け持つ。エージェントが終わったら`true`、代表を降りたら`false`。
+/// JADEとの接続を受け持つ。エージェントが終わったら`true`、リーダーを降りたら`false`。
 priv fn Node.connect(n: Node, l: jade.internal.jicp.Link, t: Timeline, mut h: Held, fresh: bool, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) -> bool needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { jade.Ended } {
     let epoch = h.epoch
     let (governed, ended) = scope {
@@ -47,7 +47,7 @@ priv fn Node.connect(n: Node, l: jade.internal.jicp.Link, t: Timeline, mut h: He
     true
 }
 
-/// 代表を降りたら、接続を手放す。
+/// リーダーを降りたら、接続を手放す。
 priv fn Node.watch(n: Node, l: jade.internal.jicp.Link, epoch: u64) needs { std.tasks.Tasks } {
     while n.leads(epoch) { if !pause(TICK_MS) { return } }
     l.abandon()
@@ -113,7 +113,7 @@ priv fn Node.obey(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jic
         return false
     }
     let reply = match code {
-        // BackEndが作り直された。登録し直して、控えに新しい接続を伝える。
+        // BackEndが作り直された。登録し直して、レプリカに新しい接続を伝える。
         jade.internal.jicp.SYNCH => {
             let again: Option<()> = try n.enroll(l, h)
             n.see { mut p => p.wanted = p.paired }
@@ -128,7 +128,7 @@ priv fn Node.obey(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jic
 
 priv fn unable(what: str) -> jade.internal.jicp.Command { jade.internal.jicp.failed("jade.core.IMTPException", what) }
 
-/// 届いた1通を片づける。控えに預けてから、JADEに受け取ったと返す。
+/// 届いた1通を片づける。レプリカに預けてから、JADEに受け取ったと返す。
 priv fn Node.handle(n: Node, l: jade.internal.jicp.Link, move r: jade.internal.jicp.Request, now_ms: u64, mut h: Held, step: (Vec<u8>, Event) -> Result<Turn, jade.acl.Bad> from { step }) needs { std.sys.Clock, std.Log } fails { Fallen, jade.acl.Bad } {
     let next = try { n.answered(h, l.seat(), r, now_ms, { s, e => step(s, e) })? }
     let .Ok((held, entry)) = next else {
@@ -170,9 +170,9 @@ priv fn Node.settle(n: Node, h: Held, seat: jade.internal.jicp.Seat, entry: Entr
     (held, .Some(entry.clone()))
 }
 
-/// 送ると決めたものを、順に送る。2つ目からは、どこまで送ったかを控えに伝えてから送る。
+/// 送ると決めたものを、順に送る。2つ目からは、どこまで送ったかをレプリカに伝えてから送る。
 ///
-/// 控えが送り直すとき、届いたか分からないのは1つだけになる。それは同じ番号で送るので、BackEndが重複を捨てる。
+/// レプリカが送り直すとき、届いたか分からないのは1つだけになる。それは同じ番号で送るので、BackEndが重複を捨てる。
 priv fn Node.deliver(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Clock, std.Log } fails { Fallen, jade.internal.jicp.Closed, jade.acl.Bad } {
     if h.sent == h.wants.len() && !h.finish { return }
     loop {
@@ -185,14 +185,14 @@ priv fn Node.deliver(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { s
     }
 }
 
-/// どこまで送ったかを、控えに伝える。
+/// どこまで送ったかを、レプリカに伝える。
 priv fn Node.report(n: Node, l: jade.internal.jicp.Link, h: Held) needs { std.sys.Clock, std.Log } fails { Fallen } {
     n.commit(l, h, n.see({ mut p => p.entry.clone() }))?
 }
 
-/// 今の状態を、丸ごと控えに預ける。
+/// 今の状態を、丸ごとレプリカに預ける。
 ///
-/// 預ける前に、控えの受け取りを要るとする側に戻る。写しを持った控えは、いつ代表になってもおかしくない。
+/// 預ける前に、レプリカの受け取りを要るとする側に戻る。写しを持ったレプリカは、いつリーダーになってもおかしくない。
 priv fn Node.snapshot(n: Node, l: jade.internal.jicp.Link, mut h: Held) needs { std.sys.Clock, std.Log } fails { Fallen } {
     n.see { mut p =>
         p.paired = true

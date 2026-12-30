@@ -1,21 +1,21 @@
 /// 分割コンテナーのFrontEndとの、2本の接続の受け持ち。
 ///
-/// OUTはFrontEndからの命令、INPはFrontEndへの命令を運ぶ。どちらも、切れたらFrontEndがつなぎ直しに来る。
+/// OUTはFrontEndからのコマンド、INPはFrontEndへのコマンドを運ぶ。どちらも、切れたらFrontEndがつなぎ直しに来る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPServer, BIBEDispatcher, jade.imtp.leap.nio.NIOBEDispatcher).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 始めの返事に付ける番号。命令の番号とは重ならない。
+/// 始めの返事に付ける番号。コマンドの番号とは重ならない。
 priv const GREETING: u8 = 31
-/// FrontEndが、1つの命令に応えるのを待つ長さ。
+/// FrontEndが、1つのコマンドに応えるのを待つ長さ。
 priv const REPLY_MS: i64 = 60_000
-/// 生きている知らせが遅れても待つ長さ。
+/// 生きている通知が遅れても待つ長さ。
 priv const GRACE_MS: u64 = 60_000
-/// 同じ番号の命令が、前の接続で済むのを待つ間隔。
+/// 同じ番号のコマンドが、前の接続で済むのを待つ間隔。
 priv const TURN_MS: i64 = 20
-/// 命令の種類の、BackEndのクラス。どちらも、FrontEndから見た動きは同じ。
+/// コマンドの種類の、BackEndのクラス。どちらも、FrontEndから見た動きは同じ。
 priv const MEDIATORS: [str; 2] = ["jade.imtp.leap.JICP.BIBEDispatcher", "jade.imtp.leap.nio.NIOBEDispatcher"]
 
 priv fn response(session: Option<u8>, flags: u8, data: Option<Vec<u8>>) -> jade.internal.jicp.Packet { jade.internal.jicp.Packet { kind: jade.internal.jicp.RESPONSE, flags, session, data: data.clone() } }
@@ -60,7 +60,7 @@ priv fn Member.hatch(m: Member, conn: jade.wire.Conn, props: Map<str, str>, befo
         let addresses = m.addresses()
         if addresses.len() > 0 { text.push("addresses=${std.text.join(addresses, ";")}#") }
         text.push("mediator-id=$mediator#local-host=${m.settings.host}#")
-        // 作り直しなら、いるエージェントは、あとで知らせ直してもらう。
+        // 作り直しなら、いるエージェントは、あとで登録し直してもらう。
         if old is .None {
             let born = m.first_agents(seat, props.get_str("agents") ?? "")
             if born.len() > 0 { text.push("agents=$born") }
@@ -81,7 +81,7 @@ priv fn Member.hatch(m: Member, conn: jade.wire.Conn, props: Map<str, str>, befo
     }
 }
 
-/// FrontEndの名乗った利用者。`利用者名:パスワード`の形。
+/// FrontEndの名乗ったユーザー。`ユーザー名:パスワード`の形。
 priv fn owner_in(props: Map<str, str>) -> Option<jade.security.Credentials> {
     let .Ok(kv) = try std.text.split_once(props.get_str("owner") ?? "", ":") else { return .None }
     .Some(jade.security.Credentials { user: kv.before.clone(), password: kv.after.clone() })
@@ -170,7 +170,7 @@ priv fn Member.lay_down(m: Member, seat: u32) -> bool {
     rested ?? false
 }
 
-/// 命令を1度だけ行う。同じ番号がまた来たら、前の返事を返す。
+/// コマンドを1度だけ行う。同じ番号がまた来たら、前の返事を返す。
 priv fn Member.once(m: Member, seat: u32, p: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
     let session = p.session ?? 0
     loop {
@@ -208,7 +208,7 @@ priv fn Member.perform_front(m: Member, seat: u32, c: jade.internal.jicp.Command
     let post = Post { sender: sender.clone(), message: x.clone() }
     let taken = m.fronts.with({ mut s => s.at(seat) { mut f =>
         if known { return f.mail.send(post.clone()).is_ok() }
-        // 知らせ直している途中なので、済んでから送る。
+        // 登録し直している途中なので、済んでから送る。
         if f.unsettled { f.held.push(post.clone()) }
         f.unsettled
     } })

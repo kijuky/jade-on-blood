@@ -97,7 +97,7 @@ priv fn Member.mind_door(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.t
     }
 }
 
-/// 開ける口の種類と住所。IIOPでは、住所の鍵は使わない。
+/// 開ける口の種類とアドレス。IIOPでは、アドレスの鍵は使わない。
 priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fails { jade.acl.Bad } {
     match class {
         s if s == HTTP_CLASS => {
@@ -114,7 +114,7 @@ priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fa
     }
 }
 
-/// `class`の種類の口を開けて、メインコンテナーに知らせる。`address`が空なら、既定の住所にする。
+/// `class`の種類の口を開けて、メインコンテナーに知らせる。`address`が空なら、既定のアドレスにする。
 fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     try {
         let (way, host, port) = m.placed(address, class)?
@@ -130,7 +130,7 @@ fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wir
     }
 }
 
-/// 閉じて、同じ住所でまた開けられるようになるまで待つ。
+/// 閉じて、同じアドレスでまた開けられるようになるまで待つ。
 priv fn Member.lock_up(m: Member, gate: Gate) {
     m.see { mut s => s.shutting.push(gate.clone()) }
     while m.see({ mut s => s.gates.any({ g => g == gate }) }) { m.shut_doors.recv() catch { std.sync.ChannelClosed {} => break } }

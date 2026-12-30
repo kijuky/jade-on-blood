@@ -61,7 +61,7 @@ priv fn Member.keep_doors(m: Member, door: jade.wire.Conn) needs { jade.wire.Wir
     }
 }
 
-/// 自分のコンテナーからの頼みと、予備と監視の道具への知らせ。
+/// 自分のコンテナーからの頼みと、バックアップと監視ツールへの通知。
 priv fn Member.run_notices(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     race {
         { m.run_errands() },
@@ -126,7 +126,7 @@ priv fn Member.settle(m: Member) -> bool needs { jade.wire.Wire, std.sys.Clock, 
                 return false
             } catch {
                 jade.wire.Broken { what } => last = what,
-                // まだ、だれの代わりも務めていない予備。
+                // まだ、だれの代わりも務めていないバックアップ。
                 Refused { message, .. } if is_excuse(message) => last = "$addr is not leading",
                 _ => ?,
             }
@@ -162,7 +162,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     }
     let platform = if m.manage(GET_PLATFORM_NAME, [])? is .Text(s) { s.clone() } else { fail jade.acl.Bad { what: "no platform name" } }
     let name = if known.len() > 0 { known } else if m.settings.name.len() > 0 { m.settings.name.clone() } else { UNNAMED }
-    // 名前は、参加の返事を待たずに要る。すぐに命令が届くため。
+    // 名前は、参加の返事を待たずに要る。すぐにコマンドが届くため。
     m.see { mut s =>
         s.platform = platform.clone()
         s.agents = []
@@ -204,10 +204,10 @@ fn Member.node_as(m: Member, name: str, id: u32, platform: str) -> Node { Node {
 
 priv fn Member.spot(m: Member) -> Spot { Spot { host: m.settings.host.clone(), port: m.settings.listen.port() } }
 
-/// ほかのコンテナーから届く、この口の住所。
+/// ほかのコンテナーから届く、この口のアドレス。
 fn Member.url(m: Member) -> str { url_of(m.spot()) }
 
-/// 先にメインコンテナーに知らせ、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。
+/// 先にメインコンテナーに通知、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。
 fn Member.leave(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     m.dismiss_all()
     let name = m.see { mut s => s.name.clone() }

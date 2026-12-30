@@ -9,7 +9,7 @@ import scala.concurrent.duration.*
 import scala.util.Random
 import scala.util.Using
 
-/** 代表を、でたらめな時に落とし続けます。 */
+/** リーダーを、でたらめな時に落とし続けます。 */
 class TwinCrashSuite extends FunSuite {
   // 数を増やして長く試すときは、環境変数 TWIN_CRASHES で変える
   private val crashes = sys.env.get("TWIN_CRASHES").fold(5)(_.toInt)
@@ -23,7 +23,7 @@ class TwinCrashSuite extends FunSuite {
     Program.startProbe(platform.port, "blood", Map("JADE_TWIN" -> ports))
   )
 
-  /** 落とした代表を控えとして動かし直しながら、代表を `left` 回落とします。最後に動いている 2 つを返します。 */
+  /** 落としたリーダーをレプリカとして動かし直しながら、リーダーを `left` 回落とします。最後に動いている 2 つを返します。 */
   @tailrec
   private def crash(platform: JadePlatform, random: Random, left: Int)(
       leader: Twin,
@@ -54,7 +54,7 @@ class TwinCrashSuite extends FunSuite {
     sent
   }
 
-  test(s"代表を $crashes 回落としても、メッセージはなくならず、届いた順に片づける") {
+  test(s"リーダーを $crashes 回落としても、メッセージはなくならず、届いた順に片づける") {
     val seed = Random.nextLong()
     println(s"seed = $seed")
     val (a, b) = (JadePlatform.freePort(), JadePlatform.freePort())

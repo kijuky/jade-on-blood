@@ -2,13 +2,13 @@
 
 [Blood](https://github.com/anomalyco/blood) で書いた、[JADE](https://github.com/kijuky/jade) のコンテナーです。分割コンテナー（split container）の FrontEnd としても、通常のコンテナーとしても参加できます。
 端末側を JVM なしのネイティブの実行ファイルにし、本物の JADE 4.6.0 のメインコンテナーにつなぎます。メインコンテナーになり、本物の JADE のコンテナーを受け入れることもできます。
-Linux の x86_64 では、平文でつなぐ見本の実行ファイルは約 1.1MB で、libc のほかに要るものはありません。
+Linux の x86_64 では、平文でつなぐサンプルの実行ファイルは約 1.1MB で、libc のほかに要るものはありません。
 
 試作の段階です。
 
 ## 使い方
 
-依存に加えます。Blood の版は [`workspace.blood`](workspace.blood) の `toolchain` に合わせてください。
+依存に加えます。Blood のバージョンは [`workspace.blood`](workspace.blood) の `toolchain` に合わせてください。
 
 ```blood
 Package {
@@ -48,7 +48,7 @@ fn join(addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.sys.Clock, std.tas
 }
 ```
 
-見本の [`echo_tcp`](examples/echo_tcp) は、受け取ったメッセージの頭に `echo:` を付けて返します。
+サンプルの [`echo_tcp`](examples/echo_tcp) は、受け取ったメッセージの頭に `echo:` を付けて返します。
 
 ```shell
 blood build echo_tcp.main -o build/echo_tcp

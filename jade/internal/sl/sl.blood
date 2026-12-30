@@ -192,7 +192,7 @@ pub fn Term.field(t: Term, key: str) -> Term {
     .List([])
 }
 
-/// `:X-`で始まる、利用者の決めた項目。
+/// `:X-`で始まる、ユーザーの決めた項目。
 pub fn Term.extras(t: Term) -> Vec<jade.acl.Property> {
     let out: Vec<jade.acl.Property> = []
     let xs = t.items()

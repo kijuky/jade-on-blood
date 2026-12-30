@@ -17,7 +17,7 @@ static void start_engine(void) {
   wasmtime_config_memory_guard_size_set(config, 0);
   // 自分のスレッドを作らせない。
   wasmtime_config_parallel_compilation_set(config, false);
-  // 約束の「使ってよいWASMの機能」（WebAssembly 2.0の範囲）に合わせる。上限を付けられないメモリを使うものは、ここで
+  // プロトコルの「使ってよいWASMの機能」（WebAssembly 2.0の範囲）に合わせる。上限を付けられないメモリを使うものは、ここで
   // 断る。`gc_support`は`externref`に要るので、残す。ホストは参照を渡さないので、中身はいつも`null`になる。
   wasmtime_config_wasm_multi_value_set(config, true);
   wasmtime_config_wasm_bulk_memory_set(config, true);

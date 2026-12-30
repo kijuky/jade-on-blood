@@ -67,7 +67,7 @@ priv fn Member.accept_body(m: Member, boundary: str, body: Vec<u8>) needs { jade
     m.accept_letter(envelope, receivers, payload)?
 }
 
-/// 封筒の宛先に届ける。届かなければ、送り主に知らせる。
+/// エンベロープの宛先に届ける。届かなければ、送り主に知らせる。
 ///
 /// ほかのプラットフォームへは取り次がない。また、このプラットフォームのエージェントを名乗るものは断る。AMSは、送り主が
 /// ここにいるかどうかで、頼みを聞くかを決めるため。

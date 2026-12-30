@@ -21,7 +21,7 @@ priv fn config() -> (jade.Config, str) needs { std.sys.Env, std.sys.Dns } fails 
     (config, name)
 }
 
-/// `利用者名:パスワード`の形の、名乗る利用者。
+/// `ユーザー名:パスワード`の形の、名乗るユーザー。
 priv fn credentials() -> Option<jade.security.Credentials> needs { std.sys.Env } {
     let .Ok(kv) = try std.text.split_once(std.sys.Env.var("JADE_OWNER") ?? "", ":") else { return .None }
     .Some(jade.security.Credentials { user: kv.before.clone(), password: kv.after.clone() })
@@ -32,7 +32,7 @@ priv fn policy(name: str) -> Option<jade.security.Policy> needs { std.sys.Env } 
     try jade.security.Policy.parse(text)
 }
 
-/// 利用者の権限を確かめるメインコンテナーの、決まり。
+/// ユーザーの権限を確かめるメインコンテナーの、決まり。
 priv fn realm() -> Option<jade.security.Realm> needs { std.sys.Env } {
     let .Some(owner) = credentials() else { return .None }
     let users: Option<jade.security.Users> = try jade.security.Users.parse(std.sys.Env.var("JADE_USERS") ?? "")

@@ -14,7 +14,7 @@ priv fn sent(target: str, to: jade.acl.Aid, reply_to: Vec<jade.acl.Aid>) -> Opti
 test "a narrowed permission sends only to the places the host knows" {
     for target in ["@far", "echo@far"] { assert sent(target, at("Echo@FAR", "http://evil"), []) is .Some(m) && m.receivers[0].addresses == ["http://far"] }
     assert sent("*", at(" echo@far ", "http://evil"), []) is .Some(m) && m.receivers[0] == at("echo@far", "http://evil")
-    // 知らない場所と、自分のプラットフォームには、住所を付けない。
+    // 知らない場所と、自分のプラットフォームには、アドレスを付けない。
     for name in ["echo@near", "echo@jade"] { assert sent(name, at(name, "http://evil"), []) is .Some(m) && m.receivers[0].addresses.len() == 0 }
 }
 

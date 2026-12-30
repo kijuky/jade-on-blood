@@ -16,7 +16,7 @@ struct Perch {
     agents: Vec<str> = []
     /// トピックを使うか。
     topical: bool
-    /// FrontEndの名乗った利用者。
+    /// FrontEndの名乗ったユーザー。
     owner: Option<jade.security.Credentials>
 }
 

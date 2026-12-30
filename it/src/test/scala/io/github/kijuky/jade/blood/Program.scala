@@ -106,7 +106,7 @@ object Program {
       Map("JADE_RETRY_MS" -> "300") ++ environment
     )
 
-  /** 見本の実行ファイルです。 */
+  /** サンプルの実行ファイルです。 */
   def example(
       program: String,
       port: Int,
@@ -156,14 +156,19 @@ object Program {
 
   /** 別の JVM の、JADE の分割コンテナーです。[[asker]] と同じエージェントが動きます。 */
   def micro(port: Int, to: String, content: String): Program =
-    micro(port, agents(to, content).last)
+    micro(port, agents(to, content).last, None)
 
-  /** 別の JVM の、JADE の分割コンテナーです。`agents` は `名前:クラス(引数);…` の並びです。 */
-  def micro(port: Int, agents: String): Program =
+  /** 別の JVM の、JADE の分割コンテナーです。`agents` は `名前:クラス(引数);…` の並び、`owner` は `ユーザー名:パスワード` です。 */
+  def micro(
+      port: Int,
+      agents: String,
+      owner: Option[String] = None
+  ): Program =
     java(
       Nil,
       "jade.MicroBoot",
-      Seq("-host", "127.0.0.1", "-port", port.toString, agents)
+      Seq("-host", "127.0.0.1", "-port", port.toString) ++
+        owner.toSeq.flatMap(Seq("-owner", _)) :+ agents
     )
 
   private val replication =
@@ -177,11 +182,11 @@ object Program {
       else option
     })
 
-  /** 予備を持てるメインコンテナーです。 */
+  /** バックアップを持てるメインコンテナーです。 */
   def replicated(port: Int): Program =
     boot(Nil, withReplication(JadeOptions.main(port)))
 
-  /** `main` の予備のメインコンテナーです。[[asker]] と同じエージェントが動きます。 */
+  /** `main` のバックアップのメインコンテナーです。[[asker]] と同じエージェントが動きます。 */
   def backup(port: Int, main: Int, to: String, content: String): Program =
     boot(
       Nil,

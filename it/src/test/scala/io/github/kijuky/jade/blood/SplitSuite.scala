@@ -203,7 +203,7 @@ class SplitSuite extends FunSuite with ReconnectTests {
     })
   }
 
-  test("予備のメインコンテナーにつないでいれば、代わったあとも続く") {
+  test("バックアップのメインコンテナーにつないでいれば、代わったあとも続く") {
     val ports = Seq.fill(2)(JadePlatform.freePort())
     val others = Map("JADE_OTHERS" -> ports.mkString(","))
     Using.resource(Joining.lead(ports.head, "lead0", others))(first => {

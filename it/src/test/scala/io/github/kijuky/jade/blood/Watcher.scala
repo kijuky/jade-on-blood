@@ -12,7 +12,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import scala.annotation.tailrec
 
-/** RMA や Sniffer と同じ土台で作った、画面のない監視の道具。届いた知らせを、短い文にして溜めます。
+/** RMA や Sniffer と同じ土台で作った、画面のない監視ツール。届いた通知を、短い文にして溜めます。
   *
   * `subscribes` なら、RMA と同じように AMS を購読します。
   */
@@ -77,14 +77,14 @@ class Watcher(subscribes: Boolean) extends ToolAgent {
     s"${event.getName.toLowerCase} $detail".trim
   }
 
-  /** `text` で始まる知らせが届くまで待ち、それまでに届いたものと合わせて返します。 */
+  /** `text` で始まる通知が届くまで待ち、それまでに届いたものと合わせて返します。 */
   def await(text: String, seconds: Long = 20): Seq[String] = {
     @tailrec
     def loop(before: Seq[String]): Seq[String] =
       Option(news.poll(seconds, TimeUnit.SECONDS)) match {
         case Some(found) if found.startsWith(text) => before :+ found
         case Some(other)                           => loop(before :+ other)
-        case None => throw AssertionError(s"知らせがありません: $text ($before)")
+        case None => throw AssertionError(s"通知がありません: $text ($before)")
       }
     loop(Nil)
   }

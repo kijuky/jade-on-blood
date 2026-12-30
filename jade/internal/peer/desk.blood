@@ -1,4 +1,4 @@
-/// メインコンテナーとほかのコンテナーからの、命令の受け付け。
+/// メインコンテナーとほかのコンテナーからの、コマンドの受け付け。
 ///
 /// Written with reference to JADE 4.6.0 (jade.imtp.leap.JICP.JICPServer, jade.imtp.leap.NodeSkel).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.

@@ -1,10 +1,10 @@
-/// 控えのあるエージェント。
+/// レプリカエージェント。
 ///
-/// 同じエージェントを、2つ以上のプロセスで動かす。代表だけがJADEとやり取りし、1つ片づけるたびに、新しい状態と、
-/// これから送るものを控えに預ける。控えが受け取ってから、JADEに「届いた」と返し、送るものを送る。代表がいなくなると、
-/// 控えが代表のBackEndを引き取って続きをする。登録も、届いたまま片づいていないメッセージも、BackEndに残っている。
+/// 同じエージェントを、2つ以上のプロセスで動かす。リーダーだけがJADEとやり取りし、1つ片づけるたびに、新しい状態と、
+/// これから送るものをレプリカに預ける。レプリカが受け取ってから、JADEに「届いた」と返し、送るものを送る。リーダーがいなくなると、
+/// レプリカがリーダーのBackEndを引き取って続きをする。登録も、届いたまま片づいていないメッセージも、BackEndに残っている。
 ///
-/// 控えが1つなら、控えがいなくなると、代表は次の1通を片づけずに待つ。控えが2つ以上なら、自分を入れて半分より多く
+/// レプリカが1つなら、レプリカがいなくなると、リーダーは次の1通を片づけずに待つ。レプリカが2つ以上なら、自分を入れて半分より多く
 /// 残っている間は、待たずに続ける。状態はメモリーにだけあるので、残りがそれより少なくなると、なくなることがある。
 namespace jade.replica
 
@@ -18,18 +18,18 @@ pub struct Pair {
     pub listen: std.sys.SocketAddr
     /// ほかのプロセスの`listen`。
     pub peer: std.sys.SocketAddr
-    /// 控えを2つ以上にするときの、残りのプロセスの`listen`。全部で3つか5つにする。
+    /// レプリカを2つ以上にするときの、残りのプロセスの`listen`。全部で3つか5つにする。
     pub others: Vec<std.sys.SocketAddr> = []
-    /// どのプロセスも状態を持たないときに、始めの代表になるか。1つだけを`true`にする。始まるのは、全部がそろったとき。
+    /// どのプロセスも状態を持たないときに、始めのリーダーになるか。1つだけを`true`にする。始まるのは、全部がそろったとき。
     pub first: bool
-    /// 代表からこれだけ便りがなければ、控えが代わる。短すぎても、状態が分かれることはない。
+    /// リーダーからこれだけ便りがなければ、レプリカが代わる。短すぎても、状態が分かれることはない。
     pub patience_ms: u64 = 5_000
     /// 便りの間隔。
     pub beat_ms: u64 = 1_000
     /// プロセスの間の接続に封をする、32バイトの乱数の鍵。持たない相手とは話さない。省くと、`listen`に届くだれもが
     /// 状態を読み書きできるので、信用できるネットワークだけで使う。
     pub key: Option<[u8; 32]> = .None
-    /// 状態を丸ごと預ける間隔。2以上なら、その間は出来事だけを預け、控えは代わるときに`step`をやり直して追いつく。
+    /// 状態を丸ごと預ける間隔。2以上なら、その間は出来事だけを預け、レプリカは代わるときに`step`をやり直して追いつく。
     /// 状態が大きいときに使う。`step`は、同じ状態と出来事には、いつも同じ結果を返すこと。
     pub snapshot_every: u64 = 1
 }
@@ -39,7 +39,7 @@ pub enum Event {
     /// JADEに登録された。始めに1度だけ起きる。
     Born { me: jade.acl.Aid },
     Message(jade.acl.Message),
-    /// [[Want.SetAlarm]]で頼んだ時刻になった。代表が替わる間は遅れる。
+    /// [[Want.SetAlarm]]で頼んだ時刻になった。リーダーが替わる間は遅れる。
     Alarm { name: str },
 }
 
@@ -78,9 +78,9 @@ pub fn run<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, ja
     jade.internal.bytes.unpack(end) catch { jade.acl.Bad { what } => fail jade.Ended.Garbled { what } }
 }
 
-/// エージェントが終わるまで動かし、最後の状態を返す。控えも、代表が終わると一緒に終わる。
+/// エージェントが終わるまで動かし、最後の状態を返す。レプリカも、リーダーが終わると一緒に終わる。
 ///
-/// `step`は、代表が替わると同じ[[Event]]でもう1度呼ばれることがある。外に見えることは、すべて[[Want]]で頼む。
+/// `step`は、リーダーが替わると同じ[[Event]]でもう1度呼ばれることがある。外に見えることは、すべて[[Want]]で頼む。
 /// `config`の`classes`と`drop_down_ms`は使えない。
 pub fn run_events<S: bind.Pack>(config: jade.Config, pair: Pair, start: S, step: (S, Event) -> Next<S> from { step }) -> S needs { jade.wire.Wire, std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.Log } fails { Unheard, jade.Ended } {
     let end = run_encoded(config, pair, jade.internal.bytes.pack(start), { state, e => turn(state, { s => step(s, e) }) })?

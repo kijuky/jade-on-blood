@@ -1,4 +1,4 @@
-/// `echo`を、OpenSSLのTLSでつなぐ見本。
+/// `echo`を、OpenSSLのTLSでつなぐサンプル。
 ///
 /// OpenSSLを呼ぶFFIと、証明書のファイルを読む権限が要るので、`echo`とは分けている。
 Package {

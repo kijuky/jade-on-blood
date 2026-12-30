@@ -5,7 +5,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-/// 同じプラットフォームの中では、LEAPの形で、封筒を付けない。
+/// 同じプラットフォームの中では、LEAPの形で、エンベロープを付けない。
 priv const LEAP: str = "leap.acl.rep"
 priv const TEXT: str = "fipa.acl.rep.string.std"
 
@@ -15,7 +15,7 @@ fn wrap(m: jade.acl.Message) -> Parcel fails { jade.acl.Bad } {
     Parcel { payload: std.bytes.Bytes.into_vec(move out), envelope: .None }
 }
 
-/// ほかのプラットフォームの`to`へ送る、封筒と中身。`from`には、返事の届く住所を付けておくこと。
+/// ほかのプラットフォームの`to`へ送る、エンベロープと中身。`from`には、返事の届くアドレスを付けておくこと。
 fn seal(m: jade.acl.Message, from: jade.acl.Aid, to: jade.acl.Aid, date: u64) -> (jade.internal.mtp.Envelope, Vec<u8>) {
     let payload = std.bytes.of_str(jade.acl.text.write(m))
     // JADEの既定に合わせ、要るときだけ変える。
@@ -27,7 +27,7 @@ fn Parcel.open(p: Parcel) -> jade.acl.Message fails { jade.acl.Bad } {
     let .Some(e) = p.envelope else { return read_leap(p.payload)? }
     let kind = std.text.ascii_lower_str(e.representation)
     let m = if kind == TEXT { jade.acl.text.read(decode(p.payload, e.encoding))? } else if kind == LEAP { read_leap(p.payload)? } else { fail jade.acl.Bad { what: "unknown message form $kind" } }
-    // 中の送り主に住所がなければ、封筒のものを使う。
+    // 中の送り主にアドレスがなければ、エンベロープのものを使う。
     if e.from is .Some(from) {
         let known = m.sender is .Some(s) && s.addresses.len() > 0
         if !known { m.sender = .Some(from.clone()) }
@@ -50,7 +50,7 @@ fn bounce(platform: str, m: jade.acl.Message, to: jade.acl.Aid, why: str) -> Opt
     let .Some(from) = m.sender else { return .None }
     let ams = "ams@$platform"
     if from.name == ams { return .None }
-    // ほかのプラットフォームからの、届かなかった知らせが届かなくても、知らせ返さない。
+    // ほかのプラットフォームからの、届かなかった通知が届かなくても、通知返さない。
     if m.performative == .Failure && from.local_name() == "ams" { return .None }
     if m.properties.any({ p => p.value == "true" && (p.key == "JADE-ignore-failure" || p.key == "JADE-dont-notify-failure") }) { return .None }
     let failure = m.reply(.Failure)

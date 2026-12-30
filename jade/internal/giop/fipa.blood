@@ -1,4 +1,4 @@
-/// FIPAの、封筒とメッセージの並べ方（FIPA SC00084、`fipa.idl`の`FipaMessage`）。
+/// FIPAの、エンベロープとメッセージの並べ方（FIPA SC00084、`fipa.idl`の`FipaMessage`）。
 ///
 /// Written with reference to JADE 4.6.0 (jade.mtp.iiop.MessageTransportProtocol, fipa.idl).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -8,7 +8,7 @@ namespace jade.internal.giop
 /// 入れ子のエージェントの名前（`resolvers`）を、読む深さの上限。
 priv const DEPTH_MAX: u64 = 16
 
-/// 封筒と、実際に届ける相手と、中身。封筒が並んでいれば、後ろのものの書いてある項目が勝つ。
+/// エンベロープと、実際に届ける相手と、中身。エンベロープが並んでいれば、後ろのものの書いてある項目が勝つ。
 pub fn Arguments.read_message(mut a: Arguments) -> (jade.internal.mtp.Envelope, Vec<jade.acl.Aid>, Vec<u8>) fails { jade.acl.Bad } {
     let e = jade.internal.mtp.Envelope { to: [], from: .None, representation: "", encoding: "", length: 0, date: 0 }
     let intended: Vec<jade.acl.Aid> = []
@@ -84,7 +84,7 @@ priv fn Cdr.skip_date(mut c: Cdr) fails { jade.acl.Bad } {
     let _ = c.u8()?
 }
 
-/// `receiver`へ届ける、1つの封筒と中身。
+/// `receiver`へ届ける、1つのエンベロープと中身。
 pub fn write_message(e: jade.internal.mtp.Envelope, receiver: jade.acl.Aid, payload: Vec<u8>) -> std.bytes.Bytes fails { jade.acl.Bad } {
     let out = std.bytes.Bytes.new()
     put_u32(mut out, 1)

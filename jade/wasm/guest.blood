@@ -1,7 +1,7 @@
 /// 動いているモジュール。
 namespace jade.wasm
 
-/// ホストの関数のモジュール名。約束の版を表す。
+/// ホストの関数のモジュール名。プロトコルのバージョンを表す。
 priv const ABI: str = "jade_agent_1"
 
 /// 移動の会話の`:protocol`。
@@ -17,7 +17,7 @@ struct Step {
     saved: Option<Vec<u8>> = .None
 }
 
-/// [[Guest.close]]するまで、実行環境の中に残る。
+/// [[Guest.close]]するまで、ランタイムの中に残る。
 struct Guest { id: u64, reach: Reach, limits: Limits }
 
 /// 読み込む。まだ動かさない。

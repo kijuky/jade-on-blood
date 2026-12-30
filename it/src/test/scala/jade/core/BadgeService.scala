@@ -1,6 +1,6 @@
 package jade.core
 
-/** メインコンテナーに参加するときに、起動の引数 `owner` の利用者として名乗ります。JADE-S の認証のサービスと同じ、値の渡し方です。 */
+/** メインコンテナーに参加するときに、起動の引数 `owner` のユーザーとして名乗ります。JADE-S の認証のサービスと同じ、値の渡し方です。 */
 class BadgeService extends BaseService {
   override def getName: String = "jade.core.Badge"
 

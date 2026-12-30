@@ -1,4 +1,4 @@
-/// メッセージをそのまま返すエージェントの見本。接続の張り方は決めず、`echo_tcp`と`echo_tls`が選ぶ。
+/// メッセージをそのまま返すエージェントのサンプル。接続の張り方は決めず、`echo_tcp`と`echo_tls`が選ぶ。
 Package {
     name: "echo"
     caps: [.Net, .Clock, .Scheduler, .Env, .Stdio]

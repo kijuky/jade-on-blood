@@ -1,4 +1,4 @@
-/// 監視の道具（RMA、Sniffer、Introspector）への知らせの書き方。
+/// 監視ツール（RMA、Sniffer、Introspector）への通知の書き方。
 ///
 /// Written with reference to JADE 4.6.0 (jade.domain.introspection.IntrospectionOntology).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -7,7 +7,7 @@ namespace jade.internal.sl
 
 pub const INTROSPECTION: str = "JADE-Introspection"
 
-/// 道具からの頼みと、道具への知らせか。
+/// ツールからの頼みと、ツールへの通知か。
 pub fn is_introspection(m: jade.acl.Message) -> bool { m.ontology is .Some(o) && std.text.eq_ignore_ascii_case(o, INTROSPECTION) }
 
 /// `what`が起きた、という内容。述語の引数は、名前を付けずに並べる。

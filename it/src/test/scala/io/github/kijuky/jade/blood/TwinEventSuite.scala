@@ -5,7 +5,7 @@ import jade.lang.acl.ACLMessage
 import scala.util.Random
 import scala.util.Using
 
-/** 控えのあるエージェントの、メッセージのほかの出来事と、控えとの接続の鍵。 */
+/** レプリカエージェントの、メッセージのほかの出来事と、レプリカとの接続の鍵。 */
 class TwinEventSuite extends DiarySuite {
   private def withTwins(
       environment: Map[String, String] = Map.empty
@@ -19,7 +19,7 @@ class TwinEventSuite extends DiarySuite {
   private def newKey(): String =
     Random.nextBytes(32).map(b => f"$b%02x").mkString
 
-  test("頼んだ時刻になると知らせ、やめた分は知らせない") {
+  test("頼んだ時刻になると通知、やめた分は知らせない") {
     withTwins()((platform, _) => {
       platform.tell("blood", "later 1500 slow")
       platform.tell("blood", "later 500 quick")
@@ -31,7 +31,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("代表が落ちても、頼んだ時刻のことは控えが知らせる") {
+  test("リーダーが落ちても、頼んだ時刻のことはレプリカが知らせる") {
     withTwins()((platform, twins) => {
       assertAnswer(platform, "a", "1:a")
       platform.tell("blood", "later 3000 b")
@@ -51,7 +51,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("トピックと DF の購読は、代表が落ちたあとも、BackEnd の作り直しのあとも続く") {
+  test("トピックと DF の購読は、リーダーが落ちたあとも、BackEnd の作り直しのあとも続く") {
     withTwins(Map("JADE_TOPICS" -> "1"))((platform, twins) => {
       def publish(content: String): Unit = {
         val message = ACLMessage(ACLMessage.INFORM)
@@ -90,7 +90,7 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("状態を丸ごと送らなくても、控えは出来事から追いつく") {
+  test("状態を丸ごと送らなくても、レプリカは出来事から追いつく") {
     withTwins(Map("JADE_TWIN_EVERY" -> "1000"))((platform, twins) => {
       assertAnswer(platform, "pad 1000000", "padded")
       (1 to 20).foreach(i => assertAnswer(platform, s"m$i", s"$i:m$i"))
@@ -108,11 +108,11 @@ class TwinEventSuite extends DiarySuite {
     })
   }
 
-  test("鍵の合う控えとだけ話し、代表が落ちれば引き継ぐ") {
+  test("鍵の合うレプリカとだけ話し、リーダーが落ちれば引き継ぐ") {
     withTwins(Map("JADE_TWIN_KEY" -> newKey()))((platform, twins) => {
       assertAnswer(platform, "a", "1:a")
       twins.standby.crash()
-      // 別の鍵の控えは、写しを受け取れない
+      // 別の鍵のレプリカは、写しを受け取れない
       Using.resource(
         twins.startStandby(Map("JADE_TWIN_KEY" -> newKey()))
       )(stranger => {

@@ -1,4 +1,4 @@
-/// 自分のコンテナーのエージェントのための、メインコンテナーへの知らせ。
+/// 自分のコンテナーのエージェントのための、メインコンテナーへの通知。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.management.AgentManagementProxy,
 /// jade.core.messaging.TopicManagementService).

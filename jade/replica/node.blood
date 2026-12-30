@@ -1,7 +1,7 @@
 /// ほかのプロセスとの、やり取りの口。
 namespace jade.replica
 
-/// 代表と控えのうちの1つ。使い終えたら[[Node.close]]する。
+/// リーダーとレプリカのうちの1つ。使い終えたら[[Node.close]]する。
 struct Node {
     pair: Pair
     priv place: std.sync.Shared<Mutex<Place>>

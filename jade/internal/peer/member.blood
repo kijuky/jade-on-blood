@@ -1,6 +1,6 @@
 /// 本物のJADEのメインコンテナーに、通常のコンテナーとして参加する。
 ///
-/// メインコンテナーとほかのコンテナーは、こちらの口へつなぎに来る。こちらからは、命令ごとに短い接続を張る。
+/// メインコンテナーとほかのコンテナーは、こちらの口へつなぎに来る。こちらからは、コマンドごとに短い接続を張る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.ServiceManagerImpl, jade.imtp.leap.LEAPIMTPManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -15,15 +15,15 @@ pub struct Settings {
     pub host: str
     /// 名乗る名前。空なら、メインコンテナーが決める。
     pub name: str
-    /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーか、その予備になる。
+    /// 受け持つプラットフォームの名前。あれば、参加するのではなく、メインコンテナーか、そのバックアップになる。
     pub platform: Option<str>
-    /// ほかのメインコンテナー。動いているものがあれば、その予備になる。
+    /// ほかのメインコンテナー。動いているものがあれば、そのバックアップになる。
     pub rivals: Vec<std.sys.SocketAddr> = []
-    /// ほかのコンテナーへの命令を圧縮するか。
+    /// ほかのコンテナーへのコマンドを圧縮するか。
     pub squeeze: bool = false
-    /// 利用者の権限を確かめるなら、その決まり。
+    /// ユーザーの権限を確かめるなら、その決まり。
     pub realm: Option<jade.security.Realm> = .None
-    /// 参加するときに名乗る利用者。
+    /// 参加するときに名乗るユーザー。
     pub login: Option<jade.security.Login> = .None
     /// はじめから開ける、ほかのプラットフォームへの口。
     pub gates: Vec<Gate> = []
@@ -63,7 +63,7 @@ struct State {
     mains: Vec<std.sys.SocketAddr>
     platform: str = ""
     name: str = ""
-    /// メインコンテナーを指すもの。命令を送るたびに尋ねないように取っておく。
+    /// メインコンテナーを指すもの。コマンドを送るたびに尋ねないように取っておく。
     main: Option<Node> = .None
     /// ここにいるエージェント。
     agents: Vec<str> = []
@@ -82,11 +82,11 @@ struct State {
     routes: Vec<Route> = []
     claims: Vec<Claim> = []
     subscriptions: Vec<Subscription> = []
-    /// 監視の道具と、それの見ているエージェント。
+    /// 監視ツールと、それの見ているエージェント。
     gazes: Vec<Gaze> = []
     /// メインコンテナーを務めているか。
     reigning: bool = false
-    /// メインコンテナーか、その予備のときだけ使う。
+    /// メインコンテナーか、そのバックアップのときだけ使う。
     registry: Registry
     ring: Ring
 }
@@ -106,23 +106,23 @@ pub struct Member {
     asks: std.sync.Channel<Ask>
     /// 自分のコンテナーからの頼み。
     errands: std.sync.Channel<Ask>
-    /// 予備への知らせ。
+    /// バックアップへの通知。
     news: std.sync.Channel<News>
     /// 開けたい口と、それを知らせる鈴。
     doors: std.sync.Channel<Doorway>
     bells: std.sync.Channel<()>
-    /// 口を1つ閉じた知らせ。
+    /// 口を1つ閉じた通知。
     shut_doors: std.sync.Channel<()>
-    /// 監視の道具への知らせ。
+    /// 監視ツールへの通知。
     sights: std.sync.Channel<Sight>
-    /// メッセージを取り出したことまで見ている道具があるか。
+    /// メッセージを取り出したことまで見ているツールがあるか。
     deep: std.sync.Shared<std.sync.Atomic<bool>>
     /// メインコンテナーで起きたこと。
     happenings: std.sync.Channel<Happening>
     fronts: Mutex<Fronts>
-    /// 参加できた、または、もう参加できない知らせ。
+    /// 参加できた、または、もう参加できない通知。
     joined: std.sync.WaitFlag
-    /// 参加をやめた知らせ。待たせていた生存の確認に答える。
+    /// 参加をやめた通知。待たせていた生存の確認に答える。
     gone: std.sync.WaitFlag
 }
 
@@ -171,7 +171,7 @@ fn drop_ask(move a: Ask) {
 
 fn Member.see<R>(m: Member, f: |mut State| -> R from { f }) -> R { m.state.with(f) }
 
-/// メインコンテナーか、その予備か。
+/// メインコンテナーか、そのバックアップか。
 pub fn Member.is_office(m: Member) -> bool { m.settings.platform is .Some(_) }
 
 /// 今、メインコンテナーを務めているか。
@@ -191,7 +191,7 @@ pub fn Member.is_ours(m: Member, name: str) -> bool { std.text.ends_with(std.tex
 
 pub fn Member.platform(m: Member) -> str { m.see { mut s => s.platform.clone() } }
 
-/// ほかのプラットフォームから届く住所。
+/// ほかのプラットフォームから届くアドレス。
 pub fn Member.addresses(m: Member) -> Vec<str> {
     m.see { mut s => s.addresses() }
 }

@@ -29,7 +29,7 @@ fn searching_at(df: jade.acl.Aid, template: jade.internal.sl.Term, max: u64, dep
     request(df, "search", template, .Some(limits.term()), id)
 }
 
-/// `me`のプラットフォームのDFを、`parent`の子にする頼み。`addresses`は、`parent`から届く住所。
+/// `me`のプラットフォームのDFを、`parent`の子にする頼み。`addresses`は、`parent`から届くアドレス。
 pub fn federating(me: jade.acl.Aid, addresses: Vec<str>, parent: jade.acl.Aid, id: str) -> jade.acl.Message {
     let service = Service { name: "df-service", kind: CHILD, protocols: ["fipa-request"], ontologies: [ONTOLOGY.clone()], languages: ["fipa-sl0"] }
     request(parent, "register", child(me, addresses, [service]).write(), .None, id)
@@ -44,7 +44,7 @@ priv fn child(me: jade.acl.Aid, addresses: Vec<str>, services: Vec<Service>) -> 
     Description { agent: .Some(df), services: services.clone(), protocols: ["fipa-request"], ontologies: [ONTOLOGY.clone()], languages: ["fipa-sl0"] }
 }
 
-/// 知らせは[[found]]で読む。JADEが起動し直しても続けるには、[[jade.Container.send_standing]]などで送る。
+/// 通知は[[found]]で読む。JADEが起動し直しても続けるには、[[jade.Container.send_standing]]などで送る。
 pub fn subscribing(me: jade.acl.Aid, template: Description, id: str) -> jade.acl.Message {
     let x = jade.internal.sl.Term.Symbol("?x")
     let result = jade.internal.sl.Term.List([.Word("result"), action(address(me), "search", template.write(), .Some(limit("-1").term())), x.clone()])
@@ -58,7 +58,7 @@ pub fn subscribing(me: jade.acl.Aid, template: Description, id: str) -> jade.acl
 /// 購読をやめる。DFは、内容のない取り消しを、会話の名前で見分ける。返事はない。
 pub fn unsubscribing(me: jade.acl.Aid, id: str) -> jade.acl.Message { subscription(address(me), .Cancel, id) }
 
-/// 検索の結果か、購読の知らせに載っている項目。
+/// 検索の結果か、購読の通知に載っている項目。
 pub fn found(reply: jade.acl.Message) -> Vec<Description> fails { jade.Refused, jade.acl.Bad } {
     if reply.performative != .Inform { fail refusal(reply) }
     // ((result (action ...) (sequence (df-agent-description ...) ...))) か ((= (iota ...) (sequence ...)))

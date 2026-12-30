@@ -2,7 +2,7 @@ package io.github.kijuky.jade.blood
 
 import scala.util.Using
 
-/** 代表がいなくなっても、控えが続きをします。 */
+/** リーダーがいなくなっても、レプリカが続きをします。 */
 class TwinSuite extends DiarySuite {
   private def withTwins(body: (JadePlatform, Relay, Twins) => Unit): Unit =
     Using.resource(JadePlatform())(platform => {
@@ -16,7 +16,7 @@ class TwinSuite extends DiarySuite {
   private def assertQuiet(platform: JadePlatform): Unit =
     assertEquals(platform.nextContent(seconds = 2), None)
 
-  test("代表が落ちると、控えが続きの状態で引き継ぐ") {
+  test("リーダーが落ちると、レプリカが続きの状態で引き継ぐ") {
     withTwins((platform, _, twins) => {
       assertAnswer(platform, "a", "1:a")
       assertAnswer(platform, "b", "2:b")
@@ -27,9 +27,9 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("代表が落ちた時点で届いていたメッセージも、なくならず、順番も変わらない") {
+  test("リーダーが落ちた時点で届いていたメッセージも、なくならず、順番も変わらない") {
     withTwins((platform, _, twins) => {
-      // 控えが答えないので、代表は 1 通目を片づけられず、残りは JADE にたまる
+      // レプリカが答えないので、リーダーは 1 通目を片づけられず、残りは JADE にたまる
       twins.toStandby.block()
       val sent = (1 to 5).map(i => s"m$i")
       sent.foreach(platform.tell("blood", _))
@@ -41,7 +41,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("控えに預けたあと、JADE に受け取ったと返す前に落ちても、1 回だけ片づける") {
+  test("レプリカに預けたあと、JADE に受け取ったと返す前に落ちても、1 回だけ片づける") {
     withTwins((platform, relay, twins) => {
       relay.block()
       relay.loseNextResponse(Side.Inp)
@@ -53,7 +53,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("控えに預けたあと、送る前に落ちても、控えが送る") {
+  test("レプリカに預けたあと、送る前に落ちても、レプリカが送る") {
     withTwins((platform, relay, twins) => {
       relay.block()
       relay.cut(Side.Out)
@@ -84,7 +84,7 @@ class TwinSuite extends DiarySuite {
       assertAnswer(platform, "a", "1:a")
       twins.leader.crash()
       platform.killMember()
-      // どこまで受け取ったかを覚えていた BackEnd がいないので、控えの送り直しを見分けられない
+      // どこまで受け取ったかを覚えていた BackEnd がいないので、レプリカの送り直しを見分けられない
       assertEquals(
         Seq.fill(2)(platform.next()).flatten.map(_.getSender.getLocalName),
         Seq("ams", "blood")
@@ -104,7 +104,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("止まっていた代表が戻っても、更新は捨てられ、控えになって次に引き継ぐ") {
+  test("止まっていたリーダーが戻っても、更新は捨てられ、レプリカになって次に引き継ぐ") {
     withTwins((platform, _, twins) => {
       assertAnswer(platform, "a", "1:a")
       twins.leader.freeze()
@@ -120,7 +120,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("代表と控えの間だけが切れても、続きをするのは片方だけ") {
+  test("リーダーとレプリカの間だけが切れても、続きをするのは片方だけ") {
     withTwins((platform, _, twins) => {
       assertAnswer(platform, "a", "1:a")
       twins.toStandby.block()
@@ -136,7 +136,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("控えが落ちると、代表は次の 1 通を片づけずに待ち、控えが戻ると続ける") {
+  test("レプリカが落ちると、リーダーは次の 1 通を片づけずに待ち、レプリカが戻ると続ける") {
     withTwins((platform, _, twins) => {
       twins.standby.crash()
       platform.tell("blood", "a")
@@ -148,7 +148,7 @@ class TwinSuite extends DiarySuite {
     })
   }
 
-  test("頼まれて終わると、控えも一緒に終わる") {
+  test("頼まれて終わると、レプリカも一緒に終わる") {
     withTwins((platform, _, twins) => {
       assertAnswer(platform, "a", "1:a")
       assertAnswer(platform, "stop", "bye")

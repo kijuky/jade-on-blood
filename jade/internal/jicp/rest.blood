@@ -52,7 +52,7 @@ fn Link.lie_down(l: Link, fd: jade.wire.Conn) -> Option<Outcome> needs { jade.wi
 
 /// 休みを終える。
 ///
-/// 印を見て待っているINPは、知らせを1つ受けるとつなぎ始める。印の付かない間に切れたINPは、自分でつなぎ直す。
+/// 印を見て待っているINPは、通知を1つ受けるとつなぎ始める。印の付かない間に切れたINPは、自分でつなぎ直す。
 fn Link.get_up(l: Link) {
     let lost = l.session.with { mut s =>
         let was = s.resting

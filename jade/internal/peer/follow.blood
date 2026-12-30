@@ -1,4 +1,4 @@
-/// 予備として、メインコンテナーに加わり、見張る。
+/// バックアップとして、メインコンテナーに加わり、見張る。
 ///
 /// Written with reference to JADE 4.6.0 (jade.core.replication.MainReplicationService, jade.imtp.leap.LEAPIMTPManager).
 /// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
@@ -11,16 +11,16 @@ priv const BEAT_MS: u64 = 1000
 priv const HUSH_MS: u64 = 3000
 /// 続けてこれだけ答えなければ、メインコンテナーはいなくなったとみなす。
 priv const MISSES: u32 = 3
-/// 先に加わった予備が代わるのを待つ、見張りの回数。
+/// 先に加わったバックアップが代わるのを待つ、見張りの回数。
 priv const COURTESY: u32 = 15
 
-/// 予備か、務めているメインコンテナーの、次のありよう。
+/// バックアップか、務めているメインコンテナーの、次のありよう。
 @derive(Copy)
 enum Turn {
     Leave,
     /// 代わりを務める。
     Lead,
-    /// ほかのメインコンテナーの予備になる。
+    /// ほかのメインコンテナーのバックアップになる。
     Follow(std.sys.SocketAddr),
     /// ほかのメインコンテナーを探し直す。
     Seek,
@@ -28,7 +28,7 @@ enum Turn {
 
 fn is_excuse(message: str) -> bool { std.text.starts_with(message, STANDBY) || std.text.starts_with(message, UNDECIDED) }
 
-/// 最初に、ほかのメインコンテナーの予備になるか、自分が務めるかを決める。
+/// 最初に、ほかのメインコンテナーのバックアップになるか、自分が務めるかを決める。
 ///
 /// 動いているものが見つからなければ、務める。同時に決めようとしている相手がいれば、番号の小さいほうに譲る。
 fn Member.seek(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks } fails { Refused, jade.acl.Bad } {
@@ -50,7 +50,7 @@ fn Member.seek(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks } fail
 /// ほかのメインコンテナーの、今のありよう。
 @derive(Copy)
 enum Stance {
-    /// この住所のものが、務めている。
+    /// このアドレスのものが、務めている。
     Leading(std.sys.SocketAddr),
     /// 務める見込みなので、決まるのを待つ。
     Waiting,
@@ -74,7 +74,7 @@ priv fn Member.sound(m: Member, addr: std.sys.SocketAddr) -> Stance needs { jade
                 let found: Option<str> = try m.hail(a)
                 if found is .Some(_) { return .Leading(a) }
             }
-            // そのメインコンテナーがもういないなら、予備が代わる。
+            // そのメインコンテナーがもういないなら、バックアップが代わる。
             .Waiting
         },
         _ => ?,
@@ -87,7 +87,7 @@ priv fn Member.hail(m: Member, addr: std.sys.SocketAddr) -> str needs { jade.wir
     platform.clone()
 }
 
-/// `addr`のメインコンテナーに、予備として加わる。
+/// `addr`のメインコンテナーに、バックアップとして加わる。
 fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let platform = m.hail(addr)?
     m.choose(addr)
@@ -101,7 +101,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
         s.ring = Ring {}
         if s.name == MAIN_NAME { UNNAMED.clone() } else if s.name.len() > 0 { s.name.clone() } else { UNNAMED.clone() }
     }
-    // この返事の前に、これまでのコンテナーと、ほかの予備を教えられる。
+    // この返事の前に、これまでのコンテナーと、ほかのバックアップを教えられる。
     let _ = m.manage(ADD_REPLICA, [.Text(m.url()), .Flag(false)])?
     let services: Vec<Value> = []
     for x in [MANAGEMENT, MESSAGING, NOTIFICATION, TOPICS, REPLICATION] { services.push(.Service { name: x.clone() }) }
@@ -121,7 +121,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
     m.settle_perches()?
 }
 
-/// ほかのメインコンテナーと予備を、並びの順に。
+/// ほかのメインコンテナーとバックアップを、並びの順に。
 priv fn Member.find_mates(m: Member, own: str) -> Vec<(u32, Node)> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let .Many(slices) = m.manage(FIND_ALL_SLICES, [.Text(REPLICATION)])? else { return [] }
     let out: Vec<(u32, Node)> = []
@@ -174,13 +174,13 @@ fn Member.shadow(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std
     }
 }
 
-/// `url`の予備が、メインコンテナーになった。
+/// `url`のバックアップが、メインコンテナーになった。
 priv fn Ring.hail(mut r: Ring, url: str) {
     let .Some(at) = r.ahead.find_index({ n => n.spots.any({ s => url_of(s) == url }) }) else { return }
     if Vec.try_remove(mut r.ahead, at) is .Some(node) { r.leader = .Some(node) }
 }
 
-/// メインコンテナーが、こちらを予備として知っているか。
+/// メインコンテナーが、こちらをバックアップとして知っているか。
 priv fn Member.is_enlisted(m: Member) -> bool needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let (main, name) = m.see { mut s => (s.mains[0], s.name.clone()) }
     let back = m.exchange_within(main, Call { code: FIND_SLICE, object: 0, params: [.Text(REPLICATION), .Text(name)] }, HUSH_MS)?.first()

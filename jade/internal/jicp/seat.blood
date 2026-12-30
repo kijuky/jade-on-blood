@@ -27,7 +27,7 @@ priv const WAITING_MS: u64 = 200
 /// `seat`の続きを始める。
 ///
 /// INPは、BackEndが「INPがない」と知らせてくるまでつながない。前の持ち主へ配りかけのコマンドがある間につなぐと、
-/// BackEndが固まる（`InpConnectionHolder.setConnection`が、錠を持ったまま、その錠を待つ仕事の終わりを待つ）。
+/// BackEndが固まる（`InpConnectionHolder.setConnection`が、ロックを持ったまま、そのロックを待つ仕事の終わりを待つ）。
 /// 配るものができれば、前の持ち主がいないことに、BackEndは長くても60秒で気付く。
 pub fn Link.resume(settings: Settings, seat: Seat) -> Link {
     let l = Link.new(settings)

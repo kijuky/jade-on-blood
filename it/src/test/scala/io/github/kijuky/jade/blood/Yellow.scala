@@ -20,12 +20,12 @@ import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** JADE の `DFService` で DF を、`AMSService` で AMS を使う、JADE のエージェント。DF からの知らせは、`heard` に入ります。 */
+/** JADE の `DFService` で DF を、`AMSService` で AMS を使う、JADE のエージェント。DF からの通知は、`heard` に入ります。 */
 class Yellow extends Agent {
   private val heard: BlockingQueue[Seq[DFAgentDescription]] =
     LinkedBlockingQueue()
 
-  /** 次の知らせです。項目の名前と、サービスがあるかどうかです。 */
+  /** 次の通知です。項目の名前と、サービスがあるかどうかです。 */
   def news(seconds: Long = 20): Option[(String, Boolean)] =
     Option(heard.poll(seconds, TimeUnit.SECONDS))
       .flatMap(_.headOption)

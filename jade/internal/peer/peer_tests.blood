@@ -46,7 +46,7 @@ test "a letter keeps its text in either encoding" {
         let (envelope, payload) = seal(mail(text), from, jade.acl.Aid.of("b@Q"), 0)
         let got = Parcel { payload, envelope: .Some(envelope) }.open()?
         assert got.text() == text
-        // 返事が届くように、封筒の住所が付く。
+        // 返事が届くように、エンベロープのアドレスが付く。
         assert got.sender == .Some(from.clone())
     }
     let (envelope, _payload) = seal(mail(""), from, from, 0)
