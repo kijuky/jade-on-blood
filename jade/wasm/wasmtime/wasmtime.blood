@@ -3,7 +3,7 @@ namespace jade.wasm.wasmtime
 
 shareable extern service Shim {
     fn open(own: [u8]) -> u64 = "jade_wasmtime_open"
-    fn load(g: u64, code: [u8], memory: u32, table: u32) -> i32 = "jade_wasmtime_load"
+    fn load(g: u64, code: [u8], memory: u32, table: u32, tables: u32, instructions: u64) -> i32 = "jade_wasmtime_load"
     fn exports(g: u64, name: [u8], params: u32, results: u32) -> i32 = "jade_wasmtime_exports"
     fn has_memory(g: u64) -> i32 = "jade_wasmtime_has_memory"
     fn imports(g: u64, name: [u8]) -> i32 = "jade_wasmtime_imports"
@@ -24,7 +24,7 @@ pub layer Wasmtime: jade.wasm.engine.Engine needs { Shim } {
     fn open(code: [u8], room: jade.wasm.engine.Room) -> u64 fails { jade.wasm.engine.Broken } {
         let g = Shim.open(std.bytes.of_str(room.own))
         errdefer Shim.close(g)
-        check(g, Shim.load(g, code, room.memory, room.table))?
+        check(g, Shim.load(g, code, room.memory, room.table, room.tables, room.instructions))?
         g
     }
 

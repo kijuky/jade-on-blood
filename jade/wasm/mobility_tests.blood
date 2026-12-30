@@ -134,3 +134,30 @@ test "the sends of a minute are counted together" {
         g.close()
     }
 }
+
+test "only a move that this agent gave up is cancelled when the agent it made speaks up" {
+    provide { Toys, std.sys.Random.Live, Ticks } {
+        let h = Hosts.new(anyone())
+        defer Hosts.close(move h)
+        let w = World.new(1)
+        w.spawn(h, anyone())?
+        let r = w.sites[0].residents[0].clone()
+        let order = jade.acl.Message { performative: .Request, sender: .Some(jade.acl.Aid.of("tester@out")), content: .Text("go to dock@b") }
+        let gone = ""
+        for e in r.receive(h.a, order) { if e is .Send(m) { gone = m.conversation_id ?? "" } }
+        let _ = r.wake(h.a)
+        assert r.phase is .Running { .. }
+        assert answers(r, h.a, gone) == [.Cancel]
+        assert answers(r, h.a, "another") == []
+    }
+}
+
+/// `b`に作られたと名乗るものへの返事。
+priv fn answers(r: Resident, h: Host, conversation: str) -> Vec<jade.acl.Performative> needs { jade.wasm.engine.Engine, std.sys.Clock, std.sys.Random } {
+    let created = Handoff.Created.to(r.own, conversation)
+    created.sender = .Some(jade.acl.Aid.of("counter@b"))
+    let now = r.clone()
+    let out: Vec<jade.acl.Performative> = []
+    for e in now.receive(h, created) { if e is .Send(m) { out.push(m.performative) } }
+    out
+}

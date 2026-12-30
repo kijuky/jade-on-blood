@@ -14,6 +14,8 @@ struct Resident {
     meters: Meters = Meters {}
     /// モジュールのタイマーが鳴る時刻。単調な時計のナノ秒。移動先には運ばない。
     alarm: Option<u64> = .None
+    /// 自分がやめた移動の会話。
+    aborted: Vec<str> = []
 }
 
 /// 新しく起動する。
@@ -88,16 +90,10 @@ priv fn Resident.converse(mut r: Resident, h: Host, m: jade.acl.Message, handoff
         (.Transfer, _) => if visit is .Some(_) { out.push(.Send(Handoff.Transferred.to(sender, conversation))) },
         (.Cancelled, .Waiting { arrival, before }) => if arrival.is_with(conversation, sender) { r.abandon(h, arrival, before, mut out) },
         (.Agreed { needed }, .Asking { guest, trip }) => if trip.conversation == conversation { r.create(h, guest, trip, needed, mut out) },
-        (.Created, .Creating { guest, trip }) => if trip.conversation == conversation {
-            r.depart(h, guest, trip, sender, mut out)
-        } else {
-            out.push(.Send(Handoff.Cancelled.to(sender, conversation)))
-        },
-        (.Created, .Gone(away)) => {
-            let answer: Handoff = if away.conversation == conversation { .Transfer } else { .Cancelled }
-            out.push(.Send(answer.to(sender, conversation)))
-        },
-        (.Created, _) => out.push(.Send(Handoff.Cancelled.to(sender, conversation))),
+        (.Created, .Creating { guest, trip }) if trip.conversation == conversation => r.depart(h, guest, trip, sender, mut out),
+        (.Created, .Gone(away)) if away.conversation == conversation => out.push(.Send(Handoff.Transfer.to(sender, conversation))),
+        // 覚えのない会話には答えない。前のプロセスが、本人を移した会話かもしれない。取り消すと、本人が消える。
+        (.Created, _) => if r.aborted.contains(conversation) { out.push(.Send(Handoff.Cancelled.to(sender, conversation))) },
         (.Transferred, .Gone(away)) => if away.conversation == conversation && !away.confirmed { r.follow(h, away, mut out) },
         (.Depart, .Running { guest }) => if h.take_order(conversation) is .Some(o) { r.obey(h, guest, o, mut out) },
         (.Depart, _) => if h.take_order(conversation) is .Some(_) { out.push(.Log("${r.own.name}: cannot move now")) },

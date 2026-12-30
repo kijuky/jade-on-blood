@@ -21,9 +21,11 @@ typedef struct {
   wasmtime_module_t *module;
   wasmtime_instance_t instance;
   bytes own; // `self`が返すもの。
+  uint64_t instructions; // 1回の呼び出しで動かす命令の数の上限。
 
-  // 進めている呼び出し。
+  // 進めている呼び出し。`future`は、終わるまで、呼んだ関数も引数もここから読む。
   wasmtime_call_future_t *future;
+  wasmtime_func_t running;
   wasm_trap_t *trap;
   wasmtime_error_t *error;
   wasmtime_val_t args[2];
@@ -52,7 +54,7 @@ bool shim_set(bytes *to, const uint8_t *at, size_t length);
 // モジュールに渡す関数を、`linker`に載せる。
 wasmtime_error_t *shim_link(wasmtime_linker_t *linker);
 
-// 計算の途中でも、ときどき戻るようにする。
+// 命令を0から数え直す。計算の途中でも、ときどき戻るようにする。
 int shim_refuel(guest *g);
 
 static inline wasmtime_context_t *shim_context(guest *g) { return wasmtime_store_context(g->store); }

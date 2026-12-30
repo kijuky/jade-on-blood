@@ -1,9 +1,11 @@
 namespace jade.wasm.wasmtime
 
 /// `sections`は、モジュールの先頭の8バイトのあと。16進数で書く。
-priv fn start(sections: str) -> u64 needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } {
+priv fn start(sections: str) -> u64 needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } { start_within(sections, 1_000_000)? }
+
+priv fn start_within(sections: str, instructions: u64) -> u64 needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } {
     let code = std.enc.hex_decode_vec("0061736d01000000$sections") catch { std.Malformed { .. } => [] }
-    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: "x", memory: 1_048_576, table: 10 })?
+    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: "x", memory: 1_048_576, table: 10, tables: 2, instructions })?
     finish(id)?
     id
 }
@@ -43,6 +45,67 @@ test "features outside the protocol are refused" {
                 taken.push(name.clone())
             }
             assert taken == []
+        }
+    }
+}
+
+/// どれも、`(i32, i32)`の2つ目だけを使う。
+///
+///     loop   (loop (br_if 0 (local.tee 1 (i32.sub (local.get 1) (i32.const 1)))))
+///     fill   (memory.fill (local.get 0) (i32.const 7) (local.get 1))
+///     widen  (drop (table.grow 0 (ref.null extern) (local.get 1)))
+priv const COUNTED: str = "010b0260017f017f60027f7f00030504000101010404016f00000503010001072805066d656d6f7279020005616c6c6f630000046c6f6f7000010466696c6c000205776964656e00030a2d0405004180080b0e000340200141016b22010d000b0b0b00200041072001fc0b000b0a00d06f2001fc0f001a0b"
+
+/// `name`に長さ`length`のものを渡すと、命令がちょうど`cost`個要るか。
+priv fn costs(name: str, length: u64, cost: u64) -> bool needs { jade.wasm.engine.Engine } {
+    let enough = try give(name, length, cost)
+    let short = try give(name, length, cost - 1)
+    enough is .Ok(_) && short == std.Result.Err { error: jade.wasm.engine.Broken { what: "ran more than ${cost - 1} instructions" } }
+}
+
+priv fn give(name: str, length: u64, instructions: u64) needs { jade.wasm.engine.Engine } fails { jade.wasm.engine.Broken } {
+    let id = start_within(COUNTED, instructions)?
+    defer jade.wasm.engine.Engine.close(id)
+    // 数えるのは、呼び出しごと。
+    for _ in 0..2u64 {
+        jade.wasm.engine.Engine.call(id, name, .Some(Vec.filled(length, 0u8)))?
+        finish(id)?
+    }
+}
+
+// 数え方はプロトコルの一部で、ほかのランタイムでも同じ数になる。
+test "instructions are counted as the protocol says" {
+    provide { Shim } {
+        provide { Wasmtime } {
+            assert costs("loop", 1, 6)
+            assert costs("loop", 1000, 5001)
+            assert costs("fill", 100, 105)
+            assert costs("widen", 4, 8)
+        }
+    }
+}
+
+/// 自分を、渡された長さの段まで呼ぶ。1段ごとに、`v128`のローカル変数98個をメモリから読み、呼び出しが戻ったあとに足し合わせる。
+priv fn deep() -> str {
+    let out = "010b0260017f017f60027f7f0003030200010503010001071603066d656d6f7279020005616c6c6f630000016600010afd0a0205004180080bf40a01627b"
+    for k in 0..98u64 { out.push("41${byte(16 * k % 128 + 128)}${byte(16 * k / 128)}fd00040021${byte(k + 2)}") }
+    out.push("200141014b04402000200141016b10010b41002002")
+    for k in 1..98u64 { out.push("20${byte(k + 2)}fdae01") }
+    out.push("fd0b04000b")
+    out
+}
+
+priv fn byte(n: u64) -> str { std.enc.hex_str([n.to_u8()]) }
+
+test "300 nested calls with 100 values each fit, and endless ones are stopped" {
+    provide { Shim } {
+        provide { Wasmtime } {
+            for (depth, fits) in [(300u64, true), (5000, false)] {
+                let id = start_within(deep(), 100_000_000)?
+                defer jade.wasm.engine.Engine.close(id)
+                jade.wasm.engine.Engine.call(id, "f", .Some(Vec.filled(depth, 0u8)))?
+                assert (try finish(id)) is .Ok(_) == fits
+            }
         }
     }
 }

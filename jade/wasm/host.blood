@@ -3,12 +3,16 @@ namespace jade.wasm
 
 /// モジュールと移動の上限。
 pub struct Limits {
-    /// モジュールを1回呼ぶ時間。
-    pub step_ms: u64 = 5_000
+    /// モジュールを1回呼ぶ間に動かす命令の数。数え方は、移動プロトコルにある。
+    pub instructions: u64 = 100_000_000
+    /// モジュールを1回呼ぶ時間。遅い環境のための備えで、ふつうは`instructions`の方が先に効く。
+    pub step_ms: u64 = 30_000
     /// 線形メモリのバイト数。
     pub memory: u32 = 16_777_216
-    /// テーブルの要素の数。
+    /// 1つのテーブルの要素の数。
     pub table: u32 = 100_000
+    /// 1つのモジュールのテーブルの数。
+    pub tables: u32 = 16
     /// 1回の呼び出しと、1分の間に送れる量。超えた分は拒否し、エージェントは続く。ログも、別に数えて同じだけ残せる。
     pub per_call: Quota = Quota { count: 100, bytes: 1_048_576 }
     pub per_minute: Quota = Quota { count: 1_000, bytes: 10_485_760 }

@@ -58,9 +58,9 @@ class WasmHostSuite extends FunSuite, WasmAgents {
 
   Seq(
     "trap" -> "unreachable",
-    "spin" -> "ran for more than 5000 ms"
+    "spin" -> "ran more than 100000000 instructions"
   ).foreach((order, reason) => {
-    test(s"止まったり、時間を超えたりしたエージェントは終わる ($order)") {
+    test(s"止まったり、命令の数の上限を超えたりしたエージェントは終わる ($order)") {
       hosted("counter")((platform, blood) => {
         platform.tell("counter", order)
         blood.await(reason)

@@ -34,6 +34,7 @@ pub enum Event {
     /// 移動してきた。名前は、移動先のものに変わっている。
     Arrived,
     /// 移動できず、元の場所で続ける。`reason`はプロトコルの語で、`timeout`や`not-allowed`など。
+    /// エージェントをディスクに残すホストが、移動の途中で落ちて起動し直したときは、`interrupted`。
     Stayed { reason: str },
     Message(jade.acl.Message),
     /// タイマーの時刻が来た。[[jade.wasm.agent.timer]]で頼んだときだけ届く。

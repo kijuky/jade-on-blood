@@ -15,6 +15,10 @@ static void start_engine(void) {
   wasmtime_config_signals_based_traps_set(config, false);
   wasmtime_config_memory_reservation_set(config, 0);
   wasmtime_config_memory_guard_size_set(config, 0);
+  // プロトコルの「300段まで、1段の引数とローカル変数が100個まで」を、いちばん大きい128ビットの値でも動かせる大きさ。
+  // 残りは、ホストの関数が使う。
+  wasmtime_config_max_wasm_stack_set(config, 1024 * 1024);
+  wasmtime_config_async_stack_size_set(config, 2 * 1024 * 1024);
   // 自分のスレッドを作らせない。
   wasmtime_config_parallel_compilation_set(config, false);
   // プロトコルの「使ってよいWASMの機能」（WebAssembly 2.0の範囲）に合わせる。上限を付けられないメモリを使うものは、ここで
@@ -75,8 +79,10 @@ guest *jade_wasmtime_open(const uint8_t *own, size_t length) {
 }
 
 // モジュールをロードし、インスタンスを作り始める。続きは`jade_wasmtime_poll`で進める。
-int jade_wasmtime_load(guest *g, const uint8_t *code, size_t length, uint32_t memory, uint32_t table) {
-  wasmtime_store_limiter(g->store, memory, table, 1, 4, 1);
+int jade_wasmtime_load(guest *g, const uint8_t *code, size_t length, uint32_t memory, uint32_t table, uint32_t tables,
+                       uint64_t instructions) {
+  g->instructions = instructions < INT64_MAX ? instructions : INT64_MAX;
+  wasmtime_store_limiter(g->store, memory, table, 1, tables, 1);
   wasmtime_error_t *error = shim_link(g->linker);
   if (!error) error = wasmtime_module_new(engine, code, length, &g->module);
   if (error) return shim_broken_by(g, error, NULL);

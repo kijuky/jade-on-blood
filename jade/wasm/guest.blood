@@ -24,7 +24,7 @@ struct Guest { id: u64, reach: Reach, limits: Limits }
 
 /// ロードする。まだ動かさない。
 fn Guest.load(code: Vec<u8>, reach: Reach, limits: Limits) -> Guest needs { jade.wasm.engine.Engine, std.sys.Clock } fails { jade.wasm.engine.Broken } {
-    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: jade.acl.text.write_aid(reach.own), memory: limits.memory, table: limits.table })?
+    let id = jade.wasm.engine.Engine.open(code, jade.wasm.engine.Room { own: jade.acl.text.write_aid(reach.own), memory: limits.memory, table: limits.table, tables: limits.tables, instructions: limits.instructions })?
     errdefer jade.wasm.engine.Engine.close(id)
     let g = Guest { id, reach: reach.clone(), limits: limits.clone() }
     // ロードの間に頼まれたことは行わない。
