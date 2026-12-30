@@ -125,7 +125,7 @@ fn Member.recover(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } 
             std.Log.info("called ${k.node.name} back")
             continue
         }
-        std.Log.info("${k.node.name} is gone")
         m.drop_node(k.node)
+        std.Log.info("${k.node.name} is gone")
     }
 }
