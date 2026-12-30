@@ -32,20 +32,21 @@ fn receive(fd: jade.wire.Conn, mut buf: std.bytes.Bytes) -> Packet needs { jade.
 
 /// 送って、時間内に返事を受ける。番号を付けて送ったときは、番号の違う返事を読み飛ばす。
 ///
-/// INPをつなぐと、BackEndは返事と並行してコマンドを送り始める。コマンドが返事の前や、すぐ後ろに
-/// 届くことがあるので、返事のほかに読んだ分も返す。
+/// INPをつなぐと、BackEndは返事と並行してコマンドを送り始める。先にコマンドが届けば、つなぐのは認められている。
+/// そのコマンドに応えるまで返事を送れないBackEndもあるので、返事は待たない。遅れて届く返事は、INPの受け持ちが
+/// 読み飛ばす。返事のほかに読んだ分も返す。
 fn exchange(l: Link, fd: jade.wire.Conn, p: Packet) -> (Packet, std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks } fails { jade.wire.Broken, std.tasks.Timeout, jade.acl.Bad } {
     with_timeout(duration(l.settings.response_ms)) {
         transmit(fd, p)?
         let buf = std.bytes.Bytes.new()
-        let others = std.bytes.Bytes.new()
         loop {
             let got = receive(fd, mut buf)?
-            if !(got.kind == RESPONSE || got.kind == ERROR) {
-                others.push_bytes(got.encode()?.view_of())
-            } else if p.session is .None || got.session == p.session {
-                others.push_bytes(buf)
-                break (got.unpacked()?, others)
+            if got.kind == RESPONSE || got.kind == ERROR {
+                if p.session is .None || got.session == p.session { break (got.unpacked()?, buf) }
+            } else if p.kind == CONNECT_MEDIATOR {
+                let rest = got.encode()?
+                rest.push_bytes(buf)
+                break (Packet { kind: RESPONSE }, rest)
             }
         }
     }

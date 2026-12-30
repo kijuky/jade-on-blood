@@ -8,6 +8,8 @@ import java.io.ByteArrayOutputStream
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
 
@@ -16,6 +18,8 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
   import Relay.*
 
   private val marks = ConcurrentHashMap[Side, Array[Byte] => Array[Byte]]()
+  private val joining = AtomicBoolean(false)
+  private val held = AtomicReference[Option[JICPPacket]](None)
   private val log = ConcurrentLinkedQueue[Passed]()
 
   /** 次のコマンドに、本文が圧縮されている印を付けます。本文は変えません。 */
@@ -24,6 +28,12 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
   /** 次のコマンドを、圧縮されたものとしては読めない本文に替えます。 */
   def breakNextCommand(side: Side): Unit =
     marks.put(side, _ => Array(201.toByte))
+
+  /** 次に INP をつなぐとき、その返事を、INP での 1 つ目のコマンドに応えるまで届けません。
+    *
+    * JADE は、つないだ直後に送るものがあると、まれにこの順になります。
+    */
+  def holdNextJoin(): Unit = joining.set(true)
 
   /** これまでに通ったパケットです。なくした返事は含みません。 */
   def passed: Seq[Passed] = log.asScala.toSeq
@@ -69,6 +79,24 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
       )
   }
 
+  private def forward(
+      side: Side,
+      packet: JICPPacket,
+      to: Socket,
+      answers: Boolean
+  ): Unit = {
+    record(side, packet)
+    val command = packet.getType == JICPProtocol.COMMAND_TYPE
+    val mark = Option.when(!answers && command)(marks.remove(side))
+    val fromJade = answers == (side == Side.Out)
+    val changed =
+      mark.flatMap(Option(_)) match {
+        case Some(change) => compressed(packet, change(packet.getData))
+        case None => if (squeeze && fromJade) squeezed(packet) else packet
+      }
+    send(changed, to)
+  }
+
   @tailrec
   override final protected def pump(
       side: Side,
@@ -78,17 +106,13 @@ class Relay(target: Int, squeeze: Boolean = false) extends Proxy(target) {
   ): Unit = {
     val packet = JICPPacket.readFrom(from.getInputStream)
     val response = packet.getType == JICPProtocol.RESPONSE_TYPE
+    val joined = side == Side.Inp && !answers && response
     if (!(answers && response && lose(side))) {
-      record(side, packet)
-      val command = packet.getType == JICPProtocol.COMMAND_TYPE
-      val mark = Option.when(!answers && command)(marks.remove(side))
-      val fromJade = answers == (side == Side.Out)
-      val changed =
-        mark.flatMap(Option(_)) match {
-          case Some(change) => compressed(packet, change(packet.getData))
-          case None => if (squeeze && fromJade) squeezed(packet) else packet
-        }
-      send(changed, to)
+      if (joined && joining.getAndSet(false)) held.set(Some(packet))
+      else forward(side, packet, to, answers)
+      if (side == Side.Inp && answers) {
+        held.getAndSet(None).foreach(send(_, from))
+      }
       pump(side, from, to, answers)
     }
   }

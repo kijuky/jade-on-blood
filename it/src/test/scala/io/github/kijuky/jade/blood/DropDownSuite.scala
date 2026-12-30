@@ -47,6 +47,18 @@ class DropDownSuite extends FunSuite {
     })
   }
 
+  test("つなぎ直した返事より先にコマンドが届いても、応えて、たまったメッセージを受け取る") {
+    withResting()((platform, relay, blood) => {
+      platform.tell("blood", "nap 1500")
+      blood.await("connection dropped")
+      platform.tell("blood", "hello")
+      relay.holdNextJoin()
+      assertEquals(platform.nextContent(seconds = 5), Some("heard:hello"))
+      platform.tell("blood", "again")
+      assertEquals(platform.nextContent(seconds = 5), Some("heard:again"))
+    })
+  }
+
   test("メッセージが流れている間は休まない") {
     withResting()((platform, relay, _) => {
       (1 to 10).foreach(i => {
