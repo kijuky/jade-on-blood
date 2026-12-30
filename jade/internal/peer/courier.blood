@@ -45,16 +45,24 @@ priv fn Member.interested(m: Member, topic: str) -> Vec<jade.acl.Aid> {
     }
 }
 
-fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
-    let why = try {
+/// 届けた結果。`Failed`は、届かなかった理由と、送り直せば届くことがあるか。
+enum Sent { Delivered, Failed(str, bool) }
+
+fn Member.try_to_deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) -> Sent needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    try {
         m.hand_over(x, to)?
-        return
+        .Delivered
     } catch {
-        Refused { class, message } if class == FORBIDDEN => "Not authorised: $message",
-        Refused { message, .. } => "Agent not found: $message",
-        jade.wire.Broken { what } => "Agent unreachable: $what",
-        jade.acl.Bad { what } => "Service error: $what",
+        Refused { class, message } if class == FORBIDDEN => .Failed("Not authorised: $message", false),
+        Refused { message, .. } => .Failed("Agent not found: $message", true),
+        jade.wire.Broken { what } => .Failed("Agent unreachable: $what", true),
+        jade.acl.Bad { what } => .Failed("Service error: $what", false),
     }
+}
+
+fn Member.carry(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    let .Failed(why, passing) = m.try_to_deliver(x, to) else { return }
+    if passing && m.hold(x, to) { return }
     std.Log.warn("cannot deliver a message to ${to.name}: $why")
     m.give_back(x, to, why)
 }
@@ -90,7 +98,7 @@ priv fn Member.keep(m: Member, name: str, x: jade.acl.Message) {
 @derive(std.Eq)
 struct Haunt { node: Node, strict: bool }
 
-priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.deliver(m: Member, x: jade.acl.Message, to: jade.acl.Aid) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let from = if x.sender is .Some(a) { a.clone() } else { to.clone() }
     let order = Order { service: MESSAGING, name: "1", params: [.Id(from.clone()), .Parcel(wrap(x)?), .Id(to.clone())] }
     let before = m.see { mut s => if (try s.known.get(to.name)) is .Ok(n) { Option.Some(n.clone()) } else { Option<Haunt>.None } }

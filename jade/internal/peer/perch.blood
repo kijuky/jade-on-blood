@@ -91,7 +91,7 @@ priv fn Member.admit_perch(m: Member, id: u32, wanted: str, topical: bool, owner
 priv fn Member.portrait_of(m: Member, name: str, id: u32, owner: Option<jade.security.Credentials>) -> Value { .Newcomer { node: m.node_as(name, id, m.platform()), host: m.settings.host.clone(), chief: false, owner: owner.clone() } }
 
 /// 代わりのコンテナーを、今のメインコンテナーに知っていてもらう。忘れられていれば参加し直し、エージェントも登録し直す。
-fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     for p in m.see({ mut s => s.perches.clone() }) {
         if m.find(MANAGEMENT, p.name)? is .Some(n) && n.id == p.id {
             if !p.unsettled { continue }
@@ -110,7 +110,7 @@ fn Member.settle_perches(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std
 
 priv fn State.mark_perch(mut s: State, id: u32, unsettled: bool) { for p in mut s.perches { if p.id == id { p.unsettled = unsettled } } }
 
-priv fn Member.settle_agent(m: Member, seat: u32, agent: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.settle_agent(m: Member, seat: u32, agent: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     try { let _ = m.give_name(agent, seat)? } catch {
         // 待つ間に、ほかのエージェントが同じ名前を使った。
         Refused { message, .. } => {
@@ -124,13 +124,13 @@ priv fn Member.settle_agent(m: Member, seat: u32, agent: str) needs { jade.wire.
 }
 
 /// FrontEndを終わらせる。つながっていなければ、代わりのコンテナーだけを片づける。
-fn Member.dismiss(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.dismiss(m: Member, seat: u32) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let _ = m.ask_front(seat, jade.internal.jicp.Command { code: jade.internal.jicp.EXIT, params: [.Flag(false)] })
     m.vacate(seat)
 }
 
 /// 代わりのコンテナーをやめ、そこにいたエージェントの名前を空ける。
-fn Member.vacate(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.vacate(m: Member, seat: u32) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let gone = m.fronts.with { mut s =>
         let .Some(at) = s.all.find_index({ f => f.seat == seat }) else { return false }
         if Vec.try_remove(mut s.all, at) is .Some(f) { drop_front(move f) }
@@ -150,7 +150,7 @@ fn Member.vacate(m: Member, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, 
 }
 
 /// このコンテナーが終わる前に、FrontEndをすべて終わらせる。
-fn Member.dismiss_all(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.dismiss_all(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let seats = m.see { mut s => s.perches.map({ p => p.id }) }
     scope {
         let ends = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

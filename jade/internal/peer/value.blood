@@ -60,6 +60,7 @@ enum Value {
     Bytes(Vec<u8>),
     Mtp(Mtp),
     Envelope(jade.internal.mtp.Envelope),
+    Message(jade.acl.Message),
     Parcel(Parcel),
     /// JADEは、同じ相手へのメッセージが溜まると、まとめて送ってくる。
     Parcels(Vec<Parcel>),
@@ -102,6 +103,8 @@ const MESSAGING: str = "jade.core.messaging.Messaging"
 const MOBILITY: str = "jade.core.mobility.AgentMobility"
 const NOTIFICATION: str = "jade.core.event.Notification"
 const TOPICS: str = "jade.core.messaging.TopicManagement"
+/// 届かないメッセージを残して、送り直すもの。
+const PERSISTENCE: str = "jade.core.messaging.PersistentDelivery"
 /// メインコンテナーとそのバックアップが、レジストリを同期するためのもの。
 const REPLICATION: str = "jade.core.replication.MainReplication"
 /// メインコンテナーの分を指す名前。

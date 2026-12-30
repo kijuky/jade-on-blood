@@ -73,7 +73,7 @@ priv fn Member.attend(m: Member, knocks: std.sync.Channel<jade.wire.Conn>, crowd
     }
 }
 
-priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.answer(m: Member, p: jade.internal.jicp.Packet) -> jade.internal.jicp.Packet needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if p.kind != jade.internal.jicp.COMMAND {
         return jade.internal.jicp.Packet { kind: jade.internal.jicp.ERROR, data: .Some(std.bytes.of_str("only commands are served here")) }
     }
@@ -95,7 +95,7 @@ const NO_SKELETON: str = "No skeleton for object-id"
 fn failure(class: str, what: str) -> Call { Call { code: ERROR, object: 0, params: [.Text(class.clone()), .Text(what.clone())] } }
 
 /// 代わりのコンテナーも、このコンテナーと同じように応える。
-priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.serve(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let seat: u32 = if call.object == m.id() { 0 } else { call.object }
     match call.code {
         ACCEPT => {

@@ -14,7 +14,7 @@ priv const PULSE_MS: i64 = 500
 priv const WATCHERS: u64 = 8
 
 /// 終わりを頼まれるか、ほかのコンテナーが代わりを務めるまで、メインコンテナーを続ける。
-fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.reign(m: Member) -> Turn needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     std.Log.info("leading ${m.platform()}")
     m.joined.notify_all()
     let shares = std.sync.Channel.new<u64>(WATCHERS)

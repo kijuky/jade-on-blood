@@ -115,7 +115,7 @@ priv fn Member.placed(m: Member, address: str, class: str) -> (Way, str, u16) fa
 }
 
 /// `class`の種類のMTPを開けて、メインコンテナーに通知する。`address`が空なら、デフォルトのアドレスにする。
-fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.install(m: Member, address: str, class: str) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     try {
         let (way, host, port) = m.placed(address, class)?
         let g = Gate { way, listen: locate(host, port)?, host }
@@ -137,7 +137,7 @@ priv fn Member.lock_up(m: Member, gate: Gate) {
     m.see { mut s => s.shutting.retain({ g => g != gate }) }
 }
 
-fn Member.uninstall(m: Member, address: str) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.uninstall(m: Member, address: str) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let found = m.see { mut s => s.gates.filter({ g => g.mtp().addresses[0] == address }) }
     if found.is_empty() { return undelivered("no such address was found on this container: $address")? }
     m.lock_up(found[0])
@@ -147,7 +147,7 @@ fn Member.uninstall(m: Member, address: str) -> Value needs { jade.wire.Wire, st
     .Null
 }
 
-priv fn Member.tell_route(m: Member, verb: str, mtp: Mtp) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.tell_route(m: Member, verb: str, mtp: Mtp) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let name = m.name()
     m.see { mut s => s.set_route(Route { mtp: mtp.clone(), container: name.clone() }, verb == "6") }
     let _ = m.order_main(Order { service: MESSAGING, name: verb.clone(), params: [.Mtp(mtp.clone()), .Place { name, host: m.settings.host.clone() }] })?

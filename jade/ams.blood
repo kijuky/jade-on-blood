@@ -17,7 +17,7 @@ priv const CLERKS: u64 = 4
 priv const OPEN: [str; 2] = ["search", "get-description"]
 
 /// 頼みに、席がなくなるまで応え続ける。
-fn keep_ams(c: Container, move me: Agent) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn keep_ams(c: Container, move me: Agent) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let slow = std.sync.Channel.new<jade.acl.Message>(0)
     let out = Outbox.new(me.aid)
     defer {
@@ -83,7 +83,7 @@ priv fn refuses(line: jade.internal.peer.Member, user: str, p: jade.internal.sl.
 // コンテナーとエージェントを動かす ----------------------------------------------------------------------
 
 /// `slow`に来た頼みを、順に片づける。
-priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     loop {
         let m = slow.recv() catch { std.sync.ChannelClosed {} => return }
         let p = jade.internal.sl.read_plea(m) catch { jade.acl.Bad { .. } => continue }
@@ -117,7 +117,7 @@ priv fn toil(c: Container, out: Outbox, slow: std.sync.Channel<jade.acl.Message>
     }
 }
 
-priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, name: str, user: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.internal.peer.Refused, jade.acl.Bad } {
+priv fn move_about(line: jade.internal.peer.Member, p: jade.internal.sl.Plea, name: str, user: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.internal.peer.Refused, jade.acl.Bad } {
     let place = p.body.field("container").field("name").text()
     match name {
         "create-agent" => line.create(place, p.body.field("agent-name").text(), p.body.field("class-name").text(), p.body.field("arguments").texts(), user)?,
@@ -151,7 +151,7 @@ priv fn someone(t: jade.internal.sl.Term) -> str fails { jade.internal.peer.Refu
 }
 
 /// メインコンテナーを終える。`everyone`なら、ほかのコンテナーを先に終わらせる。
-priv fn shut_down(c: Container, line: jade.internal.peer.Member, everyone: bool) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn shut_down(c: Container, line: jade.internal.peer.Member, everyone: bool) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     if everyone {
         for x in line.sites() {
             if x.name == line.name() { continue }

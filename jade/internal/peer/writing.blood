@@ -34,6 +34,11 @@ priv fn put_value(mut out: std.bytes.Bytes, x: Value) fails { jade.acl.Bad } {
             mark(mut out, 1)
             jade.internal.jicp.put_aid(a, mut out)?
         },
+        .Message(m) => {
+            mark(mut out, 0)
+            jade.internal.jicp.put_message(m, mut out)?
+            jade.internal.bytes.put_bool(mut out, false)
+        },
         .Ids(xs) => {
             mark(mut out, 2)
             put_ids(mut out, xs)?

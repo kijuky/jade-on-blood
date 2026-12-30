@@ -1,0 +1,156 @@
+/// 届かなかったメッセージを残し、相手が現れるか、しばらくたつと送り直す。
+///
+/// 期限はメッセージに書き込む。JADEのコンテナーから預かったものも、同じように送り直す。
+///
+/// Written with reference to JADE 4.6.0 (jade.core.messaging.PersistentDeliveryService, PersistentDeliveryManager).
+/// Copyright (C) 2000 CSELT S.p.A. and Telecom Italia S.p.A. (JADE), 2026 kijuky.
+/// GNU Lesser General Public License, version 2.1.
+namespace jade.internal.peer
+
+/// 期限のないことを表す長さ。
+pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+/// 届かないメッセージの棚。
+priv const UNDELIVERED: str = "messages"
+/// 期限を書き込む属性。1970年からのミリ秒で、`-1`なら期限はない。
+priv const DUE_DATE: str = "JADE-persistentdelivery-duedate"
+/// 残しておく数。超えたら、もう預からない。
+priv const PLENTY: u64 = 10_000
+
+/// 残す長さの決まり。空の項目は、何にでも合う。
+pub struct Hold { pub ms: u64, pub to: Vec<str>, pub performatives: Vec<jade.acl.Performative>, pub ontology: str, pub protocol: str }
+
+priv fn Hold.fits(h: Hold, x: jade.acl.Message, to: jade.acl.Aid) -> bool {
+    (h.to.is_empty() || h.to.any({ n => std.text.eq_ignore_ascii_case(n, to.name) || std.text.eq_ignore_ascii_case(n, to.local_name()) })) && (h.performatives.is_empty() || h.performatives.contains(x.performative)) && (h.ontology == "" || x.ontology == .Some(h.ontology.clone())) && (h.protocol == "" || x.protocol == .Some(h.protocol.clone()))
+}
+
+/// 残してある1通。
+@derive(bind.Pack)
+struct Waiting { to: jade.acl.Aid, message: jade.acl.Message }
+
+/// 預けられるコンテナーがあるか。
+fn Member.may_hold(m: Member) -> bool { !m.settings.patience.is_empty() }
+
+fn Member.load_waiting(m: Member) needs { jade.store.Store, std.Log } fails { jade.store.Unkept } {
+    for x in jade.store.Store.read(UNDELIVERED)? {
+        let one: Option<Waiting> = try jade.internal.bytes.unpack_within(x.data, x.data.len() * 2)
+        let .Some(w) = one else {
+            std.Log.warn("cannot read what was kept as ${x.key}")
+            continue
+        }
+        m.see { mut s =>
+            s.waiting.push((x.key.clone(), w.clone()))
+            s.legacy.note_count(x.key)
+        }
+    }
+}
+
+priv fn due_of(x: jade.acl.Message) -> Option<str> { if x.properties.find_index({ p => p.key == DUE_DATE }) is .Some(i) { .Some(x.properties[i].value.clone()) } else { .None } }
+
+priv fn is_over(due: str, now_ms: u64) -> bool {
+    let at: Option<u64> = try std.text.parse_u64(due)
+    due != "-1" && (at ?? 0) <= now_ms
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// 送信者に通知する代わりに、残して送り直すか。
+fn Member.hold(m: Member, x: jade.acl.Message, to: jade.acl.Aid) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    // 届かなくても通知の要らないものは、残さない。
+    if bounce(m.platform(), x, to, "") is .None { return false }
+    m.keep_here(x, to) || m.leave_with_others(x, to)
+}
+
+/// ここに残す。
+fn Member.keep_here(m: Member, x: jade.acl.Message, to: jade.acl.Aid) -> bool needs { std.sys.Clock, std.Log } {
+    if !m.may_hold() { return false }
+    let now = now_ms()
+    let kept = x.clone()
+    if due_of(x) is .Some(due) { if is_over(due, now) { return false } } else {
+        let .Some(i) = m.settings.patience.find_index({ h => h.fits(x, to) }) else { return false }
+        let ms = m.settings.patience[i].ms
+        if ms == 0 { return false }
+        kept.properties.push(jade.acl.Property { key: DUE_DATE, value: if ms == FOREVER { "-1" } else { "${now + ms}" } })
+    }
+    let one = Waiting { to: to.clone(), message: kept }
+    let key = m.see { mut s =>
+        if s.waiting.len() >= PLENTY { return Option<str>.None }
+        let key = s.legacy.next_key()
+        s.waiting.push((key.clone(), one.clone()))
+        Option.Some(key)
+    }
+    let .Some(key) = key else {
+        std.Log.warn("too many messages are waiting")
+        return false
+    }
+    m.put_away(UNDELIVERED, key, .Some(jade.internal.bytes.pack(one)))
+    std.Log.info("a message to ${to.name} waits")
+    true
+}
+
+/// ほかのコンテナーのうち、残せるものに預ける。
+priv fn Member.leave_with_others(m: Member, x: jade.acl.Message, to: jade.acl.Aid) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+    let found: Option<Value> = try m.manage(FIND_ALL_SLICES, [.Text(PERSISTENCE)])
+    let .Some(.Many(slices)) = found else { return false }
+    let order = Order { service: PERSISTENCE, name: "5", params: [.Null, .Message(x.clone()), .Null, .Null, .Flag(!m.is_ours(to.name)), .Null, .Id(to.clone())] }
+    for one in slices {
+        let .Slice { node: .Some(n), .. } = one else { continue }
+        if n.id == m.id() || m.seats(n.id) { continue }
+        let taken: Option<Value> = try m.order(n, order)
+        if taken == .Some(.Flag(true)) {
+            std.Log.info("a message to ${to.name} waits at ${n.name}")
+            return true
+        }
+    }
+    false
+}
+
+/// ほかのコンテナーからの、預かる頼みと、`6`は、相手が現れた通知。
+fn Member.take_care(m: Member, o: Order) -> Value needs { std.sys.Clock, std.Log } fails { jade.acl.Bad } {
+    if o.name == "6" {
+        m.call_waiting(id_at(o, 0))
+        return .Null
+    }
+    if o.params.len() < 7 { return unable(o)? }
+    let .Message(x) = o.params[1] else { return unable(o)? }
+    let .Id(to) = o.params[6] else { return unable(o)? }
+    .Flag(m.keep_here(x, to))
+}
+
+/// このプラットフォームに`name`が現れたので、宛てたものを送り直す。
+fn Member.call_waiting(m: Member, name: str) { let _ = m.arrivals.send(name.clone()) }
+
+/// 残したものを、送り直し続ける。
+fn Member.mind_waiting(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    if !m.joined.wait_cancel(.None) { return }
+    let period = m.settings.resend_ms * 1_000_000
+    let next = std.sys.Clock.now() + period
+    loop {
+        let now = std.sys.Clock.now()
+        match m.arrivals.recv_timeout(if next > now { next - now } else { 0 }) {
+            .Ok(name) => {
+                let who = m.aid(name)
+                if m.is_main() { m.tell_all(m.see({ mut s => s.registry.serving(PERSISTENCE) }), Order { service: PERSISTENCE, name: "6", params: [.Id(who.clone())] }) }
+                m.send_again({ w => std.text.eq_ignore_ascii_case(w.to.name, who.name) })
+            },
+            .Err(.Closed) => return,
+            .Err(.Timeout) => {
+                m.send_again({ _ => true })
+                next = std.sys.Clock.now() + period
+            },
+        }
+    }
+}
+
+/// 届いてから消す。その間に落ちると、2度届くことがある。
+priv fn Member.send_again(m: Member, chosen: Waiting -> bool) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
+    for (key, w) in m.see({ mut s => s.waiting.filter({ x => chosen(x.1) }) }) {
+        let sent = m.try_to_deliver(w.message, w.to)
+        if sent is .Failed(_, _) && !is_over(due_of(w.message) ?? "", now_ms()) { continue }
+        m.see { mut s => s.waiting.retain({ x => x.0 != key }) }
+        m.put_away(UNDELIVERED, key, .None)
+        match sent {
+            .Failed(why, _) => m.give_back(w.message, w.to, why),
+            .Delivered => std.Log.info("the message to ${w.to.name} has arrived"),
+        }
+    }
+}

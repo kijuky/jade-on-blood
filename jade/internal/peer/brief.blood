@@ -8,12 +8,13 @@ namespace jade.internal.peer
 /// このコンテナーの動かすサービス。
 priv const MINE: [str; 6] = [MANAGEMENT, MESSAGING, NOTIFICATION, TOPICS, MOBILITY, REPLICATION]
 
-fn is_mine(service: str) -> bool { MINE.any({ s => s == service }) }
+fn Member.is_mine(m: Member, service: str) -> bool { MINE.any({ s => s == service }) || service == PERSISTENCE && m.may_hold() }
 
 /// 自分自身を、参加しているコンテナーとして表したもの。
 fn Member.self_portrait(m: Member, s: State) -> Guest {
     let services: Vec<str> = []
     for x in MINE { services.push(x.clone()) }
+    if m.may_hold() { services.push(PERSISTENCE.clone()) }
     Guest { node: m.node_as(s.name, s.id, s.platform), host: m.settings.host.clone(), services, owner: if m.settings.realm is .Some(r) { r.owner.user.clone() } else { "" } }
 }
 

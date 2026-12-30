@@ -86,7 +86,7 @@ priv fn held_in(o: Order) -> Vec<jade.acl.Message> fails { jade.acl.Bad } {
 /// 自分のコンテナーの`name`を、`to`のコンテナーへ運ぶ。`twin`が空でなければ、その名前のクローンを作る。
 ///
 /// 戻ったときには、ロケーションが書き換わっている。失敗したら、何も変わっていない。
-fn Member.carry_over(m: Member, name: str, to: str, data: Vec<u8>, twin: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.carry_over(m: Member, name: str, to: str, data: Vec<u8>, twin: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let here = m.name()
     if to == here { fail Refused { class: NAME_CLASH, message: "already-present" } }
     let copy = twin != ""
@@ -115,7 +115,7 @@ priv fn Member.port_of(m: Member, container: str) -> Node needs { jade.wire.Wire
     m.find(MOBILITY, container)? ?? fail Refused { class: "jade.core.NotFoundException", message: "unsupported" }
 }
 
-priv fn Member.has_moved(m: Member, name: str, to: str) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.has_moved(m: Member, name: str, to: str) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     for _i in 0..TRIES {
         let place: Option<str> = try m.whereabouts(name)
         if place is .Some(p) { return p == to }
@@ -125,7 +125,7 @@ priv fn Member.has_moved(m: Member, name: str, to: str) -> bool needs { jade.wir
 }
 
 /// `name`のいるコンテナー。いなければ空。
-fn Member.whereabouts(m: Member, name: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+fn Member.whereabouts(m: Member, name: str) -> str needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
     let place = m.order_main(Order { service: MESSAGING, name: "3", params: [.Id(m.aid(name))] }) catch { Refused { .. } => return "", _ => ? }
     if place is .Place { name: container, .. } { container.clone() } else { "" }
 }
@@ -148,7 +148,7 @@ fn Member.release_to(m: Member, name: str, to: str, held: Vec<jade.acl.Message>)
 }
 
 /// [[CARRY]]から[[LANDED]]までに応える。
-fn Member.move_agents(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.move_agents(m: Member, command: jade.internal.jicp.Command) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let (name, to) = (jade.internal.jicp.text_at(command.params, 0), jade.internal.jicp.text_at(command.params, 1))
     match command.code {
         CARRY => if command.params.len() > 3 && command.params[2] is .Bytes(data) { m.carry_over(name, to, data, jade.internal.jicp.text_at(command.params, 3))? },

@@ -34,6 +34,12 @@ fn get_value(mut r: std.bytes.Reader, depth: u64) -> Value fails { jade.acl.Bad 
     if depth > DEPTH { fail jade.acl.Bad { what: "values nested too deeply" } }
     if !jade.internal.bytes.get_bool(mut r)? { return .Null }
     match jade.internal.bytes.get_u8(mut r)? {
+        0 => {
+            let m = jade.internal.jicp.get_message(mut r)?
+            // 付いてきたエンベロープは、使わない。
+            if jade.internal.bytes.get_bool(mut r)? { let _ = get_envelope(mut r, depth)? }
+            .Message(m)
+        },
         1 => .Id(jade.internal.jicp.get_aid(mut r)?),
         2 => .Ids(get_ids(mut r)?),
         3 => .Flag(jade.internal.bytes.get_bool(mut r)?),

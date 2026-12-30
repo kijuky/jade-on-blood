@@ -55,7 +55,7 @@ fn Member.perform(m: Member, command: jade.internal.jicp.Command, seat: u32) -> 
 fn Member.aid(m: Member, name: str) -> jade.acl.Aid { m.see { mut s => s.aid(name) } }
 
 /// 名前の`%C`は、コンテナーの名前に置き換える。
-fn Member.give_name(m: Member, asked: str, seat: u32) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.give_name(m: Member, asked: str, seat: u32) -> jade.internal.jicp.Command needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let place = m.see { mut s => s.title(seat) }
     let name = std.text.replace(asked, "%C", place)
     let _ = m.order_main(Order { service: MANAGEMENT, name: "4", params: [.Id(m.aid(name)), .Place { name: place, host: m.settings.host.clone() }] })?
@@ -64,7 +64,7 @@ fn Member.give_name(m: Member, asked: str, seat: u32) -> jade.internal.jicp.Comm
 }
 
 /// 消えたことを1度だけ通知する。2度通知すると、同じ名前で作り直された、よそのエージェントを消してしまう。
-fn Member.bury(m: Member, name: str, seat: u32) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.bury(m: Member, name: str, seat: u32) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let lived = m.see { mut s =>
         s.folk(seat) { mut all =>
             let before = all.len()
@@ -75,7 +75,7 @@ fn Member.bury(m: Member, name: str, seat: u32) needs { jade.wire.Wire, std.task
     if lived { m.report("5", name)? }
 }
 
-fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.report(m: Member, verb: str, name: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     m.see { mut s => s.note_state(name, verb) }
     if verb == "5" { m.look_away(name) } else { m.saw_state(name, verb == "6") }
     let _ = m.order_main(Order { service: MANAGEMENT, name: verb.clone(), params: [.Id(m.aid(name))] })?

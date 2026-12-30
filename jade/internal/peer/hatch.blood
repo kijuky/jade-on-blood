@@ -93,7 +93,7 @@ priv fn number(props: Map<str, str>, key: str, default: u64) -> u64 {
 }
 
 /// FrontEndが起動とともに動かすエージェントを登録し、決まった名前を、頼まれた名前と組にして返す。
-priv fn Member.first_agents(m: Member, seat: u32, specs: str) -> str needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.first_agents(m: Member, seat: u32, specs: str) -> str needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let out: Vec<str> = []
     for spec in std.text.split(specs, ";") {
         if (try std.text.split_once(spec, ":")) is .Ok(kv) {
@@ -216,7 +216,7 @@ priv fn Member.perform_front(m: Member, seat: u32, c: jade.internal.jicp.Command
 }
 
 /// INPの受け持ち。頼まれたことを、順に1つずつFrontEndへ送る。
-priv fn Member.hold_inp(m: Member, conn: jade.wire.Conn, seat: u32, first: jade.internal.jicp.Packet, before: std.bytes.Bytes) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
+priv fn Member.hold_inp(m: Member, conn: jade.wire.Conn, seat: u32, first: jade.internal.jicp.Packet, before: std.bytes.Bytes) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, jade.acl.Bad } {
     let bell = std.sync.Channel.new<()>(0)
     defer std.sync.Channel.release(move bell)
     let .Some(mine) = m.fronts.with({ mut s => s.at(seat, { mut f => f.take_inp(bell.sink()) }) }) else { return }

@@ -7,7 +7,7 @@
 /// GNU Lesser General Public License, version 2.1.
 namespace jade.internal.peer
 
-fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let place = place_at(o, 1)
     match o.name {
         "6" => {
@@ -33,7 +33,7 @@ fn Member.rule_move(m: Member, o: Order, name: str) -> Option<Value> needs { jad
     }
 }
 
-priv fn Member.is_ready(m: Member, container: str) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.is_ready(m: Member, container: str) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let answer: Option<Value> = try m.command(container, Order { service: MOBILITY, name: "5" })
     answer == .Some(.Flag(true))
 }

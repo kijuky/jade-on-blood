@@ -21,6 +21,8 @@ pub struct Platform {
     pub mobile: bool = false
     /// ほかのコンテナーへのコマンドを、縮むなら圧縮する。[[Door]]の`compress`と同じ。
     pub compress: bool = false
+    /// 届かなかったメッセージを、残して送り直すか。[[Patience]]。
+    pub patience: Option<Patience> = .None
     /// 1つの返事を待つ長さ。
     pub response_ms: u64 = 30_000
     /// ほかのコンテナーから頼まれて作れるエージェントの種類。書き方は[[Config]]の`classes`と同じ。
@@ -41,6 +43,6 @@ pub fn Container.main(p: Platform) -> Container {
     let host = host_of(p.host, p.listen)
     let name = if p.name.len() > 0 { p.name.clone() } else { "$host:${p.listen.port()}/JADE" }
     let link = Config { addr: p.listen, response_ms: p.response_ms, topics: true }.settings()
-    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop), realm: p.realm.clone(), mobile: p.mobile }
+    let settings = jade.internal.peer.Settings { link, listen: p.listen, host, name: "", platform: .Some(name), rivals: p.others.clone(), squeeze: p.compress, gates: gates(p.http, p.iiop), realm: p.realm.clone(), mobile: p.mobile, patience: holds_of(p.patience), resend_ms: resend_of(p.patience) }
     assemble(p.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

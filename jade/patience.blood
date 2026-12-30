@@ -1,0 +1,34 @@
+/// 届かなかったメッセージの残し方。
+namespace jade
+
+/// 期限なしに残す長さ。
+pub const FOREVER: u64 = jade.internal.peer.FOREVER
+
+/// 宛先がいないか、つながらないメッセージを、`FAILURE`で送信者に返す代わりに残し、宛先が登録されたときと、`resend_ms`ごとに
+/// 送り直す。期限が来ても届かなければ、`FAILURE`を返す。
+///
+/// 残すのはメモリーの中。プロセスが落ちても失わないように残すには、[[Container.run_kept]]で動かす。落ちた時によっては、同じものが
+/// 2度届く。JADEの`PersistentDeliveryService`のあるコンテナーとは、互いに預け合う。
+pub struct Patience {
+    /// 残すものと、その長さ。先に書いたものから合わせる。どれにも合わなければ、残さない。
+    pub holds: Vec<Hold>
+    pub resend_ms: u64 = 60_000
+}
+
+/// どのメッセージを、どれだけ残すか。省いた項目は、何にでも合う。
+pub struct Hold {
+    /// 残す長さのミリ秒。0なら残さない。[[FOREVER]]なら、届くまで残す。
+    pub ms: u64
+    /// 宛先の名前。`@`から後ろは省ける。
+    pub to: Vec<str> = []
+    pub performatives: Vec<jade.acl.Performative> = []
+    pub ontology: str = ""
+    pub protocol: str = ""
+}
+
+fn holds_of(p: Option<Patience>) -> Vec<jade.internal.peer.Hold> {
+    let .Some(x) = p else { return [] }
+    x.holds.map({ h => jade.internal.peer.Hold { ms: h.ms, to: h.to.clone(), performatives: h.performatives.clone(), ontology: h.ontology.clone(), protocol: h.protocol.clone() } })
+}
+
+fn resend_of(p: Option<Patience>) -> u64 { if p is .Some(x) { x.resend_ms } else { 60_000 } }

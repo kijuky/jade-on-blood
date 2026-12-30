@@ -29,6 +29,10 @@ pub struct Settings {
     pub mobile: bool = false
     /// はじめから開ける、ほかのプラットフォームへのMTP。
     pub gates: Vec<Gate> = []
+    /// 届かないメッセージを残して送り直す決まり。どれにも合わないものは、残さない。
+    pub patience: Vec<Hold> = []
+    /// 送り直す間隔。
+    pub resend_ms: u64 = 60_000
 }
 
 /// コンテナーを動かす仕事への依頼。
@@ -96,6 +100,8 @@ struct State {
     /// 落ちても残すか。
     kept: bool = false
     legacy: Legacy = Legacy {}
+    /// 届かなかったメッセージと、それを残した名前。
+    waiting: Vec<(str, Waiting)> = []
 }
 
 /// メインコンテナーを務める間だけいるエージェント。
@@ -128,6 +134,8 @@ pub struct Member {
     deep: std.sync.Shared<std.sync.Atomic<bool>>
     /// メインコンテナーで起きたこと。
     happenings: std.sync.Channel<Happening>
+    /// プラットフォームに現れたエージェントの名前。
+    arrivals: std.sync.Channel<str>
     /// 残すことの頼み。
     saves: std.sync.Channel<Save>
     fronts: Mutex<Fronts>
@@ -152,6 +160,7 @@ pub fn Member.new(settings: Settings) -> Member {
         sights: std.sync.Channel.new<Sight>(0),
         deep: std.sync.Shared.new(std.sync.Atomic.new<bool>(false)),
         happenings: std.sync.Channel.new<Happening>(0),
+        arrivals: std.sync.Channel.new<str>(0),
         saves: std.sync.Channel.new<Save>(0),
         fronts: Mutex.new(Fronts { all: Vec.new_linear<Front>() }),
         joined: std.sync.WaitFlag.new(),
@@ -160,7 +169,7 @@ pub fn Member.new(settings: Settings) -> Member {
 }
 
 pub fn Member.close(move m: Member) {
-    let Member { settings: _, state, signals, asks, errands, news, doors, bells, shut_doors, travels, sights, deep, happenings, saves, fronts, joined, gone } = move m
+    let Member { settings: _, state, signals, asks, errands, news, doors, bells, shut_doors, travels, sights, deep, happenings, arrivals, saves, fronts, joined, gone } = move m
     let _ = Mutex.into_inner(move state)
     std.sync.Channel.release(move signals)
     std.sync.Channel.close_drain(move asks) { move a => drop_ask(move a) }
@@ -173,6 +182,7 @@ pub fn Member.close(move m: Member) {
     std.sync.Channel.release(move sights)
     std.sync.Shared.release(move deep)
     std.sync.Channel.release(move happenings)
+    std.sync.Channel.release(move arrivals)
     std.sync.Channel.close_drain(move saves) { move x => drop_save(move x) }
     drop_fronts(Mutex.into_inner(move fronts))
     std.sync.WaitFlag.close(move joined)

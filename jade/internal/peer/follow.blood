@@ -88,7 +88,7 @@ priv fn Member.hail(m: Member, addr: std.sys.SocketAddr) -> str needs { jade.wir
 }
 
 /// `addr`のメインコンテナーに、バックアップとして加わる。
-fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let platform = m.hail(addr)?
     m.choose(addr)
     let before = m.see { mut s =>
@@ -105,6 +105,7 @@ fn Member.enlist(m: Member, addr: std.sys.SocketAddr) needs { jade.wire.Wire, st
     let _ = m.manage(ADD_REPLICA, [.Text(m.url()), .Flag(false)])?
     let services: Vec<Value> = []
     for x in [MANAGEMENT, MESSAGING, NOTIFICATION, TOPICS, REPLICATION] { services.push(.Service { name: x.clone() }) }
+    if m.may_hold() { services.push(.Service { name: PERSISTENCE }) }
     let .Text(name) = m.manage(ADD_NODE, [m.applicant(m.portrait(before)), .Many(services.clone()), .Flag(false)])? else { fail jade.acl.Bad { what: "no container name" } }
     let mates = m.find_mates(name)?
     let label = m.see { mut s =>
@@ -135,7 +136,7 @@ priv fn Member.find_mates(m: Member, own: str) -> Vec<(u32, Node)> needs { jade.
 }
 
 /// 監視し続ける。代わる番か、終わりを頼まれたら戻る。
-fn Member.shadow(m: Member) -> Turn needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.shadow(m: Member) -> Turn needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let (misses, waited): (u32, u32) = (0, 0)
     loop {
         match m.signals.recv_timeout(BEAT_MS * 1_000_000) {

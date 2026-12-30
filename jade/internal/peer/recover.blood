@@ -26,6 +26,18 @@ struct Kin { key: str, node: Node }
 /// 前のプロセスが残したもの。
 struct Legacy { past: Option<Past> = .None, kin: Vec<Kin> = [], yellow: Vec<Vec<u8>> = [], count: u64 = 0 }
 
+/// 残す名前。前に残したものより、後ろに並ぶ。
+fn Legacy.next_key(mut l: Legacy) -> str {
+    l.count += 1
+    "${BASE + l.count}"
+}
+
+/// `key`より後ろの番号を使うようにする。
+fn Legacy.note_count(mut l: Legacy, key: str) {
+    let n: Option<u64> = try std.text.parse_u64(key)
+    if (n ?? 0) > l.count + BASE { l.count = (n ?? 0) - BASE }
+}
+
 /// 前のプロセスが残したものを読む。プラットフォームの名前が違えば、消す。
 pub fn Member.recall(m: Member) needs { jade.store.Store, std.Log } fails { jade.store.Unkept } {
     let legacy = Legacy {}
@@ -39,14 +51,14 @@ pub fn Member.recall(m: Member) needs { jade.store.Store, std.Log } fails { jade
     for x in jade.store.Store.read(NODES)? {
         let node: Option<Node> = try jade.internal.bytes.unpack(x.data)
         if node is .Some(n) { legacy.kin.push(Kin { key: x.key.clone(), node: n.clone() }) }
-        let count: Option<u64> = try std.text.parse_u64(x.key)
-        if (count ?? 0) > legacy.count + BASE { legacy.count = (count ?? 0) - BASE }
+        legacy.note_count(x.key)
     }
     for x in jade.store.Store.read(YELLOW_PAGES)? { legacy.yellow.push(x.data.clone()) }
     m.see { mut s =>
         s.kept = true
         s.legacy = legacy.clone()
     }
+    m.load_waiting()?
 }
 
 /// 前のDFが残したもの。1度だけ取り出せる。
@@ -78,8 +90,7 @@ fn Member.keep_node(m: Member, node: Node) {
             s.legacy.kin[at].node = node.clone()
             return s.legacy.kin[at].key.clone()
         }
-        s.legacy.count += 1
-        let key = "${BASE + s.legacy.count}"
+        let key = s.legacy.next_key()
         s.legacy.kin.push(Kin { key: key.clone(), node: node.clone() })
         key
     }

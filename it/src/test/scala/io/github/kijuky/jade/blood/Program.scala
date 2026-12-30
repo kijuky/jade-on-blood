@@ -217,7 +217,10 @@ object Program {
       JadeOptions.main(port) ++ jadeOptions ++ agents(to, content)
     )
 
-  private def boot(javaOptions: Seq[String], options: Seq[String]): Program =
+  private[blood] def boot(
+      javaOptions: Seq[String],
+      options: Seq[String]
+  ): Program =
     java(javaOptions, "jade.Boot", options)
 
   private def java(

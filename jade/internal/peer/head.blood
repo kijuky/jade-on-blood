@@ -15,7 +15,7 @@ priv fn slice(service: str, node: Node) -> Value { .Slice { proxy: "${service}Pr
 fn text_of(params: Vec<Value>, i: u64) -> str { if i < params.len() && params[i] is .Text(s) { s.clone() } else { "" } }
 
 /// 参加しているコンテナーに、順にコマンドを送る。JADEと同じく、届かないものがあっても続ける。
-priv fn Member.tell_all(m: Member, guests: Vec<Guest>, o: Order) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.tell_all(m: Member, guests: Vec<Guest>, o: Order) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
     for g in guests {
         let done: Option<Value> = try m.order(g.node, o)
         if done is .None { std.Log.warn("cannot tell ${g.node.name} about ${o.service} ${o.name}") }
@@ -46,12 +46,12 @@ fn Member.govern(m: Member, call: Call) -> Call needs { jade.wire.Wire, std.task
         },
         FIND_SLICE => {
             let own = m.name()
-            if second == MAIN || second == own { return ok(if is_mine(first) || m.has_realm() && (first == SECURITY || first == PERMISSION) { slice(first, m.node(own)) } else { .Null }) }
+            if second == MAIN || second == own { return ok(if m.is_mine(first) || m.has_realm() && (first == SECURITY || first == PERMISSION) { slice(first, m.node(own)) } else { .Null }) }
             let found = m.see { mut s => s.registry.serving(first).filter({ g => g.node.name == second }) }
             ok(if found.len() > 0 { slice(first, found[0].node) } else { .Null })
         },
         FIND_ALL_SLICES => {
-            let out: Vec<Value> = if is_mine(first) { [slice(first, m.node(m.name()))] } else { [] }
+            let out: Vec<Value> = if m.is_mine(first) { [slice(first, m.node(m.name()))] } else { [] }
             for g in m.see({ mut s => s.registry.serving(first) }) { out.push(slice(first, g.node)) }
             ok(.Many(out))
         },
@@ -169,7 +169,7 @@ fn Member.redirect(m: Member, route: Route, on: bool) needs { jade.wire.Wire, st
 }
 
 /// メインコンテナーだけが受ける、サービスへのコマンド。どのコンテナーも受けるものなら`.None`。
-fn Member.rule(m: Member, o: Order) -> Option<Value> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.rule(m: Member, o: Order) -> Option<Value> needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
     match o.service {
         s if s == MANAGEMENT => m.rule_agent(o, name, place_at(o, 1))?,
@@ -182,7 +182,11 @@ fn Member.rule(m: Member, o: Order) -> Option<Value> needs { jade.wire.Wire, std
 
 priv fn Member.rule_agent(m: Member, o: Order, name: str, place: str) -> Option<Value> needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.name {
-        "4" => .Some(m.house(name, place)?),
+        "4" => {
+            let done = m.house(name, place)?
+            if done is .Null { m.call_waiting(name) }
+            .Some(done)
+        },
         "5" => {
             m.announce { mut s =>
                 m.note_death(s, name)

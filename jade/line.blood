@@ -97,6 +97,8 @@ pub struct Door {
     /// ほかのコンテナーへのコマンドを、縮むなら圧縮する。JADEは圧縮を読めないので、参加するコンテナーがどれも、この
     /// パッケージのものであること。圧縮されて届いたものは、設定によらず読む。
     pub compress: bool = false
+    /// 届かなかったメッセージを、残して送り直すか。[[Patience]]。
+    pub patience: Option<Patience> = .None
 }
 
 /// 通常のコンテナーを作る。BackEndを挟まず、ほかのコンテナーと直接やり取りする。
@@ -106,6 +108,6 @@ pub struct Door {
 /// `drop_down_ms`は使わない。
 pub fn Container.full(config: Config, at: Door) -> Container {
     let host = host_of(at.host, at.listen)
-    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gates: gates(at.http, at.iiop), login: config.login.clone(), mobile: at.mobile }
+    let settings = jade.internal.peer.Settings { link: config.settings(), listen: at.listen, host, name: at.name.clone(), platform: .None, squeeze: at.compress, gates: gates(at.http, at.iiop), login: config.login.clone(), mobile: at.mobile, patience: holds_of(at.patience), resend_ms: resend_of(at.patience) }
     assemble(config.classes, move Line.of_full(jade.internal.peer.Member.new(settings)))
 }

@@ -22,6 +22,7 @@ pub fn Member.run(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Ta
         m.travels.close()
         while m.travels.try_recv() is .Ok(t) { drop_travel(move t) }
         m.bells.close()
+        m.arrivals.close()
         m.shut_doors.close()
         m.doors.close()
         while m.doors.try_recv() is .Ok(d) { drop_doorway(move d) }
@@ -69,6 +70,7 @@ priv fn Member.run_notices(m: Member) needs { jade.wire.Wire, std.sys.Clock, std
         { m.run_errands() },
         { m.run_news() },
         { m.run_sights() },
+        { m.mind_waiting() },
     }
 }
 
@@ -159,7 +161,7 @@ priv fn Member.pause(m: Member) -> bool needs { jade.wire.Wire, std.sys.Clock, s
 }
 
 /// 今のメインコンテナーがこちらを知らなければ、参加する。
-priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let known = m.see { mut s => s.name.clone() }
     if known.len() > 0 {
         if m.find(MANAGEMENT, known)? is .Some(n) && n.id == m.id() { return }
@@ -177,6 +179,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
     }
     let services: Vec<Value> = [.Service { name: MANAGEMENT }, .Service { name: MESSAGING }, .Service { name: NOTIFICATION }]
     if m.settings.link.services.len() > 0 { services.push(.Service { name: TOPICS }) }
+    if m.may_hold() { services.push(.Service { name: PERSISTENCE }) }
     if m.settings.mobile { services.push(.Service { name: MOBILITY }) }
     let given = m.manage(ADD_NODE, [m.applicant(m.portrait(name)), .Many(services), .Flag(false)])?
     let .Text(actual) = given else { fail jade.acl.Bad { what: "no container name" } }
@@ -184,7 +187,7 @@ priv fn Member.report_for_duty(m: Member) needs { jade.wire.Wire, std.tasks.Task
 }
 
 /// 決まった名前で、ほかのプラットフォームへのMTPを届ける。エージェントは[[Member.bring_back]]で登録し直す。
-fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     let mine = m.see { mut s =>
         s.name = name.clone()
         s.unsettled = true
@@ -197,7 +200,7 @@ fn Member.move_in(m: Member, name: str) needs { jade.wire.Wire, std.tasks.Tasks,
 }
 
 /// 参加し直していれば、エージェントとトピックを登録し直す。途中で失敗したら、次に呼ばれたときに、またはじめから行う。
-fn Member.bring_back(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.bring_back(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if m.see({ mut s => s.unsettled }) {
         if m.ask(jade.internal.jicp.Command { code: jade.internal.jicp.SYNCH }).code != jade.internal.jicp.OK { fail jade.wire.Broken { what: "cannot register the agents again" } }
         m.see { mut s => s.unsettled = false }
@@ -223,7 +226,7 @@ priv fn Member.spot(m: Member) -> Spot { Spot { host: m.settings.host.clone(), p
 fn Member.url(m: Member) -> str { url_of(m.spot()) }
 
 /// 先にメインコンテナーに通知、それから、待たせていた生存の確認に答える。逆だと、2度外されることになる。
-fn Member.leave(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+fn Member.leave(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     m.dismiss_all()
     let name = m.see { mut s => s.name.clone() }
     let told: Option<Value> = try m.manage(REMOVE_NODE, [m.portrait(name), .Flag(false)])

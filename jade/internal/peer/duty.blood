@@ -11,7 +11,7 @@ const ACTIVE: u32 = 2
 const SUSPENDED: u32 = 4
 
 /// `seat`は、コマンドを受けた、分割コンテナーの代わりの番号。自分のコンテナーなら0。
-fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     match o.service {
         s if s == MANAGEMENT => m.manage_agent(o, seat)?,
         s if s == MESSAGING => m.pass_on(o, seat)?,
@@ -23,6 +23,7 @@ fn Member.obey(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, 
         s if s == SECURITY && o.name == "check-access" => m.check_access(o),
         s if (s == SECURITY || s == PERMISSION) && m.is_main() => m.rule(o)? ?? unable(o)?,
         s if s == REPLICATION && m.is_office() => m.copy_roster(o)?,
+        s if s == PERSISTENCE => m.take_care(o)?,
         s if s == TOPICS => {
             if o.params.len() >= 2 && o.params[0] is .Id(agent) && o.params[1] is .Id(topic) { m.note_topic(agent, topic, o.name == "R") }
             .Null
@@ -41,7 +42,7 @@ fn id_at(o: Order, i: u64) -> str {
 }
 
 /// コンテナーを動かす仕事に頼み、拒否されたらJADEの例外にする。
-priv fn Member.request(m: Member, seat: u32, code: u8, params: Vec<jade.internal.jicp.Param>) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.request(m: Member, seat: u32, code: u8, params: Vec<jade.internal.jicp.Param>) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let command = jade.internal.jicp.Command { code, params: params.clone() }
     let reply = if seat == 0 { m.ask(command) } else { m.ask_front(seat, command) }
     if is_later(reply) && (code == jade.internal.jicp.SUSPEND_AGENT || code == jade.internal.jicp.RESUME_AGENT) {
@@ -52,7 +53,7 @@ priv fn Member.request(m: Member, seat: u32, code: u8, params: Vec<jade.internal
     not_found(jade.internal.jicp.text_at(reply.params, 2))?
 }
 
-priv fn Member.manage_agent(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.manage_agent(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     let name = id_at(o, 0)
     if seat == 0 && m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
@@ -83,7 +84,7 @@ priv fn Member.manage_agent(m: Member, o: Order, seat: u32) -> Value needs { jad
     }
 }
 
-priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
+priv fn Member.pass_on(m: Member, o: Order, seat: u32) -> Value needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.acl.Bad } {
     if seat == 0 && m.is_main() && m.rule(o)? is .Some(x) { return x.clone() }
     match o.name {
         "1" => {

@@ -37,7 +37,7 @@ priv fn Member.forward(m: Member, seat: u32, p: Post) needs { jade.wire.Wire, st
 }
 
 /// まだ続けるか。
-priv fn Member.check_front(m: Member, seat: u32, now: u64, limit: u64) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.check_front(m: Member, seat: u32, now: u64, limit: u64) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let state = m.fronts.with({ mut s => s.at(seat) { mut f =>
         if f.up || f.resting { f.lost_at = .None } else if f.lost_at is .None { f.lost_at = .Some(now) }
         (if f.lost_at is .Some(at) { now - at > limit } else { false }, f.unsettled && f.bell.len() > 0)

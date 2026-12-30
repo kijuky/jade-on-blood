@@ -9,7 +9,7 @@ namespace jade.internal.peer
 priv const SUSPICION_MS: i64 = 2000
 
 /// メインコンテナーか、そのバックアップであり続ける。
-fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { Refused, jade.acl.Bad } {
+fn Member.preside(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { Refused, jade.acl.Bad } {
     let turn = m.seek()?
     loop {
         turn = match turn {
@@ -42,7 +42,7 @@ fn Member.preside(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } 
 }
 
 /// 務め始める。バックアップだったなら、コピーしていたものを引き継ぐ。
-priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.tasks.Tasks, std.Log } {
+priv fn Member.ascend(m: Member) needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } {
     let (gone, lost, routes) = m.see { mut s =>
         let gone = s.ring.leader.clone()
         let lost: Vec<str> = []

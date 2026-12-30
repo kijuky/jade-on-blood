@@ -144,7 +144,7 @@ fn Member.may_write(m: Member, from: jade.acl.Aid, to: jade.acl.Aid) -> bool {
 /// ここにいる`from`が、`to`へ送ってよいか。
 ///
 /// 確かめるのは、送る側のコンテナーだけ。ほかのプラットフォームから来たものは、確かめない。
-fn Member.may_send(m: Member, from: jade.acl.Aid, to: jade.acl.Aid) -> bool needs { jade.wire.Wire, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
+fn Member.may_send(m: Member, from: jade.acl.Aid, to: jade.acl.Aid) -> bool needs { jade.wire.Wire, std.sys.Clock, std.tasks.Tasks, std.Log } fails { jade.wire.Broken, Refused, jade.acl.Bad } {
     if !m.is_guarded() || !m.is_ours(from.name) || OFFICES.any({ x => x == from.local_name() }) { return true }
     if m.settings.login is .Some(l) && !l.policy.allows(.Some(l.credentials.user.clone()), access(.Message, "send-to", [target("agent-name", to.name)])) { return false }
     if m.is_main() { return m.may_write(from, to) }
